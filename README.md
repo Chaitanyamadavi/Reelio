@@ -29,7 +29,7 @@ Open [Reelio](http://127.0.0.1:5173). The app checks
 `GET /api/health` through the Vite proxy and shows whether it can reach
 FastAPI. The backend is available directly at
 [http://127.0.0.1:8000/api/health](http://127.0.0.1:8000/api/health) and
-serves [interactive API docs](http://127.0.0.1:8000/docs).
+serves its [OpenAPI schema](http://127.0.0.1:8000/openapi.json).
 
 Both services bind to `127.0.0.1` and reload as you edit. Use
 `Ctrl+C` to stop them. To run them independently, use `npm run dev:api`
