@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import Projects from "@/Projects"
 import { Button } from "@/components/ui/button"
 
 const statusLabels = {
@@ -45,7 +46,7 @@ export default function App() {
   }, [attempt])
 
   return (
-    <main className="mx-auto flex min-h-svh w-full max-w-xl flex-col justify-center px-6 py-16">
+    <main className="mx-auto flex min-h-svh w-full max-w-4xl flex-col px-6 py-12">
       <h1 className="text-5xl font-semibold tracking-tight">Reelio</h1>
       <section
         aria-labelledby="backend-heading"
@@ -72,6 +73,7 @@ export default function App() {
           Check again
         </Button>
       </section>
+      <Projects />
     </main>
   )
 }
