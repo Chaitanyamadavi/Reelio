@@ -8,7 +8,7 @@
   "workspaces": ["frontend"],
   "scripts": {
     "dev": "node --env-file-if-exists=.env scripts/dev.mjs",
-    "dev:api": "uv run --directory backend --locked uvicorn reelio_api.main:app --host 127.0.0.1 --reload --reload-dir reelio_api",
+    "dev:api": "uv run --directory backend --locked uvicorn reelio_api.main:app --host 127.0.0.1 --reload --reload-dir reelio_api --reload-dir reelio_core",
     "dev:web": "npm run dev --workspace @reelio/frontend",
     "build": "npm run build --workspace @reelio/frontend",
     "lint": "npm run lint --workspace @reelio/frontend && uv run --directory backend --locked ruff check . && uv run --directory backend --locked ruff format --check .",

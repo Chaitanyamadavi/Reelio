@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import App from "@/App"
 
+vi.mock("@/Projects", () => ({ default: () => null }))
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
