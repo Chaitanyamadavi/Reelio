@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { exportStatus, exportVideoUrl, ProjectRequestError, startExport, type ExportStatus } from "@/lib/projects"
+import { exportStatus, exportVideoUrl, ProjectRequestError, startExport, startMotionPreview, type ExportStatus } from "@/lib/projects"
 
 const labels = {
   queued: "Export queued…",
@@ -10,8 +10,8 @@ const labels = {
 }
 
 export default function ExportPanel({
-  projectId, revision, enabled,
-}: { projectId: string; revision: number; enabled: boolean }) {
+  projectId, revision, enabled, preview = false,
+}: { projectId: string; revision: number; enabled: boolean; preview?: boolean }) {
   const [job, setJob] = useState<ExportStatus | null>(null)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState("")
@@ -53,7 +53,7 @@ export default function ExportPanel({
     setError("")
     setStarting(true)
     try {
-      setJob(await startExport(projectId, revision))
+      setJob(await (preview ? startMotionPreview : startExport)(projectId, revision))
     } catch (error) {
       setError(error instanceof Error ? error.message : "The export could not start.")
     } finally {
@@ -61,23 +61,25 @@ export default function ExportPanel({
     }
   }
 
+  const heading = preview ? "motion-preview-heading" : "export-heading"
+
   return (
-    <section aria-labelledby="export-heading" className="space-y-3 border-t pt-4">
+    <section aria-labelledby={heading} className="space-y-3 border-t pt-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h4 id="export-heading" className="text-sm font-semibold">Export</h4>
+        <h4 id={heading} className="text-sm font-semibold">{preview ? "Motion preview" : "Export"}</h4>
         <Button type="button" disabled={!enabled || starting || active} onClick={() => void handleExport()}>
-          {starting || active ? "Exporting…" : "Export MP4"}
+          {starting || active ? (preview ? "Rendering preview…" : "Exporting…") : (preview ? "Render 640px preview" : "Export MP4")}
         </Button>
       </div>
       {job && (
         <p role="status" className="text-sm text-muted-foreground">
-          {labels[job.status]} {job.revision !== revision && `Timeline revision ${job.revision}.`}
+          {job.stage && job.status === "running" ? job.stage + " · " + (job.progress ?? 0) + "%" : labels[job.status]} {job.revision !== revision && `Timeline revision ${job.revision}.`}
         </p>
       )}
       {(error || job?.error) && <p role="alert" className="text-sm text-destructive">{error || job?.error}</p>}
       {job?.status === "succeeded" && (
         <video
-          aria-label="Exported video"
+          aria-label={preview ? "Motion preview video" : "Exported video"}
           className="w-full max-h-96 rounded-lg bg-black"
           controls playsInline preload="metadata"
           src={exportVideoUrl(projectId, job.id)}

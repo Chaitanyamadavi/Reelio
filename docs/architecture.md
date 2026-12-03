@@ -20,8 +20,10 @@ The same proxy forwards project and media requests.
 | --- | --- |
 | Frontend (`frontend/`) | React, Vite, TypeScript, Tailwind CSS, and shadcn/ui for the UI. ESLint and Vitest for code checks and tests. |
 | Backend API (`backend/reelio_api/`) | FastAPI and Uvicorn for local HTTP, project routes, and mapping core errors to HTTP responses. |
-| Core (`backend/reelio_core/`) | Versioned Pydantic models, Cut operations, bounded history, local persistence, and FFprobe metadata extraction. The core is independent of FastAPI and rendering. |
-| Renderer (`backend/reelio_render/`) | FFmpeg render planning, MP4 output, and background job status. |
+| Core (`backend/reelio_core/`) | Versioned Pydantic models, Cut, Typography, and Motion operations, bounded history, local persistence, and FFprobe metadata extraction. The core is independent of FastAPI and rendering. |
+| Renderer (`backend/reelio_render/`) | FFmpeg render planning, ASS subtitle composition, MP4 output, and background job status. |
+| Motion renderer (`renderer/`) | Trusted React/SVG compositions, frame evaluation, and a local Remotion Node worker. |
+| Transcription (`backend/reelio_transcribe/`) | Bounded local audio extraction and faster-whisper inference jobs with an independent transcript cache. |
 | MCP (`backend/reelio_mcp/`) | FastMCP over stdio, typed tools, and a client for the loopback API. |
 | Tooling | npm workspaces and uv for dependency management. ESLint, Vitest, Ruff, and Pytest for checks. |
 
@@ -42,8 +44,8 @@ The same proxy forwards project and media requests.
   timeline about every two seconds so agent edits appear without a restart.
 - **Media processing and capture** uses FFprobe for metadata. Later phases
   will use OpenCV for frame analysis,
-  PySceneDetect for scene boundaries, and faster-whisper for local
-  transcription. Playwright and Chromium will support website capture
+  and PySceneDetect for scene boundaries. faster-whisper now runs locally
+  in the transcription worker. Playwright and Chromium will support website capture
   when the website-to-video workflow is implemented.
 
 ## Shared non-destructive timeline
@@ -75,8 +77,8 @@ and export workers will consume snapshots.
 | Module | Planned responsibility |
 | --- | --- |
 | Cut | Implemented. Add, trim, split, move, delete, and ripple delete. |
-| Typography | Place and style titles, captions, and text overlays. |
-| Motion | Define animations, keyframes, and transitions. |
+| Typography | Implemented. Transcribe speech, generate source-linked captions, and edit and style text. |
+| Motion | Implemented. Parameterized graphics, keyframes, presets, and picture transitions. |
 | Audio | Arrange and mix sound, music, and narration. |
 | Camera | Reframe, pan, and zoom within shots. |
 | Visual | Apply looks, filters, effects, and other visual adjustments. |
@@ -153,6 +155,86 @@ machine shutdown can leave an unreferenced file. The manifest remains
 the source of truth. Run one authoritative API process per storage root
 and keep that root writable by its local user.
 
+## Typography and transcription
+
+The optional faster-whisper runtime uses CTranslate2 CPU INT8 by default
+and supports optional CUDA. The API manages one background transcription
+job at a time. The worker opens imported media read-only and gives FFmpeg
+a seekable descriptor restricted to approved formats. FFmpeg extracts
+mono 16 kHz PCM with source-relative timing. A bounded subprocess runs
+faster-whisper on that PCM. It uses local model weights unless a request
+explicitly allows a download. Media never leaves the device for inference.
+
+A versioned JSON transcript stores detected language, source-time
+segments, and word timings under the project transcript directory.
+Cache identity includes the asset, its byte digest, model, and requested
+language. Transcript corrections are atomic and revision-checked
+independently of the timeline. They clear the affected word timings and
+leave existing caption elements intact.
+
+The timeline accepts an optional `text` collection with an empty default
+for previous manifests. In-timeline titles use absolute timestamps.
+Generated captions store source timestamps and an asset UUID. Resolved
+occurrences are derived by intersecting each caption and its word
+intervals with every clip's source range, then translating to timeline
+time. Splits create new occurrences as needed. Moves and ripple edits
+shift resolved occurrences, and deleting a clip removes its occurrence
+while leaving the caption definition available for future uses of the
+asset. Typography operations use the same revision lock, atomic
+manifest replacement, and history as Cut.
+
+Styles and presets live in the core. The renderer resolves visible
+occurrences from the accepted project revision and emits UTF-8 ASS.
+Positions are normalized to the output dimensions and font size scales
+from a 720-line reference. The ASS writer escapes user text and
+generates timed colour events for keyword highlighting and stepped
+karaoke. Libass draws subtitles with installed fonts and fallbacks.
+For visible text, the final video pass burns the ASS track into the
+MP4. Audio follows the existing AAC path. Projects with no visible
+text retain the stream-copy mux path.
+
+The MCP adapter requests transcription and edits through the same
+loopback API. It can generate all captions with one tool call and reads
+transcript text only when asked. The browser presents an approximate
+caption preview and uses export playback to show the libass result.
+
+## Motion and picture transitions
+
+The timeline's optional `motion` and `transitions` collections default
+to empty for older project documents. Motion elements store dimensions,
+anchors, transforms, styles, typed component properties, animation
+primitives, and relative keyframe offsets. Edits use the authoritative
+revision lock and the shared undo history. Python validates every
+property before the renderer sees it. Agents can select approved
+components and imported image IDs.
+
+Transitions reference two touching clips on one track. Their centred
+windows must fit within both clips. A Cut command that would invalidate
+a transition fails atomically. When rendering, FFmpeg captures the
+last outgoing and first incoming normalized frames. Remotion applies
+the transition to the adjacent held edge image over the current clip.
+There is no overlap or shift in the underlying timeline. Source audio
+continues at the existing cut, and ASS captions retain their times.
+
+The export worker converts the accepted project snapshot into a
+versioned typed manifest for the controlled Node entry point in
+`renderer/`. Only the normalized transparent images and edge frames
+required by the job are staged as local assets. Remotion bundles a
+fixed React/SVG composition and captures transparent PNGs using a
+local Chrome or Chromium. It converts frame indexes to time using
+the project's rational frame rate and stable integer-microsecond
+sampling. Layers order by layer number and element ID.
+
+Only frame windows containing graphics or transitions are captured.
+FFmpeg streams the PNG sequences over the normalized video, applies ASS
+above the graphics, and muxes the existing AAC audio. With no visible
+motion, FFmpeg follows the previous export path. The lower-resolution
+preview uses the same rendering pipeline so it includes transitions,
+caption layering, and audio. The worker has a bounded deadline and
+reports preparation, frame rendering, and final encoding progress.
+Intermediate assets and frame sequences live in the export job's
+temporary directory. Rendering failures never publish a partial MP4.
+
 ## Rendering and distribution
 
 At submission, the renderer validates an immutable timeline revision
@@ -173,18 +255,19 @@ visible only after a successful render and is served with byte-range playback.
 The worker keeps one active job and up to 64 recent in-memory statuses.
 A backend restart clears job status. Completed output files remain on disk.
 
-Remotion remains a candidate for React-based compositions. Keep its integration behind the
-renderer boundary so the timeline format can remain independent of the
-composition implementation.
-
-Before adopting or distributing Remotion, review the applicable version
-of its license against Reelio's team size, commercial distribution
-model, and automated rendering use case. Company licensing may apply.
-Also review the license of any bundled FFmpeg build and codecs before
-desktop distribution. [Remotion license FAQ](https://www.remotion.dev/docs/license/faq) ·
+Remotion uses a proprietary, source-available license. Current
+terms offer free use for eligible individuals and teams of up to
+three people, among other qualifying uses. Commercial video-editor
+automation for an ineligible organization requires the applicable
+Company or Enterprise license. Review usage reporting and distribution
+obligations before shipping. Reelio's parameterized compositions
+keep executable Remotion code under application control. Review the
+license of bundled FFmpeg builds and codecs separately.
 [Remotion terms](https://www.remotion.dev/docs/terms) ·
+[Remotion license FAQ](https://www.remotion.dev/docs/license/faq) ·
 [FFmpeg legal information](https://ffmpeg.org/legal.html).
 
 Linux is the initial development target. Tauri is planned for future
-desktop packaging. Phase 3 uses local services, stdio MCP, and system
-FFprobe and FFmpeg. The remaining editing engines are planned for later phases.
+desktop packaging. Phase 5 uses local services, stdio MCP, system
+FFprobe and FFmpeg, optional on-device speech inference, and a local
+Remotion browser renderer. The remaining editing engines are planned for later phases.

@@ -238,3 +238,44 @@ def test_export_failure_is_visible_in_job_status(editing_client, tmp_path):
     job = wait_for_export(client, job_path)
     assert job["status"] == "failed" and "Install FFmpeg" in job["error"]
     assert client.get(job_path + "/video").status_code == 409
+
+
+def test_motion_preview_reuses_export_status_at_lower_resolution(
+    editing_client, monkeypatch
+):
+    client, root, asset = editing_client
+    assert (
+        client.post(
+            root + "/timeline/edits", json={"revision": 0, "edit": add(asset)}
+        ).status_code
+        == 200
+    )
+    title = client.post(
+        root + "/motion/presets",
+        json={
+            "revision": 1,
+            "preset": "cinematic_title",
+            "start_us": 0,
+            "end_us": 900_000,
+            "text": "Preview",
+        },
+    )
+    assert title.status_code == 201
+    assert (
+        client.post(root + "/motion/preview", json={"revision": 1}).status_code == 409
+    )
+
+    def render(plan, resolve, output, _executable, *, progress):
+        assert (plan.resolution.width, plan.resolution.height) == (640, 360)
+        assert plan.motion.elements[0].properties.text == "Preview"
+        assert resolve(asset.id).read_bytes() == b"source bytes"
+        progress("Rendering motion graphics", 55)
+        output.write_bytes(b"motion-preview")
+
+    monkeypatch.setattr("reelio_render.jobs.render_mp4", render)
+    response = client.post(root + "/motion/preview", json={"revision": 2})
+    assert response.status_code == 202 and response.json()["preview"]
+    path = root + f"/exports/{response.json()['id']}"
+    assert wait_for_export(client, path)["progress"] == 100
+    assert client.get(path + "/video").content == b"motion-preview"
+    assert client.get(root + "/exports").status_code == 404

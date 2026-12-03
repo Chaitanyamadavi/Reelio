@@ -1,0 +1,271 @@
+import json
+import logging
+import os
+import shutil
+import signal
+import subprocess
+from collections.abc import Callable
+from fractions import Fraction
+from math import ceil
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel
+
+from reelio_core.errors import UnsupportedExport
+from reelio_core.models import Project
+from reelio_core.motion_models import Direction, MotionElement, TransitionKind
+
+from .errors import RenderFailed
+
+logger = logging.getLogger(__name__)
+RENDER_ENTRY = Path(__file__).resolve().parents[2] / "renderer" / "render.mjs"
+ReportProgress = Callable[[str, int], None]
+MAX_FRAMES = 6000
+MAX_FRAME_PIXELS = 8_000_000_000
+
+
+class FrameWindow(BaseModel):
+    start: int
+    end: int
+
+
+class RenderTransition(BaseModel):
+    kind: TransitionKind
+    direction: Direction
+    colour: str
+    start_us: int
+    cut_us: int
+    end_us: int
+    outgoing: str
+    incoming: str
+
+
+class MotionManifest(BaseModel):
+    version: Literal[1] = 1
+    width: int
+    height: int
+    numerator: int
+    denominator: int
+    frames: int
+    elements: tuple[MotionElement, ...]
+    transitions: tuple[RenderTransition, ...]
+    images: dict[UUID, str]
+    windows: tuple[FrameWindow, ...]
+
+
+def _first_frame(time: int, rate: Fraction) -> int:
+    return max(0, ceil((2 * time - 1) * rate / 2_000_000))
+
+
+def _time_at_frame(frame: int, rate: Fraction) -> int:
+    value = frame * 1_000_000 / rate
+    return (2 * value.numerator + value.denominator) // (2 * value.denominator)
+
+
+def plan_motion(
+    project: Project,
+    rate: Fraction,
+    total_frames: int,
+    duration_us: int,
+    clip_starts: dict[UUID, int],
+) -> MotionManifest | None:
+    if not (project.timeline.motion or project.timeline.transitions):
+        return None
+    windows = []
+
+    def add_window(start: int, end: int) -> None:
+        first = _first_frame(start, rate)
+        last = min(total_frames, _first_frame(end, rate))
+        if first >= last:
+            raise UnsupportedExport(
+                "A motion interval is too short to contain an output frame."
+            )
+        windows.append((first, last))
+
+    for element in project.timeline.motion:
+        if element.end_us > duration_us:
+            raise UnsupportedExport(
+                "A motion element extends beyond the exported timeline."
+            )
+        add_window(element.start_us, element.end_us)
+    timed_transitions = project.timeline.transition_windows()
+    transitions = []
+    for transition in project.timeline.transitions:
+        start, _boundary, end = timed_transitions[transition.id]
+        cut_frame = clip_starts[transition.to_clip_id]
+        cut = _time_at_frame(cut_frame, rate)
+        if not _first_frame(start, rate) < cut_frame < _first_frame(end, rate):
+            raise UnsupportedExport(
+                "A transition needs at least one output frame on each side of its cut."
+            )
+        add_window(start, end)
+        transitions.append(
+            RenderTransition(
+                kind=transition.kind,
+                direction=transition.direction,
+                colour=transition.colour,
+                start_us=start,
+                cut_us=cut,
+                end_us=end,
+                outgoing=f"edge-{transition.from_clip_id.hex}-last.png",
+                incoming=f"edge-{transition.to_clip_id.hex}.png",
+            )
+        )
+    merged: list[FrameWindow] = []
+    for start, end in sorted(windows):
+        if merged and start <= merged[-1].end:
+            merged[-1].end = max(end, merged[-1].end)
+        else:
+            merged.append(FrameWindow(start=start, end=end))
+    area = project.settings.resolution
+    frame_count = sum(item.end - item.start for item in merged)
+    if (
+        len(merged) > 32
+        or frame_count > MAX_FRAMES
+        or frame_count * area.width * area.height > MAX_FRAME_PIXELS
+    ):
+        raise UnsupportedExport(
+            "Motion rendering exceeds the frame budget. Shorten the animations or lower the resolution."
+        )
+    return MotionManifest(
+        width=area.width,
+        height=area.height,
+        numerator=rate.numerator,
+        denominator=rate.denominator,
+        frames=total_frames,
+        elements=project.timeline.motion,
+        transitions=tuple(transitions),
+        images={
+            asset_id: f"asset-{asset_id.hex}.png"
+            for item in project.timeline.motion
+            if (asset_id := item.properties.image_asset_id) is not None
+        },
+        windows=tuple(merged),
+    )
+
+
+def _chrome() -> str:
+    configured = os.environ.get("REELIO_CHROME")
+    candidates = (
+        (configured,)
+        if configured
+        else ("google-chrome", "chromium", "chromium-browser")
+    )
+    if os.name == "posix":
+        candidates = (
+            (
+                *candidates,
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            )
+            if not configured
+            else candidates
+        )
+    for name in candidates:
+        if name and (executable := shutil.which(name)):
+            return executable
+    raise RenderFailed(
+        "Motion rendering requires a local Chrome or Chromium executable. Set REELIO_CHROME."
+    )
+
+
+def _status(path: Path) -> dict:
+    try:
+        return json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return {}
+
+
+def _stop_renderer(process: subprocess.Popen) -> None:
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    else:
+        process.terminate()
+    try:
+        process.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        if os.name == "posix":
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        else:
+            process.kill()
+        process.wait(timeout=3)
+
+
+def render_motion(
+    manifest: MotionManifest, work: Path, deadline: float, progress: ReportProgress
+) -> None:
+    node = shutil.which(os.environ.get("REELIO_NODE", "node"))
+    if not node or not RENDER_ENTRY.is_file():
+        raise RenderFailed(
+            "Motion rendering requires Node.js and the Reelio renderer workspace."
+        )
+    try:
+        concurrency = int(os.environ.get("REELIO_MOTION_CONCURRENCY", "1"))
+    except ValueError as error:
+        raise RenderFailed(
+            "REELIO_MOTION_CONCURRENCY must be an integer from 1 to 4."
+        ) from error
+    if not 1 <= concurrency <= 4:
+        raise RenderFailed("REELIO_MOTION_CONCURRENCY must be an integer from 1 to 4.")
+    chrome = _chrome()
+    (work / "motion.json").write_text(manifest.model_dump_json(), encoding="utf-8")
+    status_path = work / "motion-status.json"
+    progress("Rendering motion graphics", 40)
+    last_progress = 40
+    with (
+        TemporaryDirectory(prefix="reelio-chrome-") as browser_tmp,
+        (work / "motion.log").open("w+b") as log,
+    ):
+        try:
+            with subprocess.Popen(
+                [node, str(RENDER_ENTRY), str(work), chrome, str(concurrency)],
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=os.name == "posix",
+                env=os.environ
+                | {"TMPDIR": browser_tmp, "TEMP": browser_tmp, "TMP": browser_tmp},
+            ) as process:
+                while process.poll() is None:
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        _stop_renderer(process)
+                        raise RenderFailed("The motion renderer timed out.")
+                    try:
+                        process.wait(timeout=min(0.25, remaining))
+                    except subprocess.TimeoutExpired:
+                        report = _status(status_path)
+                        if report.get("stage") == "failed":
+                            _stop_renderer(process)
+                            break
+                        if report.get("stage") == "frames":
+                            percent = 40 + round(45 * report["progress"])
+                            if percent > last_progress:
+                                progress("Rendering motion graphics", percent)
+                                last_progress = percent
+                report = _status(status_path)
+                if process.returncode or report.get("stage") != "complete":
+                    log.seek(max(0, log.tell() - 3000))
+                    logger.warning(
+                        "Remotion failed: %s", log.read().decode(errors="replace")
+                    )
+                    if report.get("code") == "browser":
+                        raise RenderFailed(
+                            "Could not start Chrome for motion rendering."
+                        )
+                    if report.get("code") == "bundle" or not report:
+                        raise RenderFailed(
+                            "Could not prepare the Remotion renderer. Run npm ci and check the renderer installation."
+                        )
+                    raise RenderFailed("Remotion could not render the motion frames.")
+        except OSError as error:
+            raise RenderFailed("Could not launch the local motion renderer.") from error

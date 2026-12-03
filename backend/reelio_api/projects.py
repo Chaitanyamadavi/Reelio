@@ -31,6 +31,7 @@ from reelio_core.models import (
     Timeline,
 )
 from reelio_core.store import ProjectSnapshot, ProjectStore
+from reelio_transcribe.jobs import TranscriptionNotFound
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -130,6 +131,7 @@ async def handle_project_error(_request: Request, error: ProjectError) -> JSONRe
     status_codes = {
         ProjectNotFound: 404,
         ExportNotFound: 404,
+        TranscriptionNotFound: 404,
         EditConflict: 409,
         InvalidEdit: 422,
         UnsupportedExport: 422,

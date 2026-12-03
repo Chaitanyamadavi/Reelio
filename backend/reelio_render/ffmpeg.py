@@ -13,14 +13,16 @@ from uuid import UUID
 from reelio_core.cut import clip_duration, clip_end, ordered_clips, validate_no_overlaps
 from reelio_core.errors import InvalidEdit, UnsupportedExport
 from reelio_core.models import MediaAsset, Project, Resolution
+from reelio_core.probe import IMAGE_FORMATS
+from reelio_core.typography import TextOccurrence, resolve_text
+
+from .errors import RenderFailed
+from .motion import MotionManifest, ReportProgress, plan_motion, render_motion
+from .subtitles import ass_tick, build_ass
 
 logger = logging.getLogger(__name__)
 AUDIO_RATE = 48_000
 MAX_DURATION_US = 2 * 60 * 60 * 1_000_000
-
-
-class RenderFailed(Exception):
-    pass
 
 
 @dataclass(frozen=True)
@@ -30,6 +32,7 @@ class Segment:
     asset: MediaAsset | None = None
     source_start_us: int = 0
     source_duration_us: int = 0
+    clip_id: UUID | None = None
 
     @property
     def frames(self) -> int:
@@ -41,6 +44,8 @@ class RenderPlan:
     resolution: Resolution
     rate: Fraction
     segments: tuple[Segment, ...]
+    text: tuple[TextOccurrence, ...] = ()
+    motion: MotionManifest | None = None
 
 
 def _round(value: Fraction) -> int:
@@ -90,6 +95,7 @@ def build_plan(project: Project) -> RenderPlan:
 
     assets = {asset.id: asset for asset in project.assets}
     segments = []
+    clip_starts = {}
     cursor = 0
     for clip in clips:
         asset = assets[clip.asset_id]
@@ -106,10 +112,22 @@ def build_plan(project: Project) -> RenderPlan:
         if start > cursor:
             segments.append(Segment(cursor, start))
         segments.append(
-            Segment(start, end, asset, clip.source_start_us, clip_duration(clip))
+            Segment(
+                start, end, asset, clip.source_start_us, clip_duration(clip), clip.id
+            )
         )
+        clip_starts[clip.id] = start
         cursor = end
-    return RenderPlan(resolution, rate, tuple(segments))
+    if any(
+        item.asset_id is None and item.end_us > clip_end(clips[-1])
+        for item in project.timeline.text
+    ):
+        raise UnsupportedExport("A text element extends beyond the exported timeline.")
+    text = resolve_text(project.timeline)
+    if any(ass_tick(item.end_us) <= ass_tick(item.start_us) for item in text):
+        raise UnsupportedExport("A visible text interval is too short for ASS timing.")
+    motion = plan_motion(project, rate, cursor, clip_end(clips[-1]), clip_starts)
+    return RenderPlan(resolution, rate, tuple(segments), text, motion)
 
 
 def _run(
@@ -117,6 +135,8 @@ def _run(
     arguments: list[str],
     deadline: float,
     source: BinaryIO | None = None,
+    *,
+    cwd: Path | None = None,
 ) -> None:
     remaining = deadline - monotonic()
     if remaining <= 0:
@@ -133,6 +153,7 @@ def _run(
                 "-n",
                 *arguments,
             ],
+            cwd=cwd,
             stdin=source if source is not None else subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -148,6 +169,8 @@ def _run(
     except OSError as error:
         raise RenderFailed("FFmpeg could not be started.") from error
     if result.returncode:
+        if b"No such filter: 'ass'" in result.stderr:
+            raise RenderFailed("Caption export requires an FFmpeg build with libass.")
         if (
             b"Unknown encoder" in result.stderr
             or b"Protocol not found" in result.stderr
@@ -249,18 +272,162 @@ def _render_segment(
         raise RenderFailed("FFmpeg returned an incomplete audio segment.")
 
 
+def _motion_assets(
+    plan: RenderPlan,
+    work: Path,
+    media_path: Callable[[UUID], Path],
+    executable: str,
+    deadline: float,
+) -> None:
+    motion = plan.motion
+    if motion is None:
+        return
+    assets = work / "motion-assets"
+    assets.mkdir()
+    for asset_id, filename in motion.images.items():
+        with media_path(asset_id).open("rb") as source:
+            _run(
+                executable,
+                [
+                    "-protocol_whitelist",
+                    "fd",
+                    "-format_whitelist",
+                    ",".join(sorted(IMAGE_FORMATS)),
+                    "-i",
+                    "fd:",
+                    "-map",
+                    "0:V:0",
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    f"scale={motion.width}:{motion.height}:force_original_aspect_ratio=decrease",
+                    "-pix_fmt",
+                    "rgba",
+                    "-threads",
+                    "1",
+                    "-update",
+                    "1",
+                    str(assets / filename),
+                ],
+                deadline,
+                source,
+            )
+    snapshots = {
+        name
+        for transition in motion.transitions
+        for name in (transition.outgoing, transition.incoming)
+    }
+    for index, segment in enumerate(plan.segments):
+        if segment.clip_id is None:
+            continue
+        for suffix, frame in (("", 0), ("-last", segment.frames - 1)):
+            name = f"edge-{segment.clip_id.hex}{suffix}.png"
+            if name not in snapshots:
+                continue
+            seek = int(frame * 1_000_000 / plan.rate)
+            _run(
+                executable,
+                [
+                    "-ss",
+                    _seconds(seek),
+                    "-i",
+                    str(work / f"segment-{index}.mp4"),
+                    "-map",
+                    "0:V:0",
+                    "-frames:v",
+                    "1",
+                    "-threads",
+                    "1",
+                    "-update",
+                    "1",
+                    str(assets / name),
+                ],
+                deadline,
+            )
+
+
+def _picture_options(
+    plan: RenderPlan,
+    work: Path,
+    media_path: Callable[[UUID], Path],
+    executable: str,
+    deadline: float,
+    progress: ReportProgress,
+) -> tuple[list[str], str, list[str]]:
+    motion = plan.motion
+    if plan.text:
+        (work / "captions.ass").write_text(
+            build_ass(plan.text, plan.resolution), encoding="utf-8"
+        )
+    if motion is None and not plan.text:
+        return [], "0:v:0", ["-c:v", "copy"]
+
+    encode = [
+        "-c:v",
+        "libx264",
+        "-threads",
+        "2",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "20",
+        "-bf",
+        "0",
+        "-fps_mode",
+        "passthrough",
+        "-pix_fmt",
+        "yuv420p",
+    ]
+    if motion is None:
+        return [], "0:v:0", ["-filter_threads", "1", "-vf", "ass=captions.ass", *encode]
+
+    _motion_assets(plan, work, media_path, executable, deadline)
+    render_motion(motion, work, deadline, progress)
+    inputs = []
+    graph = []
+    source = "0:v"
+    for index, window in enumerate(motion.windows):
+        inputs += [
+            "-framerate",
+            f"{plan.rate.numerator}/{plan.rate.denominator}",
+            "-start_number",
+            "0",
+            "-i",
+            str(work / f"motion-frames-{index}" / "frame-%06d.png"),
+        ]
+        graph += [
+            f"[{index + 2}:v]setpts=PTS+{window.start}[motion{index}]",
+            f"[{source}][motion{index}]overlay=eof_action=pass:repeatlast=0[picture{index}]",
+        ]
+        source = f"picture{index}"
+    if plan.text:
+        graph.append(f"[{source}]ass=captions.ass[captioned]")
+        source = "captioned"
+    return (
+        [*inputs, "-filter_complex_threads", "1", "-filter_complex", ";".join(graph)],
+        f"[{source}]",
+        encode,
+    )
+
+
 def render_mp4(
     plan: RenderPlan,
     media_path: Callable[[UUID], Path],
     output: Path,
     executable: str = "ffmpeg",
+    *,
+    progress: ReportProgress | None = None,
 ) -> None:
+    report = progress or (lambda _stage, _percent: None)
     deadline = monotonic() + 20 * 60
     with TemporaryDirectory(prefix=".render-", dir=output.parent) as directory:
         work = Path(directory)
         manifest = ["ffconcat version 1.0"]
         with (work / "audio.pcm").open("xb") as audio:
             for index, segment in enumerate(plan.segments):
+                report(
+                    "Preparing video and audio", round(35 * index / len(plan.segments))
+                )
                 video = work / f"segment-{index}.mp4"
                 pcm = work / "segment.pcm"
                 _render_segment(
@@ -275,6 +442,10 @@ def render_mp4(
         concat = work / "segments.ffconcat"
         concat.write_text("\n".join(manifest) + "\n", encoding="ascii")
         result = work / "result.mp4"
+        picture_input, picture_stream, video_options = _picture_options(
+            plan, work, media_path, executable, deadline, report
+        )
+        report("Encoding final MP4", 90)
         _run(
             executable,
             [
@@ -294,12 +465,12 @@ def render_mp4(
                 "2",
                 "-i",
                 str(work / "audio.pcm"),
+                *picture_input,
                 "-map",
-                "0:v:0",
+                picture_stream,
                 "-map",
                 "1:a:0",
-                "-c:v",
-                "copy",
+                *video_options,
                 "-c:a",
                 "aac",
                 "-video_track_timescale",
@@ -309,6 +480,7 @@ def render_mp4(
                 str(result),
             ],
             deadline,
+            cwd=work,
         )
         if output.exists() or output.is_symlink():
             raise RenderFailed("The export destination is already in use.")

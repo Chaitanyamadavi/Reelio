@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -69,6 +70,7 @@ CutBatch = Annotated[
     tuple[CutOperation, ...], Field(min_length=1, max_length=MAX_BATCH_EDITS)
 ]
 HistoryAction = Literal["undo", "redo"]
+TimelineEdit = CutOperation | CutBatch | HistoryAction | Callable[[Project], Timeline]
 HistoryStack = Annotated[tuple[Timeline, ...], Field(max_length=HISTORY_LIMIT)]
 
 
@@ -138,7 +140,9 @@ def _update_clip(clip: Clip, **changes: object) -> Clip:
 def _replace_tracks(timeline: Timeline, *changed: Track) -> Timeline:
     replacements = {track.id: track for track in changed}
     tracks = tuple(replacements.pop(track.id, track) for track in timeline.tracks)
-    return Timeline(tracks=tracks + tuple(replacements.values()))
+    return Timeline.model_validate(
+        {**dict(timeline), "tracks": tracks + tuple(replacements.values())}
+    )
 
 
 def _with_clips(track: Track, clips: tuple[Clip, ...]) -> Track:
@@ -299,7 +303,7 @@ def apply_cut_batch(project: Project, edits: CutBatch) -> Timeline:
 def change_timeline(
     project: Project,
     history: TimelineHistory,
-    action: CutOperation | CutBatch | HistoryAction,
+    action: TimelineEdit,
 ) -> tuple[Timeline, TimelineHistory]:
     undo, redo = history.undo, history.redo
     if action == "undo":
@@ -311,11 +315,12 @@ def change_timeline(
             raise EditConflict("There is no timeline edit to redo.")
         timeline, undo, redo = redo[-1], (*undo, project.timeline), redo[:-1]
     else:
-        timeline = (
-            apply_cut_batch(project, action)
-            if isinstance(action, tuple)
-            else apply_cut(project, action)
-        )
+        if callable(action):
+            timeline = action(project)
+        elif isinstance(action, tuple):
+            timeline = apply_cut_batch(project, action)
+        else:
+            timeline = apply_cut(project, action)
         if timeline == project.timeline:
             return timeline, history
         undo, redo = (*undo, project.timeline), ()
