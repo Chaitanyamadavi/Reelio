@@ -1,0 +1,78 @@
+import os
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict
+
+from reelio_core.cut import CutOperation, TimelineState
+from reelio_core.models import Timestamp
+from reelio_render.jobs import ExportJobs, ExportStatus
+
+from .projects import Store
+
+router = APIRouter(prefix="/api/projects/{project_id}", tags=["editing"])
+jobs = ExportJobs(os.environ.get("REELIO_FFMPEG", "ffmpeg"))
+
+
+def get_export_jobs() -> ExportJobs:
+    return jobs
+
+
+Jobs = Annotated[ExportJobs, Depends(get_export_jobs)]
+
+
+class RevisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: Timestamp
+
+
+class EditRequest(RevisionRequest):
+    edit: CutOperation
+
+
+@router.get("/timeline/state")
+def timeline_state(project_id: UUID, projects: Store) -> TimelineState:
+    return projects.timeline_state(project_id)
+
+
+@router.post("/timeline/edits")
+def edit_timeline(
+    project_id: UUID, body: EditRequest, projects: Store
+) -> TimelineState:
+    return projects.edit_timeline(project_id, body.revision, body.edit)
+
+
+@router.post("/timeline/undo")
+def undo(project_id: UUID, body: RevisionRequest, projects: Store) -> TimelineState:
+    return projects.edit_timeline(project_id, body.revision, "undo")
+
+
+@router.post("/timeline/redo")
+def redo(project_id: UUID, body: RevisionRequest, projects: Store) -> TimelineState:
+    return projects.edit_timeline(project_id, body.revision, "redo")
+
+
+@router.post("/exports", status_code=202)
+def start_export(
+    project_id: UUID, body: RevisionRequest, projects: Store, exports: Jobs
+) -> ExportStatus:
+    return exports.start(projects, project_id, body.revision)
+
+
+@router.get("/exports/{job_id}")
+def export_status(project_id: UUID, job_id: UUID, exports: Jobs) -> ExportStatus:
+    return exports.get(project_id, job_id)
+
+
+@router.get("/exports/{job_id}/video", response_class=FileResponse)
+def export_video(
+    project_id: UUID, job_id: UUID, projects: Store, exports: Jobs
+) -> FileResponse:
+    return FileResponse(
+        exports.output(projects, project_id, job_id),
+        media_type="video/mp4",
+        filename="reelio-export.mp4",
+        content_disposition_type="inline",
+    )

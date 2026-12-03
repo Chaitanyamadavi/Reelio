@@ -3,6 +3,8 @@ import { afterEach, expect, it, vi } from "vitest"
 import Projects from "@/Projects"
 import type { MediaAsset, Project } from "@/lib/projects"
 
+vi.mock("@/TimelineEditor", () => ({ default: () => null }))
+
 const project: Project = {
   id: "test-id",
   name: "Launch video",

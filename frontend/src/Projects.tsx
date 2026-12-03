@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
+import TimelineEditor from "@/TimelineEditor"
 import { Button } from "@/components/ui/button"
 import {
   createProject,
@@ -174,6 +175,7 @@ export default function Projects() {
       {project && (
         <section aria-labelledby="project-heading" className="space-y-4 rounded-xl border bg-card p-5">
           <h3 id="project-heading" className="break-words text-xl font-semibold">{project.name}</h3>
+          <h4 className="font-semibold">Media library</h4>
           <form key={project.id} onSubmit={handleImport} className="space-y-2">
             <label className="block text-sm font-medium" htmlFor="media-file">Media file</label>
             <div className="flex flex-wrap items-center gap-2">
@@ -198,6 +200,7 @@ export default function Projects() {
               {project.assets.map((asset) => <MediaMetadata key={asset.id} asset={asset} />)}
             </ul>
           )}
+          <TimelineEditor key={project.id} project={project} />
         </section>
       )}
     </section>

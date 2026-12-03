@@ -23,14 +23,23 @@ export type MediaAsset = {
 export type Project = ProjectSummary & {
   settings: { resolution: Resolution; frame_rate: FrameRate }
   assets: MediaAsset[]
-  timeline: { tracks: unknown[] }
+  timeline: Timeline
+}
+
+export class ProjectRequestError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message)
+  }
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`/api/projects${path}`, { cache: "no-store", ...options })
   if (!response.ok) {
     const body: { detail?: unknown } | null = await response.json().catch(() => null)
-    throw new Error(typeof body?.detail === "string" ? body.detail : `Request failed (${response.status}).`)
+    throw new ProjectRequestError(
+      response.status,
+      typeof body?.detail === "string" ? body.detail : `Request failed (${response.status}).`,
+    )
   }
   return response.json() as Promise<T>
 }
@@ -44,11 +53,7 @@ export function loadProject(id: string) {
 }
 
 export function createProject(name: string) {
-  return request<Project>("", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name }),
-  })
+  return postJson<Project>("", { name })
 }
 
 export function importAsset(projectId: string, file: File) {
@@ -58,4 +63,70 @@ export function importAsset(projectId: string, file: File) {
     headers: { "Content-Type": "application/octet-stream" },
     body: file,
   })
+}
+
+export type Clip = {
+  id: string
+  asset_id: string
+  source_start_us: number
+  source_end_us: number
+  timeline_start_us: number
+}
+
+type Track = { id: string; name: string; clips: Clip[] }
+type Timeline = { tracks: Track[] }
+export type TimelineState = {
+  timeline: Timeline
+  revision: number
+  can_undo: boolean
+  can_redo: boolean
+}
+
+export type CutEdit =
+  | { operation: "add"; asset_id: string; track_id?: string; source_end_us?: number }
+  | { operation: "trim"; clip_id: string; source_start_us: number; source_end_us: number }
+  | { operation: "split"; clip_id: string; timeline_time_us: number }
+  | { operation: "move"; clip_id: string; timeline_start_us: number }
+  | { operation: "delete" | "ripple_delete"; clip_id: string }
+
+export type ExportStatus = {
+  id: string
+  revision: number
+  status: "queued" | "running" | "succeeded" | "failed"
+  error: string | null
+}
+
+function postJson<T>(path: string, body: object) {
+  return request<T>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+}
+
+export function loadTimeline(id: string, signal: AbortSignal) {
+  return request<TimelineState>(`/${encodeURIComponent(id)}/timeline/state`, { signal })
+}
+
+export function editTimeline(id: string, revision: number, edit: CutEdit | "undo" | "redo") {
+  const path = `/${encodeURIComponent(id)}/timeline`
+  return typeof edit === "string"
+    ? postJson<TimelineState>(`${path}/${edit}`, { revision })
+    : postJson<TimelineState>(`${path}/edits`, { revision, edit })
+}
+
+function exportPath(id: string, jobId: string) {
+  return `/${encodeURIComponent(id)}/exports/${encodeURIComponent(jobId)}`
+}
+
+export function startExport(id: string, revision: number) {
+  return postJson<ExportStatus>(`/${encodeURIComponent(id)}/exports`, { revision })
+}
+
+export function exportStatus(id: string, jobId: string, signal: AbortSignal) {
+  return request<ExportStatus>(exportPath(id, jobId), { signal })
+}
+
+export function exportVideoUrl(id: string, jobId: string) {
+  return `/api/projects${exportPath(id, jobId)}/video`
 }
