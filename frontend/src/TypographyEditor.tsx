@@ -121,8 +121,8 @@ function markedText(cue: TypographyPage["active"][number], time: number): ReactN
 }
 
 export default function TypographyEditor({
-  project, span, revision, onEdited,
-}: { project: Project; span: number; revision?: number; onEdited: () => void }) {
+  project, span, revision, onEdited, initialSelection,
+}: { project: Project; span: number; revision?: number; onEdited: () => void; initialSelection?: string }) {
   const id = project.id
   const [models, setModels] = useState<ModelSizes | null>(null)
   const [model, setModel] = useState<keyof ModelSizes>("tiny")
@@ -133,7 +133,7 @@ export default function TypographyEditor({
   const [view, setView] = useState<TypographyPage | null>(null)
   const [offset, setOffset] = useState(0)
   const [preview, setPreview] = useState(0)
-  const [selected, setSelected] = useState("")
+  const [selected, setSelected] = useState(initialSelection ?? "")
   const [refresh, setRefresh] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")

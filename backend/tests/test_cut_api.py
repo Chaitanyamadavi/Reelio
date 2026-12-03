@@ -221,7 +221,7 @@ def wait_for_export(client, job_path):
     deadline = monotonic() + 5
     while monotonic() < deadline:
         job = client.get(job_path).json()
-        if job["status"] in {"failed", "succeeded"}:
+        if job["status"] in {"failed", "succeeded", "cancelled"}:
             return job
         sleep(0.02)
     pytest.fail("The export did not finish")
@@ -278,4 +278,78 @@ def test_motion_preview_reuses_export_status_at_lower_resolution(
     path = root + f"/exports/{response.json()['id']}"
     assert wait_for_export(client, path)["progress"] == 100
     assert client.get(path + "/video").content == b"motion-preview"
+    assert client.get(root + "/exports").status_code == 404
+
+
+def test_cinematic_intro_checks_revision_and_is_undoable(editing_client):
+    client, root, asset = editing_client
+    client.post(root + "/timeline/edits", json={"revision": 0, "edit": add(asset)})
+    path = root + "/skills/cinematic-intro"
+    assert (
+        client.post(path, json={"revision": 0, "title": "Opening"}).status_code == 409
+    )
+    response = client.post(path, json={"revision": 1, "title": "Opening"})
+    assert response.status_code == 200
+    assert response.json()["revision"] == 2
+    timeline = client.get(root + "/timeline/state").json()["timeline"]
+    assert timeline["motion"][0]["properties"]["text"] == "Opening"
+    assert timeline["motion"][0]["end_us"] == 1_000_000
+    undone = client.post(root + "/timeline/undo", json={"revision": 2}).json()
+    assert not undone["timeline"].get("motion")
+    assert undone["timeline"]["tracks"][0]["clips"] == timeline["tracks"][0]["clips"]
+
+
+def test_cancel_export_removes_output_and_releases_worker(editing_client, monkeypatch):
+    client, root, asset = editing_client
+    started, finish = Event(), Event()
+
+    def render(_plan, _resolve, output, _executable):
+        started.set()
+        assert finish.wait(timeout=5)
+        output.write_bytes(b"test-video")
+
+    monkeypatch.setattr("reelio_render.jobs.render_mp4", render)
+    client.post(root + "/timeline/edits", json={"revision": 0, "edit": add(asset)})
+    job = client.post(root + "/exports", json={"revision": 1}).json()
+    path = root + "/exports/" + job["id"]
+    try:
+        assert started.wait(timeout=2)
+        assert client.post(path + "/cancel").status_code == 200
+    finally:
+        finish.set()
+    assert wait_for_export(client, path)["status"] == "cancelled"
+    assert client.get(path + "/video").status_code == 409
+    retry = client.post(root + "/exports", json={"revision": 1})
+    assert retry.status_code == 202
+    assert (
+        wait_for_export(client, root + "/exports/" + retry.json()["id"])["status"]
+        == "succeeded"
+    )
+
+
+def test_source_proxy_uses_asset_and_reuses_output_after_edits(
+    editing_client, monkeypatch
+):
+    client, root, asset = editing_client
+    rendered = []
+
+    def render(plan, _resolve, output, _executable):
+        rendered.append(plan)
+        output.write_bytes(b"proxy-video")
+
+    monkeypatch.setattr("reelio_render.jobs.render_mp4", render)
+    proxy_path = root + f"/assets/{asset.id}/proxy"
+    response = client.post(proxy_path, json={"revision": 0, "mode": "eco"})
+    assert response.status_code == 202
+    job = response.json()
+    assert job["source_asset_id"] == str(asset.id)
+    assert (
+        wait_for_export(client, root + "/exports/" + job["id"])["status"] == "succeeded"
+    )
+    assert rendered[0].resolution.width == 640
+    assert rendered[0].segments[0].source_duration_us == 2_000_000
+
+    client.post(root + "/timeline/edits", json={"revision": 0, "edit": add(asset)})
+    cached = client.post(proxy_path, json={"revision": 1, "mode": "eco"}).json()
+    assert cached["id"] == job["id"] and len(rendered) == 1
     assert client.get(root + "/exports").status_code == 404

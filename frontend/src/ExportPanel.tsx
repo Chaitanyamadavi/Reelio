@@ -1,21 +1,32 @@
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { exportStatus, exportVideoUrl, ProjectRequestError, startExport, startMotionPreview, type ExportStatus } from "@/lib/projects"
+import { cancelExport, latestExport, exportStatus, exportVideoUrl, ProjectRequestError, startExport, startMotionPreview, type ExportStatus, type RenderMode } from "@/lib/projects"
 
 const labels = {
   queued: "Export queued…",
   running: "Exporting…",
   succeeded: "Export ready.",
   failed: "Export failed.",
+  cancelled: "Export cancelled.",
 }
 
 export default function ExportPanel({
-  projectId, revision, enabled, preview = false,
-}: { projectId: string; revision: number; enabled: boolean; preview?: boolean }) {
+  projectId, revision, enabled, preview = false, mode,
+}: { projectId: string; revision: number; enabled: boolean; preview?: boolean; mode?: RenderMode }) {
   const [job, setJob] = useState<ExportStatus | null>(null)
+  const [cancelling, setCancelling] = useState(false)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState("")
   const active = job?.status === "queued" || job?.status === "running"
+
+  useEffect(() => {
+    if (preview || !mode) return
+    const controller = new AbortController()
+    void latestExport(projectId, controller.signal).then((current) => {
+      if (!controller.signal.aborted) setJob((job) => job ?? current)
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [projectId, preview, mode])
 
   useEffect(() => {
     if (!active || !job) return
@@ -53,11 +64,24 @@ export default function ExportPanel({
     setError("")
     setStarting(true)
     try {
-      setJob(await (preview ? startMotionPreview : startExport)(projectId, revision))
+      setJob(await (preview ? startMotionPreview : startExport)(projectId, revision, mode))
     } catch (error) {
       setError(error instanceof Error ? error.message : "The export could not start.")
     } finally {
       setStarting(false)
+    }
+  }
+
+  async function cancel() {
+    if (!job) return
+    setCancelling(true)
+    try {
+      const next = await cancelExport(projectId, job.id)
+      setJob((current) => current?.id !== next.id || current.status === "cancelled" ? current : next)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not cancel the export.")
+    } finally {
+      setCancelling(false)
     }
   }
 
@@ -68,9 +92,11 @@ export default function ExportPanel({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h4 id={heading} className="text-sm font-semibold">{preview ? "Motion preview" : "Export"}</h4>
         <Button type="button" disabled={!enabled || starting || active} onClick={() => void handleExport()}>
-          {starting || active ? (preview ? "Rendering preview…" : "Exporting…") : (preview ? "Render 640px preview" : "Export MP4")}
+          {starting || active ? (preview ? "Rendering preview…" : "Exporting…") : (preview ? "Render preview" : "Export MP4")}
         </Button>
       </div>
+      {mode && preview && <p className="text-xs text-muted-foreground">Up to {({ eco: 640, balanced: 1280, performance: 1920 })[mode]} px on the longest edge.</p>}
+      {active && <Button size="sm" variant="outline" type="button" disabled={cancelling || job?.stage === "Cancelling export"} onClick={() => void cancel()}>Cancel {preview ? "preview" : "export"}</Button>}
       {job && (
         <p role="status" className="text-sm text-muted-foreground">
           {job.stage && job.status === "running" ? job.stage + " · " + (job.progress ?? 0) + "%" : labels[job.status]} {job.revision !== revision && `Timeline revision ${job.revision}.`}
@@ -78,12 +104,15 @@ export default function ExportPanel({
       )}
       {(error || job?.error) && <p role="alert" className="text-sm text-destructive">{error || job?.error}</p>}
       {job?.status === "succeeded" && (
+        <>
         <video
           aria-label={preview ? "Motion preview video" : "Exported video"}
           className="w-full max-h-96 rounded-lg bg-black"
           controls playsInline preload="metadata"
           src={exportVideoUrl(projectId, job.id)}
         />
+        <Button asChild variant="outline" size="sm"><a href={exportVideoUrl(projectId, job.id)} download={preview ? "reelio-preview.mp4" : "reelio-export.mp4"}>Download MP4</a></Button>
+        </>
       )}
     </section>
   )

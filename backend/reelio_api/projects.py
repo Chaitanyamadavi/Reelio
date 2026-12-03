@@ -1,11 +1,16 @@
 import logging
 import os
+import shutil
+import subprocess
+from functools import lru_cache
+from mimetypes import guess_type
 from pathlib import Path
+from threading import Semaphore
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import ClientDisconnect
 
@@ -87,6 +92,92 @@ def get_media_metadata(project_id: UUID, asset_id: UUID, projects: Store) -> Med
     )
 
 
+@router.get("/{project_id}/assets/{asset_id}/content", response_class=FileResponse)
+def media_content(project_id: UUID, asset_id: UUID, projects: Store) -> FileResponse:
+    asset = get_media_metadata(project_id, asset_id, projects)
+    media_type = guess_type(asset.filename)[0]
+    if not media_type or not media_type.startswith(("video/", "audio/", "image/")):
+        media_type = "application/octet-stream"
+    if media_type == "image/svg+xml":
+        media_type = "application/octet-stream"
+    return FileResponse(
+        projects.media_path(project_id, asset_id),
+        media_type=media_type,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+thumbnail_workers = Semaphore(2)
+
+
+@lru_cache(maxsize=64)
+def _video_thumbnail(media: Path, modified_ns: int, ffmpeg: str) -> bytes:
+    del modified_ns  # Invalidate the cache if the underlying media changes.
+    command = [
+        ffmpeg,
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-filter_threads",
+        "1",
+        "-protocol_whitelist",
+        "fd",
+        "-format_whitelist",
+        "mov,matroska,ogg",
+        "-threads",
+        "1",
+        "-i",
+        "fd:",
+        "-map",
+        "0:V:0",
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale=320:180:force_original_aspect_ratio=decrease",
+        "-threads",
+        "1",
+        "-c:v",
+        "mjpeg",
+        "-f",
+        "image2pipe",
+        "pipe:1",
+    ]
+    nice = shutil.which("nice")
+    if nice:
+        command = [nice, "-n", "10", *command]
+    with thumbnail_workers, media.open("rb") as source:
+        result = subprocess.run(
+            command, stdin=source, capture_output=True, timeout=8, check=True
+        )
+    if not result.stdout:
+        raise OSError("Video thumbnail contains no image data")
+    return result.stdout
+
+
+@router.get("/{project_id}/assets/{asset_id}/thumbnail", response_class=Response)
+def video_thumbnail(project_id: UUID, asset_id: UUID, projects: Store) -> Response:
+    asset = get_media_metadata(project_id, asset_id, projects)
+    if asset.kind != "video":
+        raise HTTPException(
+            status_code=404, detail="This asset has no video thumbnail."
+        )
+    media = projects.media_path(project_id, asset_id)
+    try:
+        jpeg = _video_thumbnail(
+            media, media.stat().st_mtime_ns, os.environ.get("REELIO_FFMPEG", "ffmpeg")
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise HTTPException(
+            status_code=422, detail="Could not read a thumbnail from this video."
+        ) from error
+    return Response(
+        jpeg,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
+
+
 @router.get("/{project_id}/timeline")
 def load_timeline(project_id: UUID, projects: Store) -> Timeline:
     return projects.load(project_id).timeline
@@ -111,6 +202,7 @@ async def import_asset(
     filename: Annotated[Filename, Query()],
     request: Request,
     projects: Store,
+    initialize_timeline: bool = False,
 ) -> MediaAsset:
     if (
         request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
@@ -120,7 +212,12 @@ async def import_asset(
             status_code=415, detail="Send the file as application/octet-stream."
         )
     try:
-        return await projects.import_media(project_id, filename, request.stream())
+        return await projects.import_media(
+            project_id,
+            filename,
+            request.stream(),
+            initialize_timeline=initialize_timeline,
+        )
     except ClientDisconnect as error:
         raise HTTPException(
             status_code=400, detail="The media upload was interrupted."

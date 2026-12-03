@@ -44,6 +44,9 @@ TOOL_NAMES = {
     "edit_caption",
     "delete_caption",
     "apply_caption_style",
+    "list_editing_skills",
+    "apply_editing_skill",
+    "cancel_render",
     "list_motion_presets",
     "add_motion_element",
     "edit_motion_element",
@@ -363,6 +366,23 @@ def test_stdio_batch_is_atomic_and_api_writes_share_the_same_revision(
             )
             assert updated["revision"] == visible["revision"] == 4
             assert len(visible["clips"]) == 1 and visible["next_offset"] == 1
+            recipes = await call(session, "list_editing_skills")
+            assert "cinematic-intro" in recipes
+            result = await call(
+                session,
+                "apply_editing_skill",
+                project_id=identifier,
+                skill="cinematic-intro",
+                revision=4,
+                title="Shared title",
+            )
+            assert result["revision"] == 5
+            applied = (await api.get(f"{destination}/state")).json()
+            assert (
+                applied["timeline"]["motion"][0]["properties"]["text"] == "Shared title"
+            )
+            undone = await call(session, "undo", project_id=identifier, revision=5)
+            assert undone["revision"] == 6 and undone["motion_count"] == 0
 
     asyncio.run(exercise())
 

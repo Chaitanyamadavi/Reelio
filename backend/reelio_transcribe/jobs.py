@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from reelio_core.errors import EditConflict, InvalidEdit, ProjectError, StorageError
 from reelio_core.models import MediaAsset
 from reelio_core.probe import PROBE_FORMATS
+from reelio_core.resources import heavy_work
 from reelio_core.store import ProjectStore, write_document
 
 from .models import Transcript, TranscriptionOptions
@@ -111,6 +112,10 @@ class TranscriptionJobs:
         with self._lock:
             if self._active is not None:
                 raise EditConflict("A transcription job is already running.")
+            if not heavy_work.acquire(blocking=False):
+                raise EditConflict(
+                    "Reelio is processing media. Try again when the current job finishes."
+                )
             job = TranscriptionStatus(
                 id=uuid4(), project_id=project_id, asset_id=asset_id
             )
@@ -125,6 +130,7 @@ class TranscriptionJobs:
             except RuntimeError as error:
                 self._active = None
                 del self._jobs[job.id]
+                heavy_work.release()
                 raise EditConflict(
                     "Could not start the transcription worker."
                 ) from error
@@ -205,8 +211,12 @@ class TranscriptionJobs:
     def _update(self, job_id: UUID, **changes) -> None:
         with self._lock:
             self._jobs[job_id] = self._jobs[job_id].model_copy(update=changes)
-            if changes.get("status") in {"succeeded", "failed"}:
+            if (
+                changes.get("status") in {"succeeded", "failed"}
+                and self._active == job_id
+            ):
                 self._active = None
+                heavy_work.release()
 
     def _work(
         self,
@@ -267,6 +277,7 @@ class TranscriptionJobs:
             with self._lock:
                 if self._active == job.id:
                     self._active = None
+                    heavy_work.release()
 
     def _transcribe(
         self, folder, source, key, asset, options, job_id, deadline, destination

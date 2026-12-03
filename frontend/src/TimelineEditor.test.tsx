@@ -79,6 +79,7 @@ it("shows export status and loads playback after the background job succeeds", a
   render(<TimelineEditor project={project} />)
 
   await screen.findByRole("button", { name: /intro\.mp4 at 0 seconds/ })
+  fireEvent.click(screen.getByRole("button", { name: "Export" }))
   fireEvent.click(screen.getByRole("button", { name: "Export MP4" }))
   await screen.findByText("Export queued…")
   const video = await screen.findByLabelText("Exported video")
@@ -94,6 +95,7 @@ it("lets the user retry after the backend loses an active export job", async () 
   render(<TimelineEditor project={project} />)
 
   await screen.findByRole("button", { name: /intro\.mp4 at 0 seconds/ })
+  fireEvent.click(screen.getByRole("button", { name: "Export" }))
   fireEvent.click(screen.getByRole("button", { name: "Export MP4" }))
   expect((await screen.findByRole("alert")).textContent).toBe("This export job is no longer available.")
   expect((screen.getByRole("button", { name: "Export MP4" }) as HTMLButtonElement).disabled).toBe(false)

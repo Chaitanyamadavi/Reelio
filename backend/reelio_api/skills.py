@@ -1,0 +1,305 @@
+import os
+import re
+import subprocess
+from fractions import Fraction
+from threading import Event
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter
+from pydantic import BaseModel
+
+from reelio_core.cut import AddClip, DeleteClip, apply_cut_batch, clip_end
+from reelio_core.errors import EditConflict, InvalidEdit
+from reelio_core.models import Colour, Project, Timeline
+from reelio_core.motion import PRESETS, add_motion, make_preset
+from reelio_core.motion_models import MotionProperties, MotionText, Transform
+from reelio_core.resources import heavy_work
+from reelio_core.typography import caption_style, generate_captions
+from reelio_render.control import RenderControl
+from reelio_transcribe.jobs import TranscriptionStatus
+from reelio_transcribe.models import TranscriptionOptions
+
+from .editing import RevisionRequest
+from .projects import Store
+from .typography import Jobs
+
+router = APIRouter(prefix="/api/projects/{project_id}/skills", tags=["skills"])
+Skill = Literal[
+    "clean-cut",
+    "caption-studio",
+    "podcast-polish",
+    "cinematic-intro",
+    "product-showcase",
+]
+SKILLS: dict[Skill, str] = {
+    "clean-cut": "Remove long silent sections from a single primary video clip.",
+    "caption-studio": "Use local speech recognition and apply styled, source-linked captions.",
+    "podcast-polish": "Remove long pauses and add captions and an opening lower third, as one edit.",
+    "cinematic-intro": "Add an animated title over the beginning of the primary video.",
+    "product-showcase": "Add an imported still and animated feature text over the primary video.",
+}
+
+
+class SkillRequest(RevisionRequest):
+    asset_id: UUID | None = None
+    image_id: UUID | None = None
+    transcript_id: UUID | None = None
+    allow_download: bool = False
+    title: MotionText = ""
+    accent: Colour = "#8875F5"
+
+
+class SkillResult(BaseModel):
+    revision: int
+    message: str
+    transcription: TranscriptionStatus | None = None
+
+
+def speech_ranges(
+    log: str, start: int, end: int, minimum: int
+) -> list[tuple[int, int]]:
+    cursor = start
+    silent_start = None
+    kept = []
+    for kind, value in re.findall(r"silence_(start|end): (-?\d+(?:\.\d+)?)", log):
+        point = min(end, max(start, round(float(value) * 1_000_000) + start))
+        if kind == "start":
+            silent_start = point
+        elif silent_start is not None:
+            boundary = min(end, silent_start + 90_000)
+            if boundary - cursor >= minimum:
+                kept.append((cursor, boundary))
+            cursor = max(cursor, point - 90_000)
+            silent_start = None
+    final = end if silent_start is None else min(end, silent_start + 90_000)
+    if final - cursor >= minimum:
+        kept.append((cursor, final))
+    return kept
+
+
+def clean_cut(project: Project, store: Store) -> Timeline:
+    timeline = project.timeline
+    if len(timeline.tracks) != 1 or len(timeline.tracks[0].clips) != 1:
+        raise InvalidEdit(
+            "Clean Cut currently requires a single video clip on the timeline."
+        )
+    if (
+        timeline.motion
+        or timeline.transitions
+        or any(text.asset_id is None for text in timeline.text)
+    ):
+        raise InvalidEdit(
+            "Apply Clean Cut before adding timeline-positioned titles, graphics or transitions."
+        )
+    clip = timeline.tracks[0].clips[0]
+    asset = next(asset for asset in project.assets if asset.id == clip.asset_id)
+    if asset.kind != "video" or not asset.has_audio:
+        raise InvalidEdit("Choose a video with source audio for silence detection.")
+    if not heavy_work.acquire(blocking=False):
+        raise EditConflict(
+            "Reelio is processing media. Try again when the current job finishes."
+        )
+    try:
+        duration = (clip.source_end_us - clip.source_start_us) / 1_000_000
+        with store.media_path(project.id, clip.asset_id).open("rb") as media:
+            control = RenderControl("eco", Event())
+            result = subprocess.run(
+                control.command(
+                    [
+                        os.environ.get("REELIO_FFMPEG", "ffmpeg"),
+                        "-nostdin",
+                        "-hide_banner",
+                        "-loglevel",
+                        "info",
+                        "-threads",
+                        "1",
+                        "-ss",
+                        str(clip.source_start_us / 1_000_000),
+                        "-protocol_whitelist",
+                        "fd",
+                        "-format_whitelist",
+                        "mov,matroska,ogg",
+                        "-i",
+                        "fd:",
+                        "-t",
+                        str(duration),
+                        "-map",
+                        "0:a:0",
+                        "-vn",
+                        "-sn",
+                        "-dn",
+                        "-af",
+                        f"atrim=end={duration},silencedetect=noise=-35dB:d=0.45",
+                        "-f",
+                        "null",
+                        "-",
+                    ]
+                ),
+                stdin=media,
+                capture_output=True,
+                timeout=60,
+                check=False,
+                text=True,
+            )
+        if result.returncode:
+            raise InvalidEdit("FFmpeg could not analyze this source audio.")
+    except subprocess.TimeoutExpired as error:
+        raise InvalidEdit(
+            "Silence analysis took too long. Try a shorter clip."
+        ) from error
+    except OSError as error:
+        raise InvalidEdit(
+            "Silence analysis requires a working FFmpeg installation."
+        ) from error
+    finally:
+        heavy_work.release()
+
+    rate = project.settings.frame_rate
+    minimum = max(
+        125_000, round(Fraction(2_000_000 * rate.denominator, rate.numerator))
+    )
+    ranges = speech_ranges(
+        result.stderr, clip.source_start_us, clip.source_end_us, minimum
+    )
+    if not ranges:
+        raise InvalidEdit(
+            "No usable audio sections were detected. The timeline was kept."
+        )
+    if ranges == [(clip.source_start_us, clip.source_end_us)]:
+        return timeline
+    if len(ranges) > 49:
+        raise InvalidEdit(
+            "This clip has too many pauses for one edit. Analyze a shorter clip."
+        )
+    edits = [DeleteClip(operation="delete", clip_id=clip.id)]
+    cursor = clip.timeline_start_us
+    for start, end in ranges:
+        edits.append(
+            AddClip(
+                operation="add",
+                asset_id=asset.id,
+                source_start_us=start,
+                source_end_us=end,
+                timeline_start_us=cursor,
+                track_id=timeline.tracks[0].id,
+            )
+        )
+        cursor += end - start
+    return apply_cut_batch(project, tuple(edits))
+
+
+@router.post("/{skill}")
+def apply_skill(
+    project_id: UUID, skill: Skill, body: SkillRequest, store: Store, jobs: Jobs
+) -> SkillResult:
+    project = store.export_snapshot(project_id, body.revision)
+    clips = project.timeline.tracks[0].clips if project.timeline.tracks else ()
+    assets = {asset.id: asset for asset in project.assets}
+    video_clips = tuple(clip for clip in clips if assets[clip.asset_id].kind == "video")
+    if not video_clips:
+        raise InvalidEdit(
+            "Add a video clip to the primary timeline before applying this skill."
+        )
+    first = min(video_clips, key=lambda clip: clip.timeline_start_us)
+    captions = skill in ("caption-studio", "podcast-polish")
+    transcript = None
+    if captions:
+        asset_id = body.asset_id or first.asset_id
+        if not any(clip.asset_id == asset_id for clip in video_clips):
+            raise InvalidEdit("Choose a video asset that is on the primary timeline.")
+        if skill == "podcast-polish" and (
+            len(clips) != 1 or first.asset_id != asset_id
+        ):
+            raise InvalidEdit(
+                "Podcast Polish currently requires a single video clip on the primary timeline."
+            )
+        if body.transcript_id is None:
+            job = jobs.start(
+                store,
+                project_id,
+                asset_id,
+                TranscriptionOptions(allow_download=body.allow_download),
+            )
+            return SkillResult(
+                revision=body.revision,
+                message="Transcribing source audio",
+                transcription=job,
+            )
+        transcript = jobs.load(store, project_id, body.transcript_id)
+        if transcript.asset_id != asset_id:
+            raise InvalidEdit("The transcript belongs to a different source video.")
+
+    timeline = (
+        clean_cut(project, store)
+        if skill in ("clean-cut", "podcast-polish")
+        else project.timeline
+    )
+    source = project.model_copy(update={"timeline": timeline})
+    if transcript is not None:
+        style = caption_style("podcast" if skill == "podcast-polish" else "bold")
+        timeline = generate_captions(
+            source, transcript.asset_id, transcript.segments, style, replace=True
+        )
+        source = source.model_copy(update={"timeline": timeline})
+    if skill in ("cinematic-intro", "product-showcase", "podcast-polish"):
+        first = min(
+            source.timeline.tracks[0].clips, key=lambda clip: clip.timeline_start_us
+        )
+        start, end = (
+            first.timeline_start_us,
+            min(clip_end(first), first.timeline_start_us + 3_000_000),
+        )
+        preset = {
+            "cinematic-intro": "cinematic_title",
+            "product-showcase": "product_feature_card",
+            "podcast-polish": "minimal_lower_third",
+        }[skill]
+        title = body.title.strip()
+        if not title and skill != "podcast-polish":
+            raise InvalidEdit("Enter a title for this skill.")
+        props = PRESETS[preset][4].model_copy(
+            update={"text": title or "Podcast", "accent": body.accent}
+        )
+        resolution = project.settings.resolution
+        if resolution.height > resolution.width:
+            portrait_font_size = {
+                "cinematic-intro": 34,
+                "product-showcase": 26,
+                "podcast-polish": 28,
+            }
+            props = props.model_copy(update={"font_size": portrait_font_size[skill]})
+        if skill == "product-showcase":
+            image = assets.get(body.image_id)
+            if image is None or image.kind != "image":
+                raise InvalidEdit(
+                    "Import and select a still image for Product Showcase."
+                )
+            logo = make_preset(
+                "logo_reveal",
+                start,
+                end,
+                properties=MotionProperties(image_asset_id=image.id),
+                transform=Transform(x=28, width=44, height=58),
+            )
+            timeline = add_motion(source, logo)
+            source = source.model_copy(update={"timeline": timeline})
+            props = props.model_copy(update={"subtitle": ""})
+        element = make_preset(
+            preset,
+            start,
+            end,
+            properties=props,
+            transform=Transform(x=74, width=44, height=29)
+            if skill == "product-showcase"
+            else None,
+            layer=1 if skill == "product-showcase" else 0,
+        )
+        timeline = add_motion(source, element)
+    state = store.edit_timeline(project_id, body.revision, lambda _project: timeline)
+    return SkillResult(
+        revision=state.revision,
+        message="Skill applied. Undo from the timeline."
+        if state.revision != body.revision
+        else "No long pauses found.",
+    )

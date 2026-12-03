@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ from reelio_core.errors import UnsupportedExport
 from reelio_core.models import Project
 from reelio_core.motion_models import Direction, MotionElement, TransitionKind
 
+from .control import PROFILES, render_control
 from .errors import RenderFailed
 
 logger = logging.getLogger(__name__)
@@ -200,7 +202,75 @@ def _stop_renderer(process: subprocess.Popen) -> None:
         process.wait(timeout=3)
 
 
+# Keep one completed set of frames for the most recent controlled render.
+# The job scheduler serializes access, and hard links avoid copying PNG bytes.
+_frame_cache: TemporaryDirectory | None = None
+_frame_key: str | None = None
+
+
+def _frame_signature(manifest: MotionManifest, work: Path) -> str:
+    digest = hashlib.sha256(manifest.model_dump_json().encode())
+    for asset in sorted((work / "motion-assets").glob("*.png")):
+        digest.update(asset.name.encode())
+        with asset.open("rb") as source:
+            digest.update(hashlib.file_digest(source, "sha256").digest())
+    return digest.hexdigest()
+
+
+def _link_frames(source: Path, destination: Path, manifest: MotionManifest) -> None:
+    for index in range(len(manifest.windows)):
+        name = f"motion-frames-{index}"
+        shutil.copytree(source / name, destination / name, copy_function=os.link)
+
+
+def _cached_frames(key: str, work: Path, manifest: MotionManifest) -> bool:
+    if _frame_cache is None or _frame_key != key:
+        return False
+    cache = Path(_frame_cache.name)
+    if cache.parent != work.parent:
+        return False
+    try:
+        _link_frames(cache, work, manifest)
+    except OSError:
+        for index in range(len(manifest.windows)):
+            shutil.rmtree(work / f"motion-frames-{index}", ignore_errors=True)
+        return False
+    return True
+
+
 def render_motion(
+    manifest: MotionManifest, work: Path, deadline: float, progress: ReportProgress
+) -> None:
+    global _frame_cache, _frame_key
+
+    control = render_control.get()
+    if not control:
+        _render_frames(manifest, work, deadline, progress)
+        return
+    control.check(work)
+    key = _frame_signature(manifest, work)
+    if _cached_frames(key, work, manifest):
+        progress("Reusing motion graphics", 85)
+        return
+    if _frame_cache is not None:
+        _frame_cache.cleanup()
+        _frame_cache = None
+        _frame_key = None
+    _render_frames(manifest, work, deadline, progress)
+    control.check(work)
+    try:
+        cache = TemporaryDirectory(prefix=".motion-cache-", dir=work.parent)
+        try:
+            _link_frames(work, Path(cache.name), manifest)
+        except OSError:
+            cache.cleanup()
+        else:
+            _frame_cache, _frame_key = cache, key
+    except OSError:
+        logger.debug("Could not retain reusable motion frames", exc_info=True)
+
+
+def _render_frames(
     manifest: MotionManifest, work: Path, deadline: float, progress: ReportProgress
 ) -> None:
     node = shutil.which(os.environ.get("REELIO_NODE", "node"))
@@ -208,8 +278,10 @@ def render_motion(
         raise RenderFailed(
             "Motion rendering requires Node.js and the Reelio renderer workspace."
         )
+    control = render_control.get()
+    threads = PROFILES[control.mode].motion_workers if control else None
     try:
-        concurrency = int(os.environ.get("REELIO_MOTION_CONCURRENCY", "1"))
+        concurrency = threads or int(os.environ.get("REELIO_MOTION_CONCURRENCY", "1"))
     except ValueError as error:
         raise RenderFailed(
             "REELIO_MOTION_CONCURRENCY must be an integer from 1 to 4."
@@ -226,8 +298,12 @@ def render_motion(
         (work / "motion.log").open("w+b") as log,
     ):
         try:
+            command = [node, str(RENDER_ENTRY), str(work), chrome, str(concurrency)]
+            if control:
+                command = control.command(command)
+            next_resource_check = 0.0
             with subprocess.Popen(
-                [node, str(RENDER_ENTRY), str(work), chrome, str(concurrency)],
+                command,
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -236,6 +312,17 @@ def render_motion(
                 | {"TMPDIR": browser_tmp, "TEMP": browser_tmp, "TMP": browser_tmp},
             ) as process:
                 while process.poll() is None:
+                    if control:
+                        try:
+                            control.check()
+                            now = monotonic()
+                            if now >= next_resource_check:
+                                control.check(work)
+                                control.check_memory()
+                                next_resource_check = now + 1
+                        except RenderFailed:
+                            _stop_renderer(process)
+                            raise
                     remaining = deadline - monotonic()
                     if remaining <= 0:
                         _stop_renderer(process)

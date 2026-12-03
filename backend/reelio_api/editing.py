@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from reelio_core.cut import CutBatch, CutOperation, TimelineState
 from reelio_core.models import Timestamp
+from reelio_render.control import Mode
 from reelio_render.jobs import ExportJobs, ExportStatus
 
 from .projects import Store
@@ -26,6 +27,10 @@ Jobs = Annotated[ExportJobs, Depends(get_export_jobs)]
 class RevisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: Timestamp
+
+
+class ExportRequest(RevisionRequest):
+    mode: Mode = "eco"
 
 
 class EditRequest(RevisionRequest):
@@ -63,11 +68,29 @@ def redo(project_id: UUID, body: RevisionRequest, projects: Store) -> TimelineSt
     return projects.edit_timeline(project_id, body.revision, "redo")
 
 
+@router.post("/assets/{asset_id}/proxy", status_code=202)
+def create_source_proxy(
+    project_id: UUID,
+    asset_id: UUID,
+    body: ExportRequest,
+    projects: Store,
+    exports: Jobs,
+) -> ExportStatus:
+    return exports.start(
+        projects,
+        project_id,
+        body.revision,
+        preview=True,
+        mode=body.mode,
+        source_asset_id=asset_id,
+    )
+
+
 @router.post("/exports", status_code=202)
 def start_export(
-    project_id: UUID, body: RevisionRequest, projects: Store, exports: Jobs
+    project_id: UUID, body: ExportRequest, projects: Store, exports: Jobs
 ) -> ExportStatus:
-    return exports.start(projects, project_id, body.revision)
+    return exports.start(projects, project_id, body.revision, mode=body.mode)
 
 
 @router.get("/exports")
@@ -78,6 +101,11 @@ def latest_export(project_id: UUID, exports: Jobs) -> ExportStatus:
 @router.get("/exports/{job_id}")
 def export_status(project_id: UUID, job_id: UUID, exports: Jobs) -> ExportStatus:
     return exports.get(project_id, job_id)
+
+
+@router.post("/exports/{job_id}/cancel")
+def cancel_export(project_id: UUID, job_id: UUID, exports: Jobs) -> ExportStatus:
+    return exports.cancel(project_id, job_id)
 
 
 @router.get("/exports/{job_id}/video", response_class=FileResponse)

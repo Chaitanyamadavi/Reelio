@@ -11,6 +11,7 @@ import anyio
 from pydantic import BaseModel, Field, ValidationError
 
 from .cut import (
+    AddClip,
     TimelineEdit,
     TimelineHistory,
     TimelineState,
@@ -23,7 +24,14 @@ from .errors import (
     ProjectNotFound,
     StorageError,
 )
-from .models import MediaAsset, Project, ProjectSettings, ProjectSummary, Timestamp
+from .models import (
+    MediaAsset,
+    Project,
+    ProjectSettings,
+    ProjectSummary,
+    Resolution,
+    Timestamp,
+)
 from .probe import probe_media
 
 MAX_MEDIA_BYTES = 1024**3
@@ -219,7 +227,12 @@ class ProjectStore:
         )
 
     async def import_media(
-        self, project_id: UUID, filename: str, chunks: AsyncIterable[bytes]
+        self,
+        project_id: UUID,
+        filename: str,
+        chunks: AsyncIterable[bytes],
+        *,
+        initialize_timeline: bool = False,
     ) -> MediaAsset:
         if (
             not filename.strip()
@@ -250,13 +263,21 @@ class ProjectStore:
                     await output.flush()
                     await anyio.to_thread.run_sync(os.fsync, output.wrapped.fileno())
                 return await anyio.to_thread.run_sync(
-                    self._finish_import, project_id, filename, staged
+                    self._finish_import,
+                    project_id,
+                    filename,
+                    staged,
+                    initialize_timeline,
                 )
         except OSError as error:
             raise StorageError("Could not store the media file.") from error
 
     def _finish_import(
-        self, project_id: UUID, filename: str, staged: Path
+        self,
+        project_id: UUID,
+        filename: str,
+        staged: Path,
+        initialize_timeline: bool = False,
     ) -> MediaAsset:
         asset = probe_media(staged, filename, self.ffprobe)
         with self._write_lock:
@@ -264,6 +285,32 @@ class ProjectStore:
             directory = self._project_directory(project_id)
             destination = self._owned_directory(project_id, "media") / str(asset.id)
             updated = self._updated(current, assets=(*current.assets, asset))
+            if (
+                initialize_timeline
+                and updated.timeline_history.revision == 0
+                and not updated.timeline.tracks
+                and asset.kind == "video"
+                and asset.duration_us
+            ):
+                settings = updated.settings
+                if (
+                    asset.resolution
+                    and asset.resolution.height > asset.resolution.width
+                ):
+                    settings = ProjectSettings(
+                        resolution=Resolution(width=1080, height=1920)
+                    )
+                timeline, history = change_timeline(
+                    _project_view(updated),
+                    updated.timeline_history,
+                    AddClip(operation="add", asset_id=asset.id),
+                )
+                updated = self._updated(
+                    updated,
+                    settings=settings,
+                    timeline=timeline,
+                    timeline_history=history,
+                )
             if destination.exists() or destination.is_symlink():
                 raise StorageError("The generated media identifier is already in use.")
             staged.rename(destination)
