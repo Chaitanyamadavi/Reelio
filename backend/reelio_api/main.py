@@ -1,20 +1,35 @@
+from contextlib import asynccontextmanager
+from time import monotonic
 from typing import Literal
 
-from fastapi import FastAPI
+from anyio import to_thread
+from fastapi import FastAPI, Request
 from pydantic import BaseModel
 
 from reelio_core.errors import ProjectError
 
+from .editing import get_export_jobs
 from .editing import router as editing_router
 from .motion import catalog as motion_catalog
 from .motion import router as motion_router
 from .projects import handle_project_error, router
+from .skills import router as skills_router
 from .typography import catalog as typography_catalog
 from .typography import router as typography_router
 
-app = FastAPI(title="Reelio API", docs_url=None, redoc_url=None)
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        await to_thread.run_sync(get_export_jobs().shutdown)
+
+
+app = FastAPI(title="Reelio API", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.include_router(router)
 app.include_router(editing_router)
+app.include_router(skills_router)
 app.include_router(typography_router)
 app.include_router(typography_catalog)
 app.include_router(motion_router)
@@ -29,3 +44,19 @@ class HealthResponse(BaseModel):
 @app.get("/api/health")
 async def health() -> HealthResponse:
     return HealthResponse()
+
+
+@app.middleware("http")
+async def record_mcp_activity(request: Request, call_next):
+    response = await call_next(request)
+    if request.headers.get("X-Reelio-Client") == "mcp" and request.url.path.startswith(
+        "/api/projects"
+    ):
+        request.app.state.mcp_activity = monotonic()
+    return response
+
+
+@app.get("/api/agent")
+def agent_status(request: Request) -> dict[str, bool]:
+    last_activity = getattr(request.app.state, "mcp_activity", float("-inf"))
+    return {"recent_activity": monotonic() - last_activity < 60}

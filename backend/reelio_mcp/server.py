@@ -10,6 +10,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ContentBlock, Tool
 from pydantic import BaseModel, Field, StringConstraints
 
+from reelio_api.skills import SKILLS, Skill, SkillRequest, SkillResult
 from reelio_core.cut import (
     AddClip,
     CutBatch,
@@ -50,6 +51,7 @@ from reelio_core.motion_models import (
 )
 from reelio_core.store import ProjectSnapshot
 from reelio_core.typography import Preset, TypographyReceipt
+from reelio_render.control import Mode
 from reelio_render.jobs import ExportStatus
 from reelio_transcribe.jobs import TranscriptionStatus
 from reelio_transcribe.models import Device, Language, ModelName, TranscriptPage
@@ -255,6 +257,7 @@ def create_server(api_url: str, media_roots: tuple[Path, ...] = ()) -> FastMCP:
             timeout=httpx.Timeout(10, connect=3),
             trust_env=False,
             follow_redirects=False,
+            headers={"X-Reelio-Client": "mcp"},
         ) as http:
             yield ReelioClient(http, media_roots)
 
@@ -264,6 +267,7 @@ def create_server(api_url: str, media_roots: tuple[Path, ...] = ()) -> FastMCP:
             "Operate Reelio's local projects. Use project UUIDs and integer microseconds. "
             "Read the current revision before editing. Group dependent edits with batch_edit "
             "and choose UUIDs for new clips when later commands need them. "
+            "Use list_editing_skills and apply_editing_skill for common recipes. "
             "Exports run in the Reelio API and return a job ID for status checks."
         ),
         lifespan=lifespan,
@@ -550,12 +554,62 @@ def create_server(api_url: str, media_roots: tuple[Path, ...] = ()) -> FastMCP:
         return _receipt(state, tuple(created))
 
     @server.tool()
+    async def list_editing_skills() -> dict[str, str]:
+        """List deterministic editing recipes and the inputs they need."""
+        return SKILLS
+
+    @server.tool()
+    async def apply_editing_skill(
+        ctx: Context,
+        project_id: UUID,
+        skill: Skill,
+        revision: Timestamp,
+        asset_id: UUID | None = None,
+        image_id: UUID | None = None,
+        title: MotionText = "",
+        accent: Colour = "#8875F5",
+        transcript_id: UUID | None = None,
+        allow_download: bool = False,
+    ) -> SkillResult:
+        """Apply one undoable recipe. For Caption Studio or Podcast Polish, omit transcript_id to queue local transcription. Poll get_transcription_status then call again with its transcript_id and original revision. Ask before allowing a first model download."""
+        body = SkillRequest(
+            revision=revision,
+            asset_id=asset_id,
+            image_id=image_id,
+            title=title,
+            accent=accent,
+            transcript_id=transcript_id,
+            allow_download=allow_download,
+        )
+        return await _api(ctx).request(
+            SkillResult,
+            "POST",
+            f"/{project_id}/skills/{skill}",
+            json=body.model_dump(mode="json"),
+            deadline=65,
+            timeout=63,
+        )
+
+    @server.tool()
+    async def cancel_render(ctx: Context, project_id: UUID, job_id: UUID) -> ExportInfo:
+        """Request cancellation of an active preview or export. Poll the job until it exits."""
+        job = await _api(ctx).request(
+            ExportStatus,
+            "POST",
+            f"/{project_id}/exports/{job_id}/cancel",
+        )
+        return ExportInfo(**job.model_dump())
+
+    @server.tool()
     async def export_video(
-        ctx: Context, project_id: UUID, revision: Timestamp
+        ctx: Context, project_id: UUID, revision: Timestamp, mode: Mode = "eco"
     ) -> ExportInfo:
         """Submit a background MP4 export of this revision. Returns a job ID, without video bytes."""
         job = await _api(ctx).request(
-            ExportStatus, "POST", f"/{project_id}/exports", json={"revision": revision}
+            ExportStatus,
+            "POST",
+            f"/{project_id}/exports",
+            json={"revision": revision, "mode": mode},
         )
         return ExportInfo(**job.model_dump())
 
@@ -897,14 +951,14 @@ def create_server(api_url: str, media_roots: tuple[Path, ...] = ()) -> FastMCP:
 
     @server.tool()
     async def preview_motion(
-        ctx: Context, project_id: UUID, revision: Timestamp
+        ctx: Context, project_id: UUID, revision: Timestamp, mode: Mode = "eco"
     ) -> ExportInfo:
         """Queue a lower-resolution MP4 preview of the revision. Check its explicit job ID with get_export_status."""
         job = await _api(ctx).request(
             ExportStatus,
             "POST",
             f"/{project_id}/motion/preview",
-            json={"revision": revision},
+            json={"revision": revision, "mode": mode},
         )
         return ExportInfo(**job.model_dump())
 

@@ -32,7 +32,7 @@ from reelio_core.motion_models import (
 )
 from reelio_render.jobs import ExportStatus
 
-from .editing import Jobs, RevisionRequest
+from .editing import ExportRequest, Jobs, RevisionRequest
 from .projects import Store
 
 router = APIRouter(prefix="/api/projects/{project_id}/motion", tags=["motion"])
@@ -197,6 +197,6 @@ def remove_transition(
 
 @router.post("/preview", status_code=202)
 def preview_motion(
-    project_id: UUID, body: RevisionRequest, store: Store, jobs: Jobs
+    project_id: UUID, body: ExportRequest, store: Store, jobs: Jobs
 ) -> ExportStatus:
-    return jobs.start(store, project_id, body.revision, preview=True)
+    return jobs.start(store, project_id, body.revision, preview=True, mode=body.mode)

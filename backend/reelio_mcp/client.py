@@ -125,7 +125,7 @@ class ReelioClient:
             return TypeAdapter(result).validate_json(response.content)
         except ValueError as error:
             raise ToolError(
-                "The Reelio API returned an unexpected response. Check that it is running Phase 3."
+                "The Reelio API returned an unexpected response. Check that the API and MCP server are from the same Reelio version."
             ) from error
 
     async def import_file(self, project_id: UUID, source: str) -> MediaAsset:

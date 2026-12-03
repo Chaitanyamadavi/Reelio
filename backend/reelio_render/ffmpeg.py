@@ -1,4 +1,5 @@
 import logging
+import re
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -16,7 +17,8 @@ from reelio_core.models import MediaAsset, Project, Resolution
 from reelio_core.probe import IMAGE_FORMATS
 from reelio_core.typography import TextOccurrence, resolve_text
 
-from .errors import RenderFailed
+from .control import PROFILES, render_control
+from .errors import HardwareEncodingFailed, RenderFailed
 from .motion import MotionManifest, ReportProgress, plan_motion, render_motion
 from .subtitles import ass_tick, build_ass
 
@@ -137,51 +139,126 @@ def _run(
     source: BinaryIO | None = None,
     *,
     cwd: Path | None = None,
+    watch: Path | None = None,
+    on_time: Callable[[int], None] | None = None,
 ) -> None:
+    control = render_control.get()
+    if control:
+        control.check()
     remaining = deadline - monotonic()
     if remaining <= 0:
         raise RenderFailed("The export timed out.")
     try:
-        result = subprocess.run(
-            [
-                executable,
-                "-nostdin",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-xerror",
-                "-n",
-                *arguments,
-            ],
+        if control and not shutil.which(executable):
+            raise FileNotFoundError(executable)
+        args = [
+            executable,
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-xerror",
+            "-n",
+            *(["-progress", "pipe:1", "-stats_period", "1"] if on_time else []),
+            *arguments,
+        ]
+        if control:
+            args = control.command(args)
+        with subprocess.Popen(
+            args,
             cwd=cwd,
             stdin=source if source is not None else subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if on_time else subprocess.DEVNULL,
             stderr=subprocess.PIPE,
-            check=False,
-            timeout=remaining,
-        )
+        ) as process:
+            next_resource_check = monotonic() + 1
+            previous_time = -1
+            while True:
+                try:
+                    _, stderr = process.communicate(
+                        timeout=min(0.25, max(0, deadline - monotonic()))
+                    )
+                    break
+                except subprocess.TimeoutExpired as pending:
+                    now = monotonic()
+                    try:
+                        if control:
+                            control.check()
+                            if now >= next_resource_check:
+                                control.check(watch)
+                                control.check_memory()
+                                next_resource_check = now + 1
+                        if now >= deadline:
+                            raise RenderFailed("The export timed out.")
+                    except RenderFailed:
+                        process.kill()
+                        process.communicate()
+                        raise
+                    if on_time and pending.output:
+                        times = re.findall(
+                            rb"^out_time_us=(\d+)$", pending.output, re.M
+                        )
+                        if times and (current_time := int(times[-1])) > previous_time:
+                            previous_time = current_time
+                            on_time(current_time)
+            returncode = process.returncode
     except (FileNotFoundError, PermissionError) as error:
         raise RenderFailed(
             "Install FFmpeg with libx264 and AAC support and make it available on PATH."
         ) from error
-    except subprocess.TimeoutExpired as error:
-        raise RenderFailed("The export timed out.") from error
     except OSError as error:
         raise RenderFailed("FFmpeg could not be started.") from error
-    if result.returncode:
-        if b"No such filter: 'ass'" in result.stderr:
+    if returncode:
+        if "h264_nvenc" in arguments:
+            raise HardwareEncodingFailed(
+                "The NVIDIA encoder could not complete the export."
+            )
+        if b"No such filter: 'ass'" in stderr:
             raise RenderFailed("Caption export requires an FFmpeg build with libass.")
-        if (
-            b"Unknown encoder" in result.stderr
-            or b"Protocol not found" in result.stderr
-        ):
+        if b"Unknown encoder" in stderr or b"Protocol not found" in stderr:
             raise RenderFailed("FFmpeg must support the fd protocol, libx264, and AAC.")
         logger.warning(
-            "FFmpeg export error: %s", result.stderr[-2000:].decode(errors="replace")
+            "FFmpeg export error: %s", stderr[-2000:].decode(errors="replace")
         )
         raise RenderFailed(
             "FFmpeg could not render the timeline. A source file may be corrupt or unsupported."
         )
+
+
+def _threads() -> str:
+    control = render_control.get()
+    return str(PROFILES[control.mode].threads) if control else "2"
+
+
+def _encode_options(*, hardware_eligible: bool) -> list[str]:
+    control = render_control.get()
+    if hardware_eligible and control and control.hardware:
+        return [
+            "-c:v",
+            "h264_nvenc",
+            "-preset",
+            "p4",
+            "-rc",
+            "vbr",
+            "-cq",
+            "20",
+            "-b:v",
+            "0",
+            "-bf",
+            "0",
+        ]
+    return [
+        "-c:v",
+        "libx264",
+        "-threads",
+        _threads(),
+        "-preset",
+        "veryfast",
+        "-crf",
+        "20",
+        "-bf",
+        "0",
+    ]
 
 
 def _render_segment(
@@ -192,6 +269,7 @@ def _render_segment(
     media_path: Callable[[UUID], Path],
     executable: str,
     deadline: float,
+    on_time: Callable[[int], None] | None,
 ) -> None:
     width, height = plan.resolution.width, plan.resolution.height
     rate = f"{plan.rate.numerator}/{plan.rate.denominator}"
@@ -207,7 +285,7 @@ def _render_segment(
             "-format_whitelist",
             "mov,matroska,ogg",
             "-threads",
-            "2",
+            _threads(),
             "-i",
             "fd:",
         ]
@@ -238,16 +316,7 @@ def _render_segment(
         "-1",
         "-vf",
         video_filters,
-        "-c:v",
-        "libx264",
-        "-threads",
-        "2",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "20",
-        "-bf",
-        "0",
+        *_encode_options(hardware_eligible=plan.motion is None and not plan.text),
         "-fps_mode",
         "passthrough",
         "-video_track_timescale",
@@ -264,10 +333,12 @@ def _render_segment(
         str(audio),
     ]
     if segment.asset is None:
-        _run(executable, args, deadline)
+        _run(executable, args, deadline, watch=video.parent, on_time=on_time)
     else:
         with media_path(segment.asset.id).open("rb") as source:
-            _run(executable, args, deadline, source)
+            _run(
+                executable, args, deadline, source, watch=video.parent, on_time=on_time
+            )
     if audio.stat().st_size != samples * 4:
         raise RenderFailed("FFmpeg returned an incomplete audio segment.")
 
@@ -293,6 +364,8 @@ def _motion_assets(
                     "fd",
                     "-format_whitelist",
                     ",".join(sorted(IMAGE_FORMATS)),
+                    "-threads",
+                    _threads(),
                     "-i",
                     "fd:",
                     "-map",
@@ -330,6 +403,8 @@ def _motion_assets(
                 [
                     "-ss",
                     _seconds(seek),
+                    "-threads",
+                    _threads(),
                     "-i",
                     str(work / f"segment-{index}.mp4"),
                     "-map",
@@ -363,16 +438,7 @@ def _picture_options(
         return [], "0:v:0", ["-c:v", "copy"]
 
     encode = [
-        "-c:v",
-        "libx264",
-        "-threads",
-        "2",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "20",
-        "-bf",
-        "0",
+        *_encode_options(hardware_eligible=True),
         "-fps_mode",
         "passthrough",
         "-pix_fmt",
@@ -392,6 +458,8 @@ def _picture_options(
             f"{plan.rate.numerator}/{plan.rate.denominator}",
             "-start_number",
             "0",
+            "-threads",
+            _threads(),
             "-i",
             str(work / f"motion-frames-{index}" / "frame-%06d.png"),
         ]
@@ -418,20 +486,47 @@ def render_mp4(
     *,
     progress: ReportProgress | None = None,
 ) -> None:
-    report = progress or (lambda _stage, _percent: None)
+    control = render_control.get()
+    if control:
+        control.check()
+        control.check_memory()
+    report = (
+        progress
+        or (control.progress if control else None)
+        or (lambda _stage, _percent: None)
+    )
     deadline = monotonic() + 20 * 60
     with TemporaryDirectory(prefix=".render-", dir=output.parent) as directory:
         work = Path(directory)
         manifest = ["ffconcat version 1.0"]
         with (work / "audio.pcm").open("xb") as audio:
             for index, segment in enumerate(plan.segments):
+                if control:
+                    control.check(work)
+                    control.check_memory()
                 report(
                     "Preparing video and audio", round(35 * index / len(plan.segments))
                 )
                 video = work / f"segment-{index}.mp4"
                 pcm = work / "segment.pcm"
+                segment_us = _round(segment.frames * 1_000_000 / plan.rate)
+
+                def segment_progress(time_us: int) -> None:
+                    fraction = min(1, time_us / segment_us)
+                    report(
+                        "Preparing video and audio",
+                        round(35 * (index + fraction) / len(plan.segments)),
+                    )
+
                 _render_segment(
-                    plan, segment, video, pcm, media_path, executable, deadline
+                    plan,
+                    segment,
+                    video,
+                    pcm,
+                    media_path,
+                    executable,
+                    deadline,
+                    segment_progress if control else None,
                 )
                 with pcm.open("rb") as samples:
                     shutil.copyfileobj(samples, audio)
@@ -445,7 +540,15 @@ def render_mp4(
         picture_input, picture_stream, video_options = _picture_options(
             plan, work, media_path, executable, deadline, report
         )
+        if control:
+            control.check(work)
+            control.check_memory()
         report("Encoding final MP4", 90)
+        total_us = _round(plan.segments[-1].end_frame * 1_000_000 / plan.rate)
+
+        def final_progress(time_us: int) -> None:
+            report("Encoding final MP4", 90 + min(9, round(9 * time_us / total_us)))
+
         _run(
             executable,
             [
@@ -455,6 +558,8 @@ def render_mp4(
                 "concat",
                 "-safe",
                 "1",
+                "-threads",
+                _threads(),
                 "-i",
                 str(concat),
                 "-f",
@@ -481,7 +586,11 @@ def render_mp4(
             ],
             deadline,
             cwd=work,
+            watch=work,
+            on_time=final_progress if control else None,
         )
+        if control:
+            control.check(work)
         if output.exists() or output.is_symlink():
             raise RenderFailed("The export destination is already in use.")
         result.rename(output)

@@ -1,9 +1,10 @@
+import type { ReactNode } from "react"
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import Projects from "@/Projects"
 import type { MediaAsset, Project } from "@/lib/projects"
 
-vi.mock("@/TimelineEditor", () => ({ default: () => null }))
+vi.mock("@/TimelineEditor", () => ({ default: ({ library }: { library: ReactNode }) => library }))
 
 const project: Project = {
   id: "test-id",
@@ -53,7 +54,6 @@ it("creates a project and uploads media from a file picker", async () => {
   const file = new File(["sample"], video.filename, { type: "video/mp4" })
   const input = screen.getByLabelText("Media file")
   fireEvent.change(input, { target: { files: [file] } })
-  fireEvent.submit(input.closest("form")!)
   await screen.findByText(video.filename)
 
   expect(screen.getByText("1.25 s")).toBeTruthy()
@@ -86,7 +86,6 @@ it("opens an existing project and shows actionable import errors", async () => {
 
   const input = screen.getByLabelText("Media file")
   fireEvent.change(input, { target: { files: [new File(["sample"], video.filename)] } })
-  fireEvent.submit(input.closest("form")!)
   expect((await screen.findByRole("alert")).textContent).toBe("Install FFprobe.")
   expect(screen.getByText("No media imported yet.")).toBeTruthy()
 })

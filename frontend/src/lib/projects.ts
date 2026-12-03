@@ -56,12 +56,17 @@ export function createProject(name: string) {
   return postJson<Project>("", { name })
 }
 
-export function importAsset(projectId: string, file: File) {
+export function assetUrl(projectId: string, assetId: string) {
+  return `/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/content`
+}
+
+export function importAsset(projectId: string, file: File, signal?: AbortSignal, initialize = false) {
   const query = new URLSearchParams({ filename: file.name })
+  if (initialize) query.set("initialize_timeline", "true")
   return request<MediaAsset>(`/${encodeURIComponent(projectId)}/assets?${query}`, {
     method: "POST",
     headers: { "Content-Type": "application/octet-stream" },
-    body: file,
+    body: file, signal,
   })
 }
 
@@ -74,7 +79,11 @@ export type Clip = {
 }
 
 type Track = { id: string; name: string; clips: Clip[] }
-type Timeline = { tracks: Track[] }
+export type Timeline = {
+  tracks: Track[]
+  text?: { id: string; start_us: number; end_us: number; asset_id: string | null; text: string; style: import("@/lib/typography").TextStyle }[]
+  motion?: import("@/lib/motion").MotionElement[]
+}
 export type TimelineState = {
   timeline: Timeline
   revision: number
@@ -89,10 +98,12 @@ export type CutEdit =
   | { operation: "move"; clip_id: string; timeline_start_us: number }
   | { operation: "delete" | "ripple_delete"; clip_id: string }
 
+export type RenderMode = "eco" | "balanced" | "performance"
+
 export type ExportStatus = {
   id: string
   revision: number
-  status: "queued" | "running" | "succeeded" | "failed"
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled"
   progress?: number
   stage?: string | null
   preview?: boolean
@@ -122,12 +133,12 @@ function exportPath(id: string, jobId: string) {
   return `/${encodeURIComponent(id)}/exports/${encodeURIComponent(jobId)}`
 }
 
-export function startExport(id: string, revision: number) {
-  return postJson<ExportStatus>(`/${encodeURIComponent(id)}/exports`, { revision })
+export function startExport(id: string, revision: number, mode?: RenderMode) {
+  return postJson<ExportStatus>(`/${encodeURIComponent(id)}/exports`, { revision, mode })
 }
 
-export function startMotionPreview(id: string, revision: number) {
-  return postJson<ExportStatus>("/" + encodeURIComponent(id) + "/motion/preview", { revision })
+export function startMotionPreview(id: string, revision: number, mode?: RenderMode) {
+  return postJson<ExportStatus>("/" + encodeURIComponent(id) + "/motion/preview", { revision, mode })
 }
 
 export function exportStatus(id: string, jobId: string, signal: AbortSignal) {
@@ -136,4 +147,16 @@ export function exportStatus(id: string, jobId: string, signal: AbortSignal) {
 
 export function exportVideoUrl(id: string, jobId: string) {
   return `/api/projects${exportPath(id, jobId)}/video`
+}
+
+export function cancelExport(id: string, jobId: string) {
+  return postJson<ExportStatus>(`${exportPath(id, jobId)}/cancel`, {})
+}
+
+export function latestExport(id: string, signal: AbortSignal) {
+  return request<ExportStatus>(`/${encodeURIComponent(id)}/exports`, { signal })
+}
+
+export function createSourceProxy(id: string, assetId: string, revision: number, mode: RenderMode) {
+  return postJson<ExportStatus>(`/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}/proxy`, { revision, mode })
 }

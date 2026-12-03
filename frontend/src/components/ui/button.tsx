@@ -9,10 +9,18 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default: "bg-primary text-primary-foreground hover:bg-primary/90",
+        ghost: "hover:bg-secondary",
+        outline: "border bg-card hover:bg-secondary",
         secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
       },
+      size: {
+        default: "h-9 px-4",
+        sm: "h-8 px-3",
+        lg: "h-11 px-5",
+        "icon-sm": "size-8",
+      },
     },
-    defaultVariants: { variant: "default" },
+    defaultVariants: { variant: "default", size: "default" },
   },
 )
 
@@ -20,6 +28,7 @@ export function Button({
   asChild = false,
   className,
   variant,
+  size,
   ...props
 }: ComponentProps<"button"> & VariantProps<typeof buttonVariants> & { asChild?: boolean }) {
   const Component = asChild ? Slot : "button"
@@ -27,7 +36,7 @@ export function Button({
   return (
     <Component
       data-slot="button"
-      className={cn(buttonVariants({ variant }), "h-9 px-4 py-2", className)}
+      className={cn(buttonVariants({ variant, size }), className)}
       {...props}
     />
   )

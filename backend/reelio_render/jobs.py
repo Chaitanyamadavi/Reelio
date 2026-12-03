@@ -1,16 +1,20 @@
 import logging
+import subprocess
 from pathlib import Path
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict
 
-from reelio_core.errors import EditConflict, ExportNotFound, ProjectError
-from reelio_core.models import Resolution
+from reelio_core.errors import EditConflict, ExportNotFound, InvalidEdit, ProjectError
+from reelio_core.models import Clip, Resolution, Timeline, Track
+from reelio_core.resources import heavy_work
 from reelio_core.store import ProjectStore
 
-from .ffmpeg import RenderFailed, RenderPlan, build_plan, render_mp4
+from .control import PROFILES, Mode, RenderCancelled, RenderControl, render_control
+from .errors import HardwareEncodingFailed, RenderFailed
+from .ffmpeg import RenderPlan, build_plan, render_mp4
 
 logger = logging.getLogger(__name__)
 
@@ -21,11 +25,13 @@ class ExportStatus(BaseModel):
     id: UUID
     project_id: UUID
     revision: int
-    status: Literal["queued", "running", "succeeded", "failed"] = "queued"
+    status: Literal["queued", "running", "succeeded", "failed", "cancelled"] = "queued"
     error: str | None = None
     stage: str | None = None
     progress: int = 0
     preview: bool = False
+    mode: Mode = "eco"
+    source_asset_id: UUID | None = None
 
 
 class ExportJobs:
@@ -34,6 +40,9 @@ class ExportJobs:
         self._jobs: dict[UUID, ExportStatus] = {}
         self._active: UUID | None = None
         self._lock = Lock()
+        self._cancel: Event | None = None
+        self._worker: Thread | None = None
+        self._nvenc: bool | None = None
 
     def start(
         self,
@@ -42,14 +51,43 @@ class ExportJobs:
         revision: int,
         *,
         preview: bool = False,
+        mode: Mode = "eco",
+        source_asset_id: UUID | None = None,
     ) -> ExportStatus:
         snapshot = store.export_snapshot(project_id, revision)
+        size = snapshot.settings.resolution
+        if source_asset_id is not None:
+            source = next(
+                (asset for asset in snapshot.assets if asset.id == source_asset_id),
+                None,
+            )
+            if source is None or source.kind != "video" or source.duration_us is None:
+                raise InvalidEdit(
+                    "A source proxy requires a video with a known duration."
+                )
+            size = source.resolution or size
+            clip = Clip(
+                asset_id=source.id,
+                source_start_us=0,
+                source_end_us=source.duration_us,
+                timeline_start_us=0,
+            )
+            snapshot = snapshot.model_copy(
+                update={
+                    "timeline": Timeline(
+                        tracks=(Track(name="Source proxy", clips=(clip,)),)
+                    ),
+                }
+            )
         if preview:
-            size = snapshot.settings.resolution
-            divisor = max(size.width, size.height, 640)
+            profile = PROFILES[mode]
+            max_width, max_height = profile.preview_width, profile.preview_height
+            if size.height > size.width:
+                max_width, max_height = max_height, max_width
+            scale = min(1, max_width / size.width, max_height / size.height)
             resolution = Resolution(
-                width=max(2, size.width * 640 // divisor // 2 * 2),
-                height=max(2, size.height * 640 // divisor // 2 * 2),
+                width=max(2, int(size.width * scale) // 2 * 2),
+                height=max(2, int(size.height * scale) // 2 * 2),
             )
             snapshot = snapshot.model_copy(
                 update={
@@ -64,20 +102,59 @@ class ExportJobs:
                 raise EditConflict(
                     "An export is already running. Try again when it finishes."
                 )
+            if preview:
+                for cached in reversed(self._jobs.values()):
+                    if (
+                        cached.project_id == project_id
+                        and cached.preview
+                        and cached.mode == mode
+                        and cached.status == "succeeded"
+                        and cached.source_asset_id == source_asset_id
+                        and (source_asset_id is not None or cached.revision == revision)
+                    ):
+                        file = store.exports_directory(project_id) / f"{cached.id}.mp4"
+                        if file.is_file() and not file.is_symlink():
+                            return cached
+            if not heavy_work.acquire(blocking=False):
+                raise EditConflict(
+                    "Reelio is processing media. Try again when the current job finishes."
+                )
             job = ExportStatus(
-                id=uuid4(), project_id=project_id, revision=revision, preview=preview
+                id=uuid4(),
+                project_id=project_id,
+                revision=revision,
+                preview=preview,
+                mode=mode,
+                source_asset_id=source_asset_id,
             )
             self._jobs[job.id] = job
             self._active = job.id
+            self._cancel = Event()
             if len(self._jobs) > 64:
-                del self._jobs[next(iter(self._jobs))]
+                expired = self._jobs.pop(next(iter(self._jobs)))
+                if expired.preview:
+                    try:
+                        (
+                            store.exports_directory(expired.project_id)
+                            / f"{expired.id}.mp4"
+                        ).unlink(missing_ok=True)
+                    except (OSError, ProjectError):
+                        logger.debug(
+                            "Could not remove an expired preview", exc_info=True
+                        )
             try:
-                Thread(
-                    target=self._render, args=(store, job, plan), daemon=True
-                ).start()
+                self._worker = Thread(
+                    target=self._render,
+                    args=(store, job, plan, self._cancel),
+                    daemon=True,
+                )
+                self._worker.start()
             except RuntimeError as error:
                 del self._jobs[job.id]
                 self._active = None
+                self._cancel = None
+                self._worker = None
+                heavy_work.release()
                 raise EditConflict(
                     "The export worker could not start. Try again."
                 ) from error
@@ -106,12 +183,67 @@ class ExportJobs:
             raise ExportNotFound("The exported video is unavailable.")
         return output
 
-    def _render(self, store: ProjectStore, job: ExportStatus, plan: RenderPlan) -> None:
+    def shutdown(self) -> None:
+        with self._lock:
+            worker = self._worker
+            if self._cancel:
+                self._cancel.set()
+        if worker:
+            worker.join(timeout=10)
+
+    def cancel(self, project_id: UUID, job_id: UUID) -> ExportStatus:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None or job.project_id != project_id:
+                raise ExportNotFound("Export not found.")
+            if self._active == job_id and self._cancel:
+                self._cancel.set()
+                job = job.model_copy(update={"stage": "Cancelling export"})
+                self._jobs[job_id] = job
+            return job
+
+    def _hardware_available(self) -> bool:
+        if self._nvenc is None:
+            try:
+                trial = subprocess.run(
+                    [
+                        self.ffmpeg,
+                        "-nostdin",
+                        "-loglevel",
+                        "error",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "color=size=256x144:duration=0.05",
+                        "-frames:v",
+                        "1",
+                        "-c:v",
+                        "h264_nvenc",
+                        "-f",
+                        "null",
+                        "-",
+                    ],
+                    capture_output=True,
+                    timeout=6,
+                    check=False,
+                )
+                self._nvenc = trial.returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                self._nvenc = False
+        return self._nvenc
+
+    def _render(
+        self, store: ProjectStore, job: ExportStatus, plan: RenderPlan, cancel: Event
+    ) -> None:
         with self._lock:
             self._jobs[job.id] = job.model_copy(
                 update={"status": "running", "stage": "Preparing video and audio"}
             )
         message = None
+        status = "succeeded"
+        control = RenderControl(job.mode, cancel)
+        token = render_control.set(control)
+        output = None
         try:
             directory = store.exports_directory(job.project_id)
             directory.mkdir(exist_ok=True)
@@ -121,27 +253,56 @@ class ExportJobs:
 
             def progress(stage: str, percent: int) -> None:
                 with self._lock:
+                    if cancel.is_set():
+                        return
                     self._jobs[job.id] = self._jobs[job.id].model_copy(
                         update={"stage": stage, "progress": percent}
                     )
 
             output = directory / f"{job.id}.mp4"
-            if plan.motion is not None:
+            control.progress = progress
+            control.check()
+            control.hardware = job.mode == "performance" and self._hardware_available()
+            try:
+                if plan.motion is not None:
+                    render_mp4(plan, resolve, output, self.ffmpeg, progress=progress)
+                else:
+                    render_mp4(plan, resolve, output, self.ffmpeg)
+            except HardwareEncodingFailed:
+                control.hardware = False
+                self._nvenc = False
+                progress("Retrying with software encoding", 0)
                 render_mp4(plan, resolve, output, self.ffmpeg, progress=progress)
-            else:
-                render_mp4(plan, resolve, output, self.ffmpeg)
+        except RenderCancelled:
+            status = "cancelled"
         except (RenderFailed, ProjectError) as error:
+            status = "failed"
             message = str(error)
         except Exception:
+            status = "failed"
             logger.exception("Export failed")
             message = "Reelio could not complete the export or save the output."
-        with self._lock:
-            self._jobs[job.id] = self._jobs[job.id].model_copy(
-                update={
-                    "status": "failed" if message else "succeeded",
-                    "error": message,
-                    "stage": None,
-                    "progress": 100 if not message else self._jobs[job.id].progress,
-                }
-            )
-            self._active = None
+        finally:
+            render_control.reset(token)
+            with self._lock:
+                if cancel.is_set():
+                    status, message = "cancelled", None
+                    if output is not None:
+                        try:
+                            output.unlink(missing_ok=True)
+                        except OSError:
+                            logger.exception("Could not clean cancelled export")
+                self._jobs[job.id] = self._jobs[job.id].model_copy(
+                    update={
+                        "status": status,
+                        "error": message,
+                        "stage": None,
+                        "progress": 100
+                        if status == "succeeded"
+                        else self._jobs[job.id].progress,
+                    },
+                )
+                self._active = None
+                self._cancel = None
+                self._worker = None
+                heavy_work.release()

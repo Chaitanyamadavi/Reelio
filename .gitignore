@@ -86,3 +86,8 @@ temp/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Synthetic Reelio demo bundled with the landing page
+!/frontend/src/assets/reelio-demo.mp4
+!/frontend/src/assets/cinematic-intro.mp4
+!/frontend/src/assets/product-showcase.mp4

@@ -116,14 +116,14 @@ function ElementForm({ item, images, span, busy, save, remove }: {
   )
 }
 
-export default function MotionEditor({ project, timeline, span, revision, onEdited }: {
-  project: Project; timeline?: TimelineState["timeline"]; span: number; revision?: number; onEdited: () => void
+export default function MotionEditor({ project, timeline, span, revision, onEdited, initialSelection }: {
+  project: Project; timeline?: TimelineState["timeline"]; span: number; revision?: number; onEdited: () => void; initialSelection?: string
 }) {
   const id = project.id
   const [view, setView] = useState<MotionView | null>(null)
   const [presets, setPresets] = useState<Preset[]>([])
   const [preset, setPreset] = useState("cinematic_title")
-  const [selected, setSelected] = useState("")
+  const [selected, setSelected] = useState(initialSelection ?? "")
   const [refresh, setRefresh] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")

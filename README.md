@@ -51,7 +51,7 @@ set the corresponding environment variables in both shells as needed.
 | `REELIO_PROJECTS_DIR` | `data/projects` | Root for all project data. Relative paths are relative to the repository root. |
 | `REELIO_WHISPER_CACHE` | `data/whisper` | Local cache for speech model weights. Relative paths resolve from the repository root. |
 | `REELIO_CHROME` | PATH discovery | Absolute path to a local Chrome or Chromium executable for Motion. |
-| `REELIO_MOTION_CONCURRENCY` | `1` | Motion frame workers, from 1 to 4. |
+| `REELIO_MOTION_CONCURRENCY` | `1` | Performance-mode motion frame workers, from 1 to 4. |
 | `REELIO_NODE` | `node` | Node.js executable used by the local renderer. |
 | `REELIO_FFMPEG` | `ffmpeg` | FFmpeg executable name on PATH or absolute path to the executable |
 | `REELIO_FFPROBE` | `ffprobe` | FFprobe executable name on PATH or absolute path to the executable |
@@ -62,11 +62,12 @@ A standalone static host for the built frontend would need to route
 
 ## Projects and media
 
-Enter a name and select **Create project**, or use **Open project** to
-load an existing one. Choose a file with **Media file** and select
-**Import media**. The project view shows the type, duration, dimensions,
-frame rate, codecs, and audio availability reported by FFprobe. Fields
-that do not apply or that FFprobe cannot determine are displayed as a dash.
+From the landing page, select **Open Editor**, then **Import media** or
+drop files into the media library. You can choose multiple videos, audio
+files and images. With no open project, Reelio creates an untitled project
+and adds the first video to its timeline. A portrait first video starts a
+9:16 project. You can also create a named project or reopen one from the
+project switcher.
 
 Reelio copies each file into the project's media directory and keeps your
 original file intact. Project data lives in `data/projects/<project-id>/`
@@ -94,15 +95,15 @@ Importing an asset leaves edit history intact. Each edit uses a revision
 number. If another client has changed the timeline, reload it before
 retrying.
 
-Use **Export MP4** to render the current revision. Reelio shows the
-job status and plays the output when ready. Export supports video clips
+Open **Export** and choose **Export MP4** to render the current revision.
+Reelio shows progress, offers cancellation and plays the output when ready. Export supports video clips
 with known duration on the first track. Other tracks must be empty.
 The exporter fills gaps with black video and silence, preserves the first
 audio stream when present, and produces H.264 video with stereo AAC.
 Clip and gap boundaries round to the nearest output frame.
 
 Exports are stored in `data/projects/<project-id>/exports/<job-id>.mp4`.
-Reelio runs one export at a time. The server keeps recent job statuses
+Exports, previews, proxies, transcription and pause detection share one heavy-work slot. The server keeps recent job statuses
 in memory, while the MP4 files persist on disk. Exports support even
 dimensions within 4K UHD pixel limits, 1–120 fps, up to 200 clips,
 and up to two hours of timeline duration. A clip must occupy at
@@ -120,7 +121,7 @@ uv sync --project backend --extra transcription --locked
 npm run dev
 ```
 
-Open a project and expand **Typography** below the timeline. Choose
+Open a project and choose **Captions**, or expand **Typography** in the Inspector. Choose
 an imported video or audio asset, a model, and optionally a language code.
 CPU INT8 is the default. CUDA is optional and requires compatible NVIDIA
 CUDA and cuDNN libraries. Reelio detects the spoken language when the
@@ -173,7 +174,7 @@ adjusted before exporting. The Cut export limits continue to apply.
 
 ## Motion graphics and transitions
 
-Open **Motion** under the timeline. Apply a preset or add a component,
+Open **Motion** in the Inspector. Apply a preset or add a component,
 select it on the track, and edit its layout, colours, opacity, and
 animation. Keyframe offsets are measured from the element start.
 Keyframes can animate position, scale, rotation, and opacity. Each
@@ -199,10 +200,23 @@ another transition on that track. Remove an attached transition before a
 Cut edit that would invalidate it. Export requires at least one output
 frame on each side of the transition.
 
-**Render 640px preview** runs the same local pipeline with the longest
-edge capped at 640 pixels. **Export MP4** uses project resolution.
-Both are explicit background jobs with status and playback, and they
-share the single export queue. Install Chrome or Chromium locally and
+**Render preview** creates a composited preview of the current revision. Choose
+a **Preview quality** proxy in the program monitor to transcode just the
+active video for interactive playback. Reelio reuses a ready proxy across
+timeline edits and an identical rendered preview within the current API
+session. **Export MP4** uses project resolution.
+
+| Mode | Preview bounds (landscape) | FFmpeg codec threads | Remotion workers |
+| --- | --- | --- | --- |
+| Eco (default) | 640 × 360 | 1 | 1 |
+| Balanced | 1280 × 720 | 2 | 2 |
+| Performance | 1920 × 1080 | 4 | 1–4 via `REELIO_MOTION_CONCURRENCY` |
+
+Portrait previews swap the width and height bounds. FFmpeg filters use one
+thread. Eco and Balanced lower FFmpeg and Remotion process priority where
+`nice` is available. Performance tests NVENC with a real frame at first use
+and falls back to libx264 if unavailable or the encode fails. Chrome may
+still dominate cold motion exports. Install Chrome or Chromium locally and
 configure `REELIO_CHROME` if automatic discovery does not find it.
 Use `npm ci` to install the pinned renderer workspace. Motion streams
 only the active frame ranges to disk. Each job supports up to 32
@@ -254,6 +268,9 @@ composition code. [Remotion terms](https://www.remotion.dev/docs/terms) ·
 | POST | `/api/projects/{project_id}/assets?filename=clip.mp4` | Import raw file bytes sent with `Content-Type: application/octet-stream`. Returns the new asset's metadata. |
 | GET | `/api/projects/{project_id}/snapshot` | Read a project and its timeline revision from one snapshot. |
 | GET | `/api/projects/{project_id}/assets/{asset_id}` | Read one asset's metadata. |
+| GET | `/api/projects/{project_id}/assets/{asset_id}/content` | Play local source media with byte ranges. |
+| GET | `/api/projects/{project_id}/assets/{asset_id}/thumbnail` | Retrieve a generated video thumbnail. |
+| POST | `/api/projects/{project_id}/assets/{asset_id}/proxy` | Create a reusable lower-resolution proxy for a video asset. |
 | GET | `/api/projects/{project_id}/timeline` | Read the timeline. New projects start with zero tracks. |
 | GET | `/api/projects/{project_id}/timeline/state` | Read the timeline, revision, and undo/redo availability. |
 | POST | `/api/projects/{project_id}/timeline/edits` | Apply an edit with `revision` and an `edit` object. |
@@ -263,6 +280,7 @@ composition code. [Remotion terms](https://www.remotion.dev/docs/terms) ·
 | POST | `/api/projects/{project_id}/exports` | Start a background MP4 export using the current `revision`. Returns `202` and a job ID. |
 | GET | `/api/projects/{project_id}/exports` | Read the latest retained job for this project. |
 | GET | `/api/projects/{project_id}/exports/{job_id}` | Get the job status and any export error. |
+| POST | `/api/projects/{project_id}/exports/{job_id}/cancel` | Request cancellation of an active export, preview or proxy. |
 | GET | `/api/projects/{project_id}/exports/{job_id}/video` | Play or retrieve the completed MP4. Supports byte ranges. |
 
 An add request looks like this, with the imported asset's actual UUID.
@@ -396,6 +414,17 @@ tool_timeout_sec = 75
 Use `codex mcp list` to check registration and `/mcp` in the Codex CLI
 to check the connection. [Codex MCP setup](https://developers.openai.com/codex/mcp).
 
+### Editing skills
+
+The **AI Director** offers Clean Cut, Caption Studio, Podcast Polish,
+Cinematic Intro and Product Showcase. Each applies a single undoable
+timeline edit. Clean Cut and Podcast Polish currently require a single
+primary video clip. Run them before adding timeline-positioned text,
+motion or transitions. Caption Studio and Podcast Polish use local
+faster-whisper with the Tiny model. The first download is optional and
+requires approval. Product Showcase uses an imported still image over
+video. Use **Custom AI Edit** to copy a project-aware brief and open the external agent setup.
+
 ### MCP tool reference
 
 | Capability | Tools and behavior |
@@ -403,7 +432,8 @@ to check the connection. [Codex MCP setup](https://developers.openai.com/codex/m
 | Projects and media | `list_projects`, `create_project`, `get_project`, `import_media`, `get_media_metadata`, `get_timeline` |
 | Cut and history | `add_clip`, `trim_clip`, `split_clip`, `move_clip`, `delete_clip`, `ripple_delete`, `undo`, `redo` |
 | Atomic editing | `batch_edit` applies 1–50 ordered Cut commands in one revision and one undo step. |
-| Export | `export_video` starts a job. `get_export_status` returns its state and, on success, a local video URL. Omit the job ID to find the most recent retained export for that project. |
+| Editing skills | `list_editing_skills` describes local recipes. `apply_editing_skill` checks the revision and applies the recipe or queues local transcription. |
+| Export | `cancel_render` requests cancellation. `export_video` starts a job. `get_export_status` returns its state and, on success, a local video URL. Omit the job ID to find the most recent retained export for that project. |
 
 Read the current revision before editing. Lists and details use
 `offset`, `limit`, and `next_offset`. Request `include_assets` for media IDs
@@ -439,3 +469,18 @@ Motion adds `list_motion_presets`, `add_motion_element`,
 `apply_motion_preset`, `add_transition`, `delete_transition`, and
 `preview_motion`. Use `get_timeline(include_motion=true)` for element
 and transition IDs. Preview returns a job ID for `get_export_status`.
+
+
+For Caption Studio and Podcast Polish, call `apply_editing_skill` with the
+current revision to queue transcription, poll `get_transcription_status`,
+then call the recipe again with the resulting transcript ID. Use the
+original revision. If it has changed, inspect the latest timeline and confirm
+that the recipe still applies before retrying. Transcripts persist locally.
+
+The editor reports recent API activity from MCP clients. Check the MCP panel
+in the client to verify that its own stdio session is connected. Starting the
+API automatically from every MCP process would let concurrent clients or the
+dev server contend for the same storage root. A safe automatic launcher would
+need a shared per-storage-root process lock, readiness verification and an
+API lifetime independent of individual MCP sessions. Start the shared API
+with the existing launcher for this release.
