@@ -1,0 +1,466 @@
+import asyncio
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+from contextlib import asynccontextmanager
+from pathlib import Path
+from time import monotonic, sleep
+from uuid import uuid4
+
+import httpx
+import pytest
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+from reelio_mcp.client import loopback_origin
+
+BACKEND = Path(__file__).resolve().parents[1]
+TOOL_NAMES = {
+    "list_projects",
+    "create_project",
+    "get_project",
+    "import_media",
+    "get_media_metadata",
+    "get_timeline",
+    "add_clip",
+    "trim_clip",
+    "split_clip",
+    "move_clip",
+    "delete_clip",
+    "ripple_delete",
+    "undo",
+    "redo",
+    "batch_edit",
+    "export_video",
+    "get_export_status",
+}
+
+
+@pytest.fixture(scope="module")
+def local_api(tmp_path_factory):
+    projects = tmp_path_factory.mktemp("mcp-projects")
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    origin = f"http://127.0.0.1:{port}"
+    with tempfile.TemporaryFile(mode="w+") as log:
+        backend = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "reelio_api.main:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+            ],
+            cwd=BACKEND,
+            env=os.environ | {"REELIO_PROJECTS_DIR": str(projects)},
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            deadline = monotonic() + 8
+            while True:
+                try:
+                    result = httpx.get(
+                        f"{origin}/api/health", timeout=1, trust_env=False
+                    )
+                    assert result.json() == {"status": "ok"}
+                    break
+                except httpx.TransportError:
+                    if backend.poll() is not None or monotonic() >= deadline:
+                        log.seek(0)
+                        pytest.fail(log.read())
+                    sleep(0.05)
+            yield origin
+        finally:
+            backend.terminate()
+            try:
+                backend.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                backend.kill()
+                backend.wait(timeout=5)
+
+
+@asynccontextmanager
+async def connect(origin, *roots):
+    options = ["-m", "reelio_mcp", "--api-url", origin]
+    for root in roots:
+        options.extend(["--media-root", str(root)])
+    server = StdioServerParameters(command=sys.executable, args=options, cwd=BACKEND)
+    async with (
+        stdio_client(server) as (reader, writer),
+        ClientSession(reader, writer) as session,
+    ):
+        initialization = await asyncio.wait_for(session.initialize(), timeout=10)
+        assert initialization.serverInfo.name == "Reelio"
+        yield session
+
+
+async def call(session, tool, **arguments):
+    result = await asyncio.wait_for(session.call_tool(tool, arguments), timeout=15)
+    assert not result.isError, result.content
+    assert result.structuredContent is not None
+    return result.structuredContent
+
+
+async def fails(session, tool, expected, **arguments):
+    result = await asyncio.wait_for(session.call_tool(tool, arguments), timeout=15)
+    assert result.isError
+    assert expected.lower() in " ".join(item.text for item in result.content).lower()
+
+
+@pytest.fixture
+def synthetic_video(tmp_path, ffprobe):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("FFmpeg is needed for the stdio video workflow")
+    codecs = subprocess.check_output(
+        [ffmpeg, "-hide_banner", "-encoders"], text=True, timeout=10
+    )
+    if "libx264 " not in codecs:
+        pytest.skip("FFmpeg with libx264 is needed for the stdio video workflow")
+    folder = tmp_path / "authorized"
+    folder.mkdir()
+    source = folder / "agent clip.mp4"
+    subprocess.run(
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=cyan:s=64x48:r=30:d=1.5",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=1.5",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "aac",
+            str(source),
+        ],
+        check=True,
+        timeout=10,
+    )
+    return source, ffmpeg, ffprobe
+
+
+def test_stdio_discovery_projects_and_input_validation(local_api):
+    async def exercise():
+        async with connect(local_api) as session:
+            discovered = (await session.list_tools()).tools
+            assert {tool.name for tool in discovered} == TOOL_NAMES
+            assert all(
+                tool.description and tool.inputSchema and tool.outputSchema
+                for tool in discovered
+            )
+            assert all(
+                tool.inputSchema["additionalProperties"] is False for tool in discovered
+            )
+            await fails(session, "create_project", "validation", name="")
+            await fails(
+                session, "create_project", "unexpected", name="Invalid", path="/tmp"
+            )
+            await fails(session, "get_project", "uuid", project_id="../../projects")
+            await fails(session, "list_projects", "100", limit=101)
+            project = await call(session, "create_project", name="MCP discovery")
+            identifier = project["id"]
+            assert project["revision"] == 0 and project["asset_count"] == 0
+            listed = await call(session, "list_projects", limit=1)
+            assert listed["projects"] == [{"id": identifier, "name": "MCP discovery"}]
+            loaded = await call(
+                session, "get_project", project_id=identifier, include_assets=True
+            )
+            assert (
+                loaded["assets"] == []
+                and loaded["settings"]["resolution"]["width"] == 1920
+            )
+            await fails(
+                session,
+                "import_media",
+                "disabled",
+                project_id=identifier,
+                source_path="/tmp/media.mp4",
+            )
+
+    asyncio.run(exercise())
+
+
+def test_stdio_rejects_unauthorized_paths_and_symlinks(local_api, tmp_path):
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    outside = tmp_path / "outside.mp4"
+    outside.write_bytes(b"external bytes")
+    link = allowed / "link.mp4"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        link = None
+
+    async def exercise():
+        async with connect(local_api, allowed) as session:
+            identifier = (await call(session, "create_project", name="Path checks"))[
+                "id"
+            ]
+            for path, reason in [
+                (outside, "outside the authorized"),
+                (allowed / ".." / outside.name, "parent-directory"),
+                (Path("relative.mp4"), "absolute"),
+                (allowed, "outside the authorized"),
+            ]:
+                await fails(
+                    session,
+                    "import_media",
+                    reason,
+                    project_id=identifier,
+                    source_path=str(path),
+                )
+            if link is not None:
+                await fails(
+                    session,
+                    "import_media",
+                    "symlinks",
+                    project_id=identifier,
+                    source_path=str(link),
+                )
+            project = await call(session, "get_project", project_id=identifier)
+            assert project["asset_count"] == 0
+
+    asyncio.run(exercise())
+    assert outside.read_bytes() == b"external bytes"
+
+
+def test_stdio_batch_is_atomic_and_api_writes_share_the_same_revision(
+    local_api, synthetic_video
+):
+    source, _ffmpeg, _ffprobe = synthetic_video
+
+    async def exercise():
+        async with (
+            connect(local_api, source.parent) as session,
+            httpx.AsyncClient(base_url=local_api, trust_env=False) as api,
+        ):
+            project = await call(session, "create_project", name="Shared writers")
+            identifier = project["id"]
+            asset = await call(
+                session, "import_media", project_id=identifier, source_path=str(source)
+            )
+            add = {
+                "operation": "add",
+                "asset_id": asset["id"],
+                "source_end_us": 500_000,
+            }
+            await fails(
+                session,
+                "batch_edit",
+                "validation",
+                project_id=identifier,
+                revision=0,
+                edits=[],
+            )
+            await fails(
+                session,
+                "batch_edit",
+                "Edit 2",
+                project_id=identifier,
+                revision=0,
+                edits=[
+                    add,
+                    {**add, "timeline_start_us": 250_000},
+                ],
+            )
+            untouched = await call(
+                session, "get_timeline", project_id=identifier, include_clips=True
+            )
+            assert (
+                untouched["revision"] == 0
+                and untouched["clips"] == []
+                and not untouched["can_undo"]
+            )
+            await fails(
+                session,
+                "add_clip",
+                "integer",
+                project_id=identifier,
+                revision=0,
+                asset_id=asset["id"],
+                timeline_start_us=0.0,
+            )
+            clip_id, right_id = str(uuid4()), str(uuid4())
+            committed = await call(
+                session,
+                "batch_edit",
+                project_id=identifier,
+                revision=0,
+                edits=[
+                    {**add, "clip_id": clip_id},
+                    {
+                        "operation": "split",
+                        "clip_id": clip_id,
+                        "timeline_time_us": 250_000,
+                        "right_clip_id": right_id,
+                    },
+                ],
+            )
+            assert committed["revision"] == 1 and committed["created_clip_ids"] == [
+                clip_id,
+                right_id,
+            ]
+            undone = await call(session, "undo", project_id=identifier, revision=1)
+            assert undone["clip_count"] == 0 and undone["can_redo"]
+            redone = await call(session, "redo", project_id=identifier, revision=2)
+            assert redone["clip_count"] == 2 and redone["revision"] == 3
+            destination = f"/api/projects/{identifier}/timeline"
+            mcp_result, http_result = await asyncio.gather(
+                session.call_tool(
+                    "move_clip",
+                    {
+                        "project_id": identifier,
+                        "revision": 3,
+                        "clip_id": clip_id,
+                        "timeline_start_us": 750_000,
+                    },
+                ),
+                api.post(f"{destination}/edits", json={"revision": 3, "edit": add}),
+            )
+            assert (not mcp_result.isError) != (http_result.status_code == 200)
+            if mcp_result.isError:
+                assert "timeline changed" in mcp_result.content[0].text.lower()
+            else:
+                assert http_result.status_code == 409
+            updated = (await api.get(f"{destination}/state")).json()
+            visible = await call(
+                session,
+                "get_timeline",
+                project_id=identifier,
+                include_clips=True,
+                limit=1,
+            )
+            assert updated["revision"] == visible["revision"] == 4
+            assert len(visible["clips"]) == 1 and visible["next_offset"] == 1
+
+    asyncio.run(exercise())
+
+
+def test_stdio_end_to_end_export_resumes_after_client_disconnect(
+    local_api, synthetic_video, tmp_path
+):
+    source, ffmpeg, ffprobe = synthetic_video
+    original = source.read_bytes()
+
+    async def exercise():
+        async with connect(local_api, source.parent) as session:
+            project = await call(
+                session,
+                "create_project",
+                name="Recoverable export",
+                settings={
+                    "resolution": {"width": 64, "height": 48},
+                },
+            )
+            identifier = project["id"]
+            asset = await call(
+                session, "import_media", project_id=identifier, source_path=str(source)
+            )
+            metadata = await call(
+                session,
+                "get_media_metadata",
+                project_id=identifier,
+                asset_id=asset["id"],
+            )
+            assert metadata["has_audio"] and metadata["duration_us"] >= 1_500_000
+            initial = await call(
+                session,
+                "add_clip",
+                project_id=identifier,
+                revision=0,
+                asset_id=asset["id"],
+            )
+            clip_id = initial["created_clip_ids"][0]
+            trimmed = await call(
+                session,
+                "trim_clip",
+                project_id=identifier,
+                revision=1,
+                clip_id=clip_id,
+                source_start_us=150_000,
+                source_end_us=750_000,
+            )
+            assert trimmed["revision"] == 2
+            export = await call(
+                session, "export_video", project_id=identifier, revision=2
+            )
+            assert export["status"] == "queued" and export["revision"] == 2
+
+        async with (
+            connect(local_api) as resumed,
+            httpx.AsyncClient(base_url=local_api, trust_env=False) as api,
+        ):
+            reopened = await call(
+                resumed, "get_project", project_id=identifier, include_assets=True
+            )
+            assert (
+                reopened["revision"] == 2 and reopened["assets"][0]["id"] == asset["id"]
+            )
+            deadline = monotonic() + 8
+            while True:
+                job = await call(resumed, "get_export_status", project_id=identifier)
+                assert job["id"] == export["id"]
+                if job["status"] == "succeeded":
+                    break
+                assert job["status"] != "failed", job["error"]
+                assert monotonic() < deadline
+                await asyncio.sleep(0.05)
+            assert job["video_url"].startswith(local_api)
+            video = await api.get(job["video_url"], headers={"Range": "bytes=0-19"})
+            assert video.status_code == 206 and b"ftyp" in video.content
+            output = await api.get(job["video_url"])
+            assert output.status_code == 200
+            (tmp_path / "export.mp4").write_bytes(output.content)
+
+    asyncio.run(exercise())
+    assert source.read_bytes() == original
+    export_path = tmp_path / "export.mp4"
+    details = subprocess.check_output(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_name:format=duration",
+            str(export_path),
+        ],
+        text=True,
+        timeout=10,
+    )
+    assert "codec_name=h264" in details and "codec_name=aac" in details
+    assert "duration=0.600000" in details
+    subprocess.run(
+        [ffmpeg, "-v", "error", "-xerror", "-i", str(export_path), "-f", "null", "-"],
+        check=True,
+        timeout=10,
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://127.0.0.1:8000",
+        "http://localhost:8000",
+        "http://10.0.0.1",
+        "http://user@127.0.0.1",
+        "http://127.0.0.1/path",
+        "http://127.0.0.1:0",
+    ],
+)
+def test_mcp_requires_an_explicit_loopback_origin(url):
+    with pytest.raises(ValueError, match="loopback"):
+        loopback_origin(url)

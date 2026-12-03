@@ -5,8 +5,9 @@ natural-language editing, stream clipping, screenshot-to-video,
 website-to-video, and cinematic product launch videos. External agents such
 as Claude Code and Codex will make creative decisions and submit editing
 requests. Reelio will process media, render previews and exports, and
-store project data on the user's device. Any future agent integration
-must make clear what project context leaves the device.
+store project data on the user's device. The MCP server returns project
+metadata and edit results to the agent client.
+The agent client's configuration determines where it sends that context.
 
 ## Implemented boundaries
 
@@ -21,23 +22,24 @@ The same proxy forwards project and media requests.
 | Backend API (`backend/reelio_api/`) | FastAPI and Uvicorn for local HTTP, project routes, and mapping core errors to HTTP responses. |
 | Core (`backend/reelio_core/`) | Versioned Pydantic models, Cut operations, bounded history, local persistence, and FFprobe metadata extraction. The core is independent of FastAPI and rendering. |
 | Renderer (`backend/reelio_render/`) | FFmpeg render planning, MP4 output, and background job status. |
+| MCP (`backend/reelio_mcp/`) | FastMCP over stdio, typed tools, and a client for the loopback API. |
 | Tooling | npm workspaces and uv for dependency management. ESLint, Vitest, Ruff, and Pytest for checks. |
 
 ## Planned component boundaries
 
 - **Core editing engine** validates and applies Cut edits to the timeline.
   It should stay independent of FastAPI, the MCP transport, and the
-  frontend. The API and MCP server will call the same core operations.
-- **MCP server** will adapt the official Python MCP SDK and its FastMCP
-  interface to the core. External agents will use structured tools to
-  inspect projects and propose or apply edits.
+  frontend. The API calls the core for browser and agent requests.
+- **MCP server** uses FastMCP from the official SDK's maintained 1.x
+  line. Claude Code and Codex can launch it over stdio. The server
+  adapts typed tools to the same API used by the browser.
 - **Backend API** exposes local projects and media metadata and will
   eventually handle previews and rendering jobs. Phase 1 uses project
   JSON for durable state. SQLite remains an option for future job
   state or project indexing. Media and exports live on the local filesystem.
 - **Frontend** will present project state and send edit requests through
-  the API. It will depend on the API contract and can be developed and
-  tested independently of the core and MCP server.
+  the API. It refreshes the project list, open media library, and
+  timeline about every two seconds so agent edits appear without a restart.
 - **Media processing and capture** uses FFprobe for metadata. Later phases
   will use OpenCV for frame analysis,
   PySceneDetect for scene boundaries, and faster-whisper for local
@@ -98,7 +100,33 @@ empty history. Every effective edit, undo, or redo advances the revision.
 Failed and no-op edits leave history intact. An effective edit clears redo.
 The 50-step stacks store timeline snapshots only. Media imports retain
 history and are unaffected by undo. One process lock serializes
-read-modify-write operations and stale revisions are rejected.
+read-modify-write operations and stale revisions are rejected. A batch
+applies 1–50 commands in order to an in-memory snapshot while holding the
+same mutation lock. If every command succeeds, the store writes once and
+records one undo step. A validation failure preserves both timeline and
+history. Optional clip UUIDs let later commands refer to clips created
+earlier in the same batch.
+
+## MCP and shared authority
+
+The MCP server forwards reads and writes to a numeric loopback FastAPI
+origin. FastAPI is the sole mutation and rendering service. It owns the
+project root, serialization lock, revision checks, and export queue.
+MCP stdio processes can disconnect independently of that service. Projects,
+assets, valid timeline revisions, and history remain on disk. Active and
+recent exports can be queried after reconnecting while the API stays up.
+
+Tools use project or asset UUIDs to address data. The MCP process accepts
+a local source path only for media import. The startup allowlist defines
+which directories may supply files. The adapter rejects traversal,
+symlinks, and nonregular files, then streams the authorized file to the
+API's existing import pipeline. Originals stay read-only. API calls have
+bounded deadlines, and the renderer's existing job timeout still applies.
+
+Default tool responses contain project IDs, counts, revisions, history
+flags, or export job state. Optional paged detail returns media and clip
+references. Export returns a local playback URL, and MCP responses carry
+no media payloads.
 
 ## Project storage and importing
 
@@ -122,8 +150,8 @@ reports missing FFprobe separately from invalid media.
 An import that fails to update the manifest removes the new copy. The
 media copy and manifest are separate files, so an abrupt process or
 machine shutdown can leave an unreferenced file. The manifest remains
-the source of truth. The storage root is intended for one backend
-process and should be writable only by its local user.
+the source of truth. Run one authoritative API process per storage root
+and keep that root writable by its local user.
 
 ## Rendering and distribution
 
@@ -158,5 +186,5 @@ desktop distribution. [Remotion license FAQ](https://www.remotion.dev/docs/licen
 [FFmpeg legal information](https://ffmpeg.org/legal.html).
 
 Linux is the initial development target. Tauri is planned for future
-desktop packaging. Phase 2 uses local services and system FFprobe and FFmpeg.
-Agent integrations and the remaining editing engines are planned for later phases.
+desktop packaging. Phase 3 uses local services, stdio MCP, and system
+FFprobe and FFmpeg. The remaining editing engines are planned for later phases.

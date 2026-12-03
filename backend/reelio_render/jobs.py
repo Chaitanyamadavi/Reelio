@@ -64,6 +64,13 @@ class ExportJobs:
             raise ExportNotFound("Export not found.")
         return job
 
+    def latest(self, project_id: UUID) -> ExportStatus:
+        with self._lock:
+            for job in reversed(self._jobs.values()):
+                if job.project_id == project_id:
+                    return job
+        raise ExportNotFound("No recent export for this project.")
+
     def output(self, store: ProjectStore, project_id: UUID, job_id: UUID) -> Path:
         job = self.get(project_id, job_id)
         if job.status != "succeeded":

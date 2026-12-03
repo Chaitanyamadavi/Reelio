@@ -48,8 +48,8 @@ export function listProjects(signal: AbortSignal) {
   return request<ProjectSummary[]>("", { signal })
 }
 
-export function loadProject(id: string) {
-  return request<Project>(`/${encodeURIComponent(id)}`)
+export function loadProject(id: string, signal?: AbortSignal) {
+  return request<Project>(`/${encodeURIComponent(id)}`, { signal })
 }
 
 export function createProject(name: string) {

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import TimelineEditor from "@/TimelineEditor"
 import type { Clip, Project, TimelineState } from "@/lib/projects"
@@ -97,4 +97,23 @@ it("lets the user retry after the backend loses an active export job", async () 
   fireEvent.click(screen.getByRole("button", { name: "Export MP4" }))
   expect((await screen.findByRole("alert")).textContent).toBe("This export job is no longer available.")
   expect((screen.getByRole("button", { name: "Export MP4" }) as HTMLButtonElement).disabled).toBe(false)
+})
+
+it("shows a timeline revision applied by another client on the next refresh", async () => {
+  vi.useFakeTimers()
+  try {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json(state(0, [], false)))
+      .mockResolvedValueOnce(Response.json(state(1, [clip], true)))
+    vi.stubGlobal("fetch", fetch)
+    render(<TimelineEditor project={project} />)
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText("Add media to start the timeline.")).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(screen.getByRole("button", { name: /intro\.mp4 at 0 seconds/ })).toBeTruthy()
+    expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
 })
