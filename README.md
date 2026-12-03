@@ -1,7 +1,7 @@
 # Reelio
 
 Reelio is a local-first video production platform. Create and reopen local projects, import media, edit the shared timeline,
-and export a playable MP4 from the React app or a local MCP client.
+transcribe speech, animate graphics, and export a styled MP4 from the React app or a local MCP client.
 
 ## Prerequisites
 
@@ -11,6 +11,7 @@ and export a playable MP4 from the React app or a local MCP client.
 - [FFprobe](https://ffmpeg.org/download.html) 6.1+ with the `fd` protocol for media imports.
   Most FFmpeg packages include it. Verify the installation with `ffprobe -protocols`.
 - FFmpeg 6.1+ with the `fd` protocol, `libx264`, and AAC encoding for export.
+  Use a build with libass for captioned exports. Check with `ffmpeg -filters`.
 
 Install the JavaScript and Python dependencies from the repository root.
 
@@ -48,6 +49,10 @@ set the corresponding environment variables in both shells as needed.
 | `UVICORN_PORT` | `8000` | FastAPI port and the Vite proxy's destination port |
 | `REELIO_WEB_PORT` | `5173` | Vite development server port |
 | `REELIO_PROJECTS_DIR` | `data/projects` | Root for all project data. Relative paths are relative to the repository root. |
+| `REELIO_WHISPER_CACHE` | `data/whisper` | Local cache for speech model weights. Relative paths resolve from the repository root. |
+| `REELIO_CHROME` | PATH discovery | Absolute path to a local Chrome or Chromium executable for Motion. |
+| `REELIO_MOTION_CONCURRENCY` | `1` | Motion frame workers, from 1 to 4. |
+| `REELIO_NODE` | `node` | Node.js executable used by the local renderer. |
 | `REELIO_FFMPEG` | `ffmpeg` | FFmpeg executable name on PATH or absolute path to the executable |
 | `REELIO_FFPROBE` | `ffprobe` | FFprobe executable name on PATH or absolute path to the executable |
 
@@ -103,6 +108,142 @@ dimensions within 4K UHD pixel limits, 1–120 fps, up to 200 clips,
 and up to two hours of timeline duration. A clip must occupy at
 least one output frame.
 
+## Typography and local transcription
+
+Install the optional transcription runtime before starting Reelio. This
+installs faster-whisper and CTranslate2 without fetching model weights.
+Editing text, reading cached transcripts, and exporting captions do not
+require the optional inference runtime.
+
+```sh
+uv sync --project backend --extra transcription --locked
+npm run dev
+```
+
+Open a project and expand **Typography** below the timeline. Choose
+an imported video or audio asset, a model, and optionally a language code.
+CPU INT8 is the default. CUDA is optional and requires compatible NVIDIA
+CUDA and cuDNN libraries. Reelio detects the spoken language when the
+language field is empty. The editor shows the approximate model download
+size and lets you approve the download for that request.
+
+| Model | Approximate first download |
+| --- | --- |
+| Tiny | 76 MB |
+| Base | 146 MB |
+| Small | 467 MB |
+
+Sizes include the primary weights and may vary slightly with model
+metadata. Subsequent requests can use local weights. Model files come
+from the [faster-whisper model repositories](https://huggingface.co/Systran).
+GPU requirements follow [faster-whisper's installation guide](https://github.com/SYSTRAN/faster-whisper#gpu).
+
+**Transcribe** starts a background job. When the transcript is ready,
+you can correct individual segments or select **Generate captions** to
+create all captions in one undoable timeline edit. Transcripts are stored
+separately and reused for unchanged asset bytes, model, and language
+selection. Correcting a transcript does not change already generated
+captions. To apply corrections, generate again with replacement enabled.
+
+Generated captions use source time and follow every occurrence of that
+asset through trims, splits, moves, and ripple deletion. Removing a
+clip hides its caption occurrence. If you re-add the media, the source
+captions reappear. Editing one source-linked caption applies to all of
+its occurrences. Manual text uses absolute timeline time.
+
+The Caption track shows mapped intervals. Scrub the preview or select a
+caption block to preview its style and timing. **Text styling** controls
+font, size, weight, colour, background, position, alignment, outline,
+shadow, and opacity. Choose Minimal, Cinematic, Bold, Podcast, Keyword
+highlight, or Karaoke. Keyword highlight accents matching words as they
+are spoken. Karaoke progressively fills words at word starts.
+
+Changes to text or timing clear stale word alignment for that segment or
+caption. Use a static preset for corrected transcript segments, or retain
+the timed original for a word effect. The browser preview approximates
+the export's font and layout. The exported video is the final reference.
+
+**Export MP4** burns visible typography into video using ASS subtitles and
+keeps the existing AAC audio output. Export requires a libass-enabled
+FFmpeg build. If a font family is unavailable, libass can use installed
+fallback fonts. Install a font that covers the glyphs you need. ASS export
+rounds subtitle changes to centiseconds. Text that extends beyond the
+video, or visible text intervals that collapse at ASS precision, must be
+adjusted before exporting. The Cut export limits continue to apply.
+
+## Motion graphics and transitions
+
+Open **Motion** under the timeline. Apply a preset or add a component,
+select it on the track, and edit its layout, colours, opacity, and
+animation. Keyframe offsets are measured from the element start.
+Keyframes can animate position, scale, rotation, and opacity. Each
+keyframe's easing controls the interval leading into that keyframe.
+
+Reelio provides animated text, lower thirds, title cards, rectangles,
+circles, callouts, counters, progress bars, bar charts, image overlays,
+and browser window mockups. Browser mockups display supplied text and
+shapes. Import a still image and select it by asset ID for image overlays.
+
+Primitives include fades, slide, scale, rotation, bounce, spring,
+reveal, pop-in, and circular mask reveal. Easing choices are linear,
+ease-in, ease-out, and ease-in-out. A preset creates one editable element
+and is one undoable action. Text and component properties remain
+separate from animation definitions.
+
+Choose a transition at two touching clips on the same track. Crossfade,
+slide, wipe, fade through colour, and scale are picture effects centred
+on that cut. Reelio composites adjacent edge frames over the current
+picture. It leaves clip placements, audio, and caption timing intact.
+The selected duration must fit on both sides of the cut and cannot overlap
+another transition on that track. Remove an attached transition before a
+Cut edit that would invalidate it. Export requires at least one output
+frame on each side of the transition.
+
+**Render 640px preview** runs the same local pipeline with the longest
+edge capped at 640 pixels. **Export MP4** uses project resolution.
+Both are explicit background jobs with status and playback, and they
+share the single export queue. Install Chrome or Chromium locally and
+configure `REELIO_CHROME` if automatic discovery does not find it.
+Use `npm ci` to install the pinned renderer workspace. Motion streams
+only the active frame ranges to disk. Each job supports up to 32
+disjoint ranges, 6,000 motion frames, and 8 billion motion-frame
+pixels. Lower the resolution or shorten the graphics if a job exceeds
+the budget. Plain cuts and caption-only exports continue to use FFmpeg.
+
+Run `npm run demo:motion` to generate a synthetic project and a playable
+MP4 under `artifacts/motion-demo`. Point `REELIO_PROJECTS_DIR` at
+`artifacts/motion-demo/projects` to open the generated project in Reelio.
+
+### Motion API
+
+Project routes below use the prefix `/api/projects/{project_id}`.
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| GET | `/api/motion/presets` | List structured motion recipes. |
+| GET | `/motion` | Read elements, transitions, and the current revision. |
+| POST | `/motion` or `/motion/presets` | Add an element directly or apply a preset. |
+| PATCH | `/motion/{element_id}` | Update timing, layout, properties, or animation. |
+| PUT | `/motion/{element_id}/keyframes` | Replace the element's keyframes. |
+| POST | `/motion/{element_id}/delete` | Remove an element. |
+| POST | `/motion/transitions` | Add a picture transition to a touching clip pair. |
+| POST | `/motion/transitions/{transition_id}/delete` | Remove a transition. |
+| POST | `/motion/preview` | Queue a reduced-resolution MP4. Poll the returned job ID through the existing export API. |
+
+### Remotion licensing
+
+Motion uses Remotion 4 under Remotion's source-available proprietary
+license. The published Free License includes eligible individuals
+and teams of up to three people, subject to its terms. Organizations
+that do not qualify need the applicable Company or Enterprise license
+for production use. Remotion classifies video-editor automation under
+its Automators terms, including render reporting where required.
+Confirm eligibility, reporting, and distribution terms before shipping
+or running a commercial deployment. Reelio accepts only structured
+parameters for its built-in compositions and does not accept user
+composition code. [Remotion terms](https://www.remotion.dev/docs/terms) ·
+[Remotion license FAQ](https://www.remotion.dev/docs/license/faq).
+
 ## Project API
 
 | Method | Endpoint | Behavior |
@@ -151,6 +292,30 @@ when FFprobe is unavailable. Stale revisions, unavailable undo or redo,
 and an active export return `409`. A render-time failure appears in the
 job status.
 
+### Typography API
+
+Project-scoped routes use the prefix `/api/projects/{project_id}`.
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| GET | `/api/typography/models` | Approximate model download sizes in MB. |
+| POST | `/transcriptions` | Queue transcription for an `asset_id`. Defaults to Tiny, auto language detection, and CPU. Set `allow_download` only after approving the download. |
+| GET | `/transcriptions` or `/transcriptions/{job_id}` | Read latest or specific job stage, error, and transcript ID. |
+| GET | `/transcripts/{transcript_id}` | Page transcript segments with `offset` and `limit`. Optional `start_us`, `end_us`, and `include_words`. |
+| PATCH | `/transcripts/{transcript_id}/segments/{segment_id}` | Save a text correction using the transcript revision. |
+| GET | `/typography` | Page editable elements and mapped spans. Supply `at_us` for the active preview. |
+| POST | `/typography/generate` | Generate or replace source-linked captions from a transcript as one timeline edit. |
+| POST | `/typography` | Add text at absolute timeline timestamps. |
+| PATCH | `/typography/{element_id}` | Edit text, timing, or style. |
+| POST | `/typography/{element_id}/delete` | Delete an editable element. |
+| POST | `/typography/{element_id}/style` | Apply a preset with optional font size, accent colour, or keywords. |
+
+Typography mutations use the existing timeline revision and undo/redo.
+Transcript corrections use a separate revision. Reelio runs one
+transcription at a time with a 30-minute job deadline and a two-hour
+source duration limit. Job statuses are held in memory. Successful
+transcripts and model weights persist on disk.
+
 ## Checks
 
 Run these from the repository root.
@@ -166,13 +331,15 @@ format checks, and Pytest for the core and API. The frontend build also runs
 the TypeScript compiler. Install FFprobe and FFmpeg with `libx264`
 and AAC to run the full media and export integration tests. The MCP tests
 launch the official SDK's stdio client and a temporary loopback API.
+Routine tests mock speech recognition and download no models. Caption
+rendering tests use local synthetic FFmpeg media.
 
 ## Repository layout
 
 ```text
 frontend/   React app, shadcn/ui components, and frontend tooling
-backend/    FastAPI, Reelio Core, FFmpeg renderer, stdio MCP server, and Python tests
-renderer/   Renderer boundary documentation
+backend/    FastAPI, Reelio Core, FFmpeg orchestration, stdio MCP server, and Python tests
+renderer/   Remotion compositions, animation evaluator, and controlled Node renderer
 docs/       Architecture and technology plan
 scripts/    Combined local development launcher
 ```
@@ -258,3 +425,17 @@ storage root. Set `REELIO_PROJECTS_DIR` on the backend to choose that
 scope. The MCP tools send metadata and editing results to the agent
 client. They keep media bytes local, with the client responsible for
 how it uses the metadata.
+
+Typography adds `transcribe_media`, `get_transcription_status`,
+`get_transcript`, `generate_captions`, `add_text`, `edit_caption`,
+`delete_caption`, and `apply_caption_style`. An agent can generate a full
+caption track from a transcript ID without reading the transcript.
+`get_transcript` returns pages and includes word timings only on request.
+Use `get_timeline(include_text=true)` to retrieve editable caption IDs
+and styles. The tools return metadata and text, with audio remaining local.
+
+Motion adds `list_motion_presets`, `add_motion_element`,
+`edit_motion_element`, `delete_motion_element`, `set_keyframes`,
+`apply_motion_preset`, `add_transition`, `delete_transition`, and
+`preview_motion`. Use `get_timeline(include_motion=true)` for element
+and transition IDs. Preview returns a job ID for `get_export_status`.

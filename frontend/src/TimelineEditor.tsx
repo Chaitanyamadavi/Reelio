@@ -1,28 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react"
 import ExportPanel from "@/ExportPanel"
+import MotionEditor from "@/MotionEditor"
+import TypographyEditor from "@/TypographyEditor"
+import { seconds, timestamp } from "@/lib/time"
 import { Button } from "@/components/ui/button"
 import { editTimeline, loadTimeline, type Clip, type CutEdit, type Project, type TimelineState } from "@/lib/projects"
 
 const inputClass = "h-9 min-w-0 rounded-md border bg-background px-2 text-sm disabled:opacity-50"
 const duration = (clip: Clip) => clip.source_end_us - clip.source_start_us
 const endTime = (clip: Clip) => clip.timeline_start_us + duration(clip)
-
-function seconds(microseconds: number) {
-  const remainder = microseconds % 1_000_000
-  const fraction = String(remainder).padStart(6, "0").replace(/0+$/, "")
-  return `${(microseconds - remainder) / 1_000_000}${fraction ? `.${fraction}` : ""}`
-}
-
-function timestamp(form: FormData, field: string) {
-  const value = String(form.get(field) ?? "").trim()
-  if (!/^\d+(\.\d{1,6})?$/.test(value)) {
-    throw new Error("Enter seconds with up to six decimal places, such as 1.25.")
-  }
-  const [whole, fraction = ""] = value.split(".")
-  const microseconds = Number(whole) * 1_000_000 + Number(fraction.padEnd(6, "0"))
-  if (!Number.isSafeInteger(microseconds)) throw new Error("This timestamp is out of range.")
-  return microseconds
-}
 
 function ClipControls({
   clip, busy, submit,
@@ -79,6 +65,8 @@ export default function TimelineEditor({ project }: { project: Project }) {
   const [selectedId, setSelectedId] = useState("")
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
+  const [typographyOpen, setTypographyOpen] = useState(false)
+  const [motionOpen, setMotionOpen] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -217,6 +205,14 @@ export default function TimelineEditor({ project }: { project: Project }) {
           {selected && <ClipControls key={`${selected.id}:${state.revision}`} clip={selected} busy={busy} submit={(action) => void submit(action)} />}
         </>
       )}
+      <details className="space-y-4 border-t pt-4" onToggle={(event) => setTypographyOpen(event.currentTarget.open)}>
+        <summary className="cursor-pointer text-sm font-semibold">Typography</summary>
+        {typographyOpen && <TypographyEditor project={project} span={span} revision={state?.revision} onEdited={() => setAttempt((current) => current + 1)} />}
+      </details>
+      <details className="space-y-4 border-t pt-4" onToggle={(event) => setMotionOpen(event.currentTarget.open)}>
+        <summary className="cursor-pointer text-sm font-semibold">Motion</summary>
+        {motionOpen && <MotionEditor project={project} timeline={state?.timeline} span={span} revision={state?.revision} onEdited={() => setAttempt((current) => current + 1)} />}
+      </details>
       <ExportPanel projectId={id} revision={state?.revision ?? 0} enabled={!!state && clips.length > 0 && !busy} />
     </section>
   )

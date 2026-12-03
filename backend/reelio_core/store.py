@@ -11,9 +11,7 @@ import anyio
 from pydantic import BaseModel, Field, ValidationError
 
 from .cut import (
-    CutBatch,
-    CutOperation,
-    HistoryAction,
+    TimelineEdit,
     TimelineHistory,
     TimelineState,
     change_timeline,
@@ -153,7 +151,7 @@ class ProjectStore:
         self,
         project_id: UUID,
         revision: int,
-        action: CutOperation | CutBatch | HistoryAction,
+        action: TimelineEdit,
     ) -> TimelineState:
         with self._write_lock:
             current = self._load_document(project_id)
@@ -183,7 +181,7 @@ class ProjectStore:
             raise EditConflict("The timeline changed. Reload it before trying again.")
 
     def _owned_directory(
-        self, project_id: UUID, name: Literal["media", "exports"]
+        self, project_id: UUID, name: Literal["media", "exports", "transcripts"]
     ) -> Path:
         directory = self._project_directory(project_id) / name
         if (
@@ -201,6 +199,9 @@ class ProjectStore:
         if path.is_symlink() or not path.is_file():
             raise InvalidMedia("An imported source file is missing or unavailable.")
         return path
+
+    def transcripts_directory(self, project_id: UUID) -> Path:
+        return self._owned_directory(project_id, "transcripts")
 
     def exports_directory(self, project_id: UUID) -> Path:
         return self._owned_directory(project_id, "exports")
@@ -275,16 +276,24 @@ class ProjectStore:
 
     @staticmethod
     def _write(project: Project, directory: Path) -> None:
-        temporary_path = None
-        try:
-            with NamedTemporaryFile(
-                mode="w", encoding="utf-8", dir=directory, suffix=".tmp", delete=False
-            ) as temporary:
-                temporary_path = Path(temporary.name)
-                temporary.write(project.model_dump_json(indent=2) + "\n")
-                temporary.flush()
-                os.fsync(temporary.fileno())
-            temporary_path.replace(directory / "project.json")
-        finally:
-            if temporary_path is not None:
-                temporary_path.unlink(missing_ok=True)
+        write_document(project, directory / "project.json")
+
+
+def write_document(document: BaseModel, destination: Path) -> None:
+    temporary_path = None
+    try:
+        with NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=destination.parent,
+            suffix=".tmp",
+            delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(document.model_dump_json(indent=2) + "\n")
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        temporary_path.replace(destination)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)

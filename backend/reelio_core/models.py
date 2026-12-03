@@ -2,37 +2,28 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
     StringConstraints,
-    field_validator,
     model_validator,
 )
 
-MAX_TIMESTAMP_US = 2**53 - 1
-Timestamp = Annotated[int, Field(strict=True, ge=0, le=MAX_TIMESTAMP_US)]
-Duration = Annotated[int, Field(strict=True, gt=0, le=MAX_TIMESTAMP_US)]
+from .motion_models import MotionElement, Transition
+from .schema import MAX_TIMESTAMP_US
+from .schema import Colour as Colour
+from .schema import Duration as Duration
+from .schema import SchemaV1 as SchemaV1
+from .schema import Timestamp as Timestamp
+
 PositiveInt = Annotated[int, Field(strict=True, gt=0, le=2**31 - 1)]
 Name = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
 ]
 Filename = Annotated[str, StringConstraints(min_length=1, max_length=255)]
 MediaKind = Literal["video", "audio", "image"]
-
-
-class SchemaV1(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    schema_version: Literal[1] = 1
-
-    @field_validator("schema_version", mode="before")
-    @classmethod
-    def version_is_integer(cls, value: object) -> object:
-        if type(value) is not int:
-            raise ValueError("schema_version must be an integer")
-        return value
 
 
 class Resolution(BaseModel):
@@ -113,8 +104,118 @@ class Track(SchemaV1):
     clips: tuple[Clip, ...] = ()
 
 
+TextContent = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+]
+
+
+def validate_font_family(value: str) -> str:
+    if any(not (character.isalnum() or character in " _-") for character in value):
+        raise ValueError(
+            "Use an installed font family name without punctuation or paths."
+        )
+    return value
+
+
+FontFamily = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=80),
+    AfterValidator(validate_font_family),
+]
+FontSize = Annotated[int, Field(strict=True, ge=8, le=180)]
+Percent = Annotated[int, Field(strict=True, ge=0, le=100)]
+Stroke = Annotated[int, Field(strict=True, ge=0, le=12)]
+Keyword = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+]
+Keywords = Annotated[tuple[Keyword, ...], Field(max_length=30)]
+
+
+class TextStyle(SchemaV1):
+    font_family: FontFamily = "DejaVu Sans"
+    font_size: FontSize = 42
+    font_weight: Literal["normal", "bold"] = "normal"
+    colour: Colour = "#FFFFFF"
+    background: Colour | None = None
+    x: Percent = 50
+    y: Percent = 90
+    alignment: Literal["left", "center", "right"] = "center"
+    outline: Stroke = 2
+    shadow: Stroke = 0
+    opacity: Percent = 100
+    effect: Literal["none", "highlight", "karaoke"] = "none"
+    accent: Colour = "#FFD65C"
+    keywords: Keywords = ()
+
+
+class WordTiming(SchemaV1):
+    text: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+    ]
+    start_us: Timestamp
+    end_us: Duration
+
+
+def word_spans(text: str, words: tuple[WordTiming, ...]) -> list[tuple[int, int]]:
+    spans = []
+    cursor = 0
+    for word in words:
+        start = text.find(word.text, cursor)
+        if start < 0:
+            raise ValueError("Word timings must match the text in order.")
+        cursor = start + len(word.text)
+        spans.append((start, cursor))
+    return spans
+
+
+class TimedText(SchemaV1):
+    text: TextContent
+    start_us: Timestamp
+    end_us: Duration
+    words: Annotated[tuple[WordTiming, ...], Field(max_length=256)] = ()
+
+    @model_validator(mode="after")
+    def validate_timing(self) -> "TimedText":
+        if self.end_us <= self.start_us:
+            raise ValueError("Text end must be later than its start.")
+        if any(
+            ord(character) < 32 and character not in "\n\r\t" for character in self.text
+        ):
+            raise ValueError("Text contains unsupported control characters.")
+        previous_start = self.start_us
+        for word in self.words:
+            if not previous_start <= word.start_us < word.end_us <= self.end_us:
+                raise ValueError(
+                    "Word timing must be ordered and within its text interval."
+                )
+            previous_start = word.start_us
+        word_spans(self.text, self.words)
+        return self
+
+
+class TextElement(TimedText):
+    id: UUID = Field(default_factory=uuid4)
+    asset_id: UUID | None = None
+    style: TextStyle = Field(default_factory=TextStyle)
+
+    @model_validator(mode="after")
+    def validate_effect(self) -> "TextElement":
+        if self.style.effect != "none" and not self.words:
+            raise ValueError("Timed highlighting requires word timings.")
+        return self
+
+
 class Timeline(SchemaV1):
     tracks: tuple[Track, ...] = ()
+    motion: tuple[MotionElement, ...] = Field(
+        default=(), max_length=64, exclude_if=lambda value: not value
+    )
+    transitions: tuple[Transition, ...] = Field(
+        default=(), max_length=20, exclude_if=lambda value: not value
+    )
+    text: tuple[TextElement, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def validate_ids(self) -> "Timeline":
@@ -124,7 +225,49 @@ class Timeline(SchemaV1):
         clips = [clip for track in self.tracks for clip in track.clips]
         if len({clip.id for clip in clips}) != len(clips):
             raise ValueError("clip IDs must be unique across the timeline")
+        if len({element.id for element in self.text}) != len(self.text):
+            raise ValueError("Text element IDs must be unique.")
+        if len({item.id for item in self.motion}) != len(self.motion):
+            raise ValueError("Motion element IDs must be unique.")
+        if len({item.id for item in self.transitions}) != len(self.transitions):
+            raise ValueError("Transition IDs must be unique.")
+        self.transition_windows()
         return self
+
+    def transition_windows(self) -> dict[UUID, tuple[int, int, int]]:
+        candidates = {}
+        for track in self.tracks:
+            clips = sorted(track.clips, key=lambda clip: clip.timeline_start_us)
+            for left, right in zip(clips, clips[1:]):
+                end = left.timeline_start_us + left.source_end_us - left.source_start_us
+                if end == right.timeline_start_us:
+                    candidates[left.id, right.id] = track.id, left, right
+        windows = {}
+        by_track = {}
+        for transition in self.transitions:
+            pair = candidates.get((transition.from_clip_id, transition.to_clip_id))
+            if pair is None:
+                raise ValueError(
+                    "Transitions require two adjacent, touching clips on the same track."
+                )
+            track_id, left, right = pair
+            boundary = right.timeline_start_us
+            start = boundary - transition.duration_us // 2
+            end = start + transition.duration_us
+            if (
+                start < left.timeline_start_us
+                or end > boundary + right.source_end_us - right.source_start_us
+            ):
+                raise ValueError(
+                    "The transition duration must fit on both sides of the cut."
+                )
+            by_track.setdefault(track_id, []).append((start, end))
+            windows[transition.id] = (start, boundary, end)
+        for intervals in by_track.values():
+            intervals.sort()
+            if any(left[1] > right[0] for left, right in zip(intervals, intervals[1:])):
+                raise ValueError("Transitions on the same track cannot overlap.")
+        return windows
 
 
 class ProjectSummary(SchemaV1):
@@ -164,4 +307,23 @@ class Project(ProjectSummary):
                     raise ValueError("clip source range exceeds the asset duration")
                 if asset.kind == "image" and clip.source_start_us != 0:
                     raise ValueError("still image clips must start at source time zero")
+        for element in self.timeline.text:
+            if element.asset_id is not None:
+                asset = assets.get(element.asset_id)
+                if (
+                    asset is None
+                    or asset.duration_us is None
+                    or element.end_us > asset.duration_us
+                ):
+                    raise ValueError(
+                        "Source-linked captions must fit an imported media asset."
+                    )
+        for motion in self.timeline.motion:
+            asset_id = motion.properties.image_asset_id
+            if asset_id is not None and (
+                asset_id not in assets or assets[asset_id].kind != "image"
+            ):
+                raise ValueError(
+                    "A motion image overlay requires an imported image asset."
+                )
         return self

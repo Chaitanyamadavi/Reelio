@@ -5,14 +5,18 @@
   "engines": {
     "node": "^22.13.0 || ^24.0.0 || >=26.0.0"
   },
-  "workspaces": ["frontend"],
+  "workspaces": [
+    "frontend",
+    "renderer"
+  ],
   "scripts": {
     "dev": "node --env-file-if-exists=.env scripts/dev.mjs",
-    "dev:api": "uv run --directory backend --locked uvicorn reelio_api.main:app --host 127.0.0.1 --reload --reload-dir reelio_api --reload-dir reelio_core --reload-dir reelio_render",
+    "dev:api": "uv run --directory backend --locked uvicorn reelio_api.main:app --host 127.0.0.1 --reload --reload-dir reelio_api --reload-dir reelio_core --reload-dir reelio_render --reload-dir reelio_transcribe",
     "dev:web": "npm run dev --workspace @reelio/frontend",
-    "build": "npm run build --workspace @reelio/frontend",
-    "lint": "npm run lint --workspace @reelio/frontend && uv run --directory backend --locked ruff check . && uv run --directory backend --locked ruff format --check .",
-    "test": "npm run test --workspace @reelio/frontend && uv run --directory backend --locked python -m pytest"
+    "build": "npm run build --workspace @reelio/frontend && npm run build --workspace @reelio/renderer",
+    "lint": "npm run lint --workspace @reelio/frontend && npm run lint --workspace @reelio/renderer && uv run --directory backend --locked ruff check . && uv run --directory backend --locked ruff format --check .",
+    "test": "npm run test --workspace @reelio/frontend && npm run test --workspace @reelio/renderer && uv run --directory backend --locked python -m pytest",
+    "demo:motion": "uv run --directory backend --locked python -m reelio_render.demo"
   },
   "devDependencies": {
     "concurrently": "^10.0.7"

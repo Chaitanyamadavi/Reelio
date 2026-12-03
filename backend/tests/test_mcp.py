@@ -36,6 +36,23 @@ TOOL_NAMES = {
     "batch_edit",
     "export_video",
     "get_export_status",
+    "transcribe_media",
+    "get_transcription_status",
+    "get_transcript",
+    "generate_captions",
+    "add_text",
+    "edit_caption",
+    "delete_caption",
+    "apply_caption_style",
+    "list_motion_presets",
+    "add_motion_element",
+    "edit_motion_element",
+    "delete_motion_element",
+    "set_keyframes",
+    "apply_motion_preset",
+    "add_transition",
+    "delete_transition",
+    "preview_motion",
 }
 
 
@@ -464,3 +481,160 @@ def test_stdio_end_to_end_export_resumes_after_client_disconnect(
 def test_mcp_requires_an_explicit_loopback_origin(url):
     with pytest.raises(ValueError, match="loopback"):
         loopback_origin(url)
+
+
+def test_stdio_typography_mutations_use_shared_history(local_api):
+    async def exercise():
+        async with connect(local_api) as session:
+            project = await call(session, "create_project", name="Agent typography")
+            project_id = project["id"]
+            await fails(
+                session,
+                "transcribe_media",
+                "not found",
+                project_id=project_id,
+                asset_id=str(uuid4()),
+            )
+            await fails(
+                session,
+                "get_transcript",
+                "not found",
+                project_id=project_id,
+                transcript_id=str(uuid4()),
+            )
+            added = await call(
+                session,
+                "add_text",
+                project_id=project_id,
+                revision=0,
+                text="Bonjour",
+                start_us=0,
+                end_us=1_000_000,
+                words=[{"text": "Bonjour", "start_us": 30_000, "end_us": 800_000}],
+            )
+            element_id = added["element_id"]
+            styled = await call(
+                session,
+                "apply_caption_style",
+                project_id=project_id,
+                revision=1,
+                element_id=element_id,
+                preset="cinematic",
+            )
+            assert styled["revision"] == 2
+            details = await call(
+                session, "get_timeline", project_id=project_id, include_text=True
+            )
+            assert (
+                details["text_count"] == 1
+                and details["text"][0]["style"]["shadow"] == 2
+            )
+            assert details["text"][0]["words"] is None
+            timed = await call(
+                session,
+                "get_timeline",
+                project_id=project_id,
+                include_text=True,
+                include_words=True,
+            )
+            assert timed["text"][0]["words"][0]["text"] == "Bonjour"
+            await fails(
+                session,
+                "edit_caption",
+                "timeline changed",
+                project_id=project_id,
+                revision=1,
+                element_id=element_id,
+                text="Stale",
+            )
+            updated = await call(
+                session,
+                "edit_caption",
+                project_id=project_id,
+                revision=2,
+                element_id=element_id,
+                text="Bonjour à tous",
+            )
+            removed = await call(
+                session,
+                "delete_caption",
+                project_id=project_id,
+                revision=updated["revision"],
+                element_id=element_id,
+            )
+            assert removed["text_count"] == 0
+            undone = await call(
+                session, "undo", project_id=project_id, revision=removed["revision"]
+            )
+            assert undone["text_count"] == 1
+
+    asyncio.run(exercise())
+
+
+def test_stdio_motion_preset_keyframes_and_shared_undo(local_api):
+    async def exercise():
+        async with connect(local_api) as session:
+            catalog = await call(session, "list_motion_presets")
+            assert {item["name"] for item in catalog["result"]} >= {
+                "cinematic_title",
+                "logo_reveal",
+            }
+            project = await call(session, "create_project", name="Agent motion")
+            identifier = project["id"]
+            title = await call(
+                session,
+                "apply_motion_preset",
+                project_id=identifier,
+                revision=0,
+                preset="cinematic_title",
+                text="Launch",
+                start_us=0,
+                end_us=1_000_000,
+            )
+            assert title["motion_count"] == 1
+            element = title["element_id"]
+            await fails(
+                session,
+                "set_keyframes",
+                "changed",
+                project_id=identifier,
+                revision=0,
+                element_id=element,
+                keyframes=[],
+            )
+            result = await call(
+                session,
+                "set_keyframes",
+                project_id=identifier,
+                revision=1,
+                element_id=element,
+                keyframes=[
+                    {
+                        "property": "opacity",
+                        "offset_us": 450_000,
+                        "value": 0.75,
+                        "easing": "ease_out",
+                    }
+                ],
+            )
+            assert result["revision"] == 2
+            timeline = await call(
+                session, "get_timeline", project_id=identifier, include_motion=True
+            )
+            assert timeline["motion"][0]["properties"]["text"] == "Launch"
+            assert timeline["motion"][0]["keyframes"][0]["offset_us"] == 450_000
+            await fails(
+                session,
+                "preview_motion",
+                "primary track",
+                project_id=identifier,
+                revision=2,
+            )
+            undo = await call(session, "undo", project_id=identifier, revision=2)
+            assert undo["motion_count"] == 1 and undo["revision"] == 3
+            timeline = await call(
+                session, "get_timeline", project_id=identifier, include_motion=True
+            )
+            assert timeline["motion"][0]["keyframes"] == []
+
+    asyncio.run(exercise())

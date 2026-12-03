@@ -32,7 +32,7 @@ export class ProjectRequestError extends Error {
   }
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+export async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`/api/projects${path}`, { cache: "no-store", ...options })
   if (!response.ok) {
     const body: { detail?: unknown } | null = await response.json().catch(() => null)
@@ -93,6 +93,9 @@ export type ExportStatus = {
   id: string
   revision: number
   status: "queued" | "running" | "succeeded" | "failed"
+  progress?: number
+  stage?: string | null
+  preview?: boolean
   error: string | null
 }
 
@@ -121,6 +124,10 @@ function exportPath(id: string, jobId: string) {
 
 export function startExport(id: string, revision: number) {
   return postJson<ExportStatus>(`/${encodeURIComponent(id)}/exports`, { revision })
+}
+
+export function startMotionPreview(id: string, revision: number) {
+  return postJson<ExportStatus>("/" + encodeURIComponent(id) + "/motion/preview", { revision })
 }
 
 export function exportStatus(id: string, jobId: string, signal: AbortSignal) {

@@ -96,13 +96,12 @@ class ReelioClient:
         path: str = "",
         *,
         deadline: int = 10,
+        base: str = PROJECTS_PATH,
         **options,
     ) -> T:
         try:
             with anyio.fail_after(deadline):
-                response = await self.http.request(
-                    method, f"{PROJECTS_PATH}{path}", **options
-                )
+                response = await self.http.request(method, f"{base}{path}", **options)
         except (TimeoutError, httpx.TimeoutException) as error:
             raise ToolError(
                 "Reelio did not reply before the deadline. Read the current project state before retrying a mutation."
