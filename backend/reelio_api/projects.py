@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.requests import ClientDisconnect
 
 from reelio_core.errors import (
     EditConflict,
@@ -29,7 +30,7 @@ from reelio_core.models import (
     ProjectSummary,
     Timeline,
 )
-from reelio_core.store import ProjectStore
+from reelio_core.store import ProjectSnapshot, ProjectStore
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -70,6 +71,21 @@ def load_project(project_id: UUID, projects: Store) -> Project:
     return projects.load(project_id)
 
 
+@router.get("/{project_id}/snapshot")
+def get_project_snapshot(project_id: UUID, projects: Store) -> ProjectSnapshot:
+    return projects.project_snapshot(project_id)
+
+
+@router.get("/{project_id}/assets/{asset_id}")
+def get_media_metadata(project_id: UUID, asset_id: UUID, projects: Store) -> MediaAsset:
+    for asset in projects.load(project_id).assets:
+        if asset.id == asset_id:
+            return asset
+    raise HTTPException(
+        status_code=404, detail="Media asset not found in this project."
+    )
+
+
 @router.get("/{project_id}/timeline")
 def load_timeline(project_id: UUID, projects: Store) -> Timeline:
     return projects.load(project_id).timeline
@@ -102,7 +118,12 @@ async def import_asset(
         raise HTTPException(
             status_code=415, detail="Send the file as application/octet-stream."
         )
-    return await projects.import_media(project_id, filename, request.stream())
+    try:
+        return await projects.import_media(project_id, filename, request.stream())
+    except ClientDisconnect as error:
+        raise HTTPException(
+            status_code=400, detail="The media upload was interrupted."
+        ) from error
 
 
 async def handle_project_error(_request: Request, error: ProjectError) -> JSONResponse:

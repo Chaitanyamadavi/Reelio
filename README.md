@@ -1,7 +1,7 @@
 # Reelio
 
 Reelio is a local-first video production platform. Create and reopen local projects, import media, edit the shared timeline,
-and export a playable MP4 from the React app.
+and export a playable MP4 from the React app or a local MCP client.
 
 ## Prerequisites
 
@@ -111,12 +111,16 @@ least one output frame.
 | GET | `/api/projects` | List project summaries, most recently modified first. |
 | GET | `/api/projects/{project_id}` | Load a project's settings, assets, and timeline. |
 | POST | `/api/projects/{project_id}/assets?filename=clip.mp4` | Import raw file bytes sent with `Content-Type: application/octet-stream`. Returns the new asset's metadata. |
+| GET | `/api/projects/{project_id}/snapshot` | Read a project and its timeline revision from one snapshot. |
+| GET | `/api/projects/{project_id}/assets/{asset_id}` | Read one asset's metadata. |
 | GET | `/api/projects/{project_id}/timeline` | Read the timeline. New projects start with zero tracks. |
 | GET | `/api/projects/{project_id}/timeline/state` | Read the timeline, revision, and undo/redo availability. |
 | POST | `/api/projects/{project_id}/timeline/edits` | Apply an edit with `revision` and an `edit` object. |
+| POST | `/api/projects/{project_id}/timeline/batch` | Apply 1–50 ordered edits as one atomic revision. Send `revision` and an `edits` array. |
 | POST | `/api/projects/{project_id}/timeline/undo` | Undo using the current `revision`. |
 | POST | `/api/projects/{project_id}/timeline/redo` | Redo using the current `revision`. |
 | POST | `/api/projects/{project_id}/exports` | Start a background MP4 export using the current `revision`. Returns `202` and a job ID. |
+| GET | `/api/projects/{project_id}/exports` | Read the latest retained job for this project. |
 | GET | `/api/projects/{project_id}/exports/{job_id}` | Get the job status and any export error. |
 | GET | `/api/projects/{project_id}/exports/{job_id}/video` | Play or retrieve the completed MP4. Supports byte ranges. |
 
@@ -160,13 +164,14 @@ npm run build
 The frontend uses ESLint and Vitest. The backend uses Ruff for linting and
 format checks, and Pytest for the core and API. The frontend build also runs
 the TypeScript compiler. Install FFprobe and FFmpeg with `libx264`
-and AAC to run the full media and export integration tests.
+and AAC to run the full media and export integration tests. The MCP tests
+launch the official SDK's stdio client and a temporary loopback API.
 
 ## Repository layout
 
 ```text
 frontend/   React app, shadcn/ui components, and frontend tooling
-backend/    FastAPI API, reelio_core editing and storage, reelio_render export, and Python tests
+backend/    FastAPI, Reelio Core, FFmpeg renderer, stdio MCP server, and Python tests
 renderer/   Renderer boundary documentation
 docs/       Architecture and technology plan
 scripts/    Combined local development launcher
@@ -174,3 +179,82 @@ scripts/    Combined local development launcher
 
 See the [architecture plan](docs/architecture.md) for the planned editing
 engine, agent integration, and rendering approach.
+
+## Connect an external agent with MCP
+
+Reelio uses FastMCP from the official Python MCP SDK's maintained 1.x
+line. After `uv sync --project backend --locked`, start the authoritative
+API with `npm run dev` or `npm run dev:api`. Keep one API process per
+project storage root. The agent starts a separate stdio server that
+uses the same loopback API as the browser.
+
+In the examples, replace `/absolute/path/to/Reelio` with your checkout
+and `/absolute/path/to/media-inbox` with an existing directory containing
+files you want to expose to the agent. Repeat `--media-root` to authorize
+additional directories, or omit it to disable agent media imports.
+The agent uses absolute paths under the allowed roots. For a different
+backend port, update `--api-url` to the matching numeric loopback origin.
+
+### Claude Code
+
+Run this from the workspace where Reelio should be available.
+
+```sh
+claude mcp add --scope local --transport stdio reelio -- \
+  uv run --directory /absolute/path/to/Reelio/backend --locked \
+  python -m reelio_mcp --api-url http://127.0.0.1:8000 \
+  --media-root /absolute/path/to/media-inbox
+```
+
+Use `claude mcp list` to check registration and `/mcp` inside Claude Code
+to check the connection. [Claude Code MCP setup](https://code.claude.com/docs/en/mcp).
+
+### Codex
+
+Add the following to `~/.codex/config.toml`. If the client cannot find
+`uv` on PATH, use its absolute executable path as the command.
+
+```toml
+[mcp_servers.reelio]
+command = "uv"
+args = [
+  "run", "--directory", "/absolute/path/to/Reelio/backend", "--locked",
+  "python", "-m", "reelio_mcp",
+  "--api-url", "http://127.0.0.1:8000",
+  "--media-root", "/absolute/path/to/media-inbox",
+]
+tool_timeout_sec = 75
+```
+
+Use `codex mcp list` to check registration and `/mcp` in the Codex CLI
+to check the connection. [Codex MCP setup](https://developers.openai.com/codex/mcp).
+
+### MCP tool reference
+
+| Capability | Tools and behavior |
+| --- | --- |
+| Projects and media | `list_projects`, `create_project`, `get_project`, `import_media`, `get_media_metadata`, `get_timeline` |
+| Cut and history | `add_clip`, `trim_clip`, `split_clip`, `move_clip`, `delete_clip`, `ripple_delete`, `undo`, `redo` |
+| Atomic editing | `batch_edit` applies 1–50 ordered Cut commands in one revision and one undo step. |
+| Export | `export_video` starts a job. `get_export_status` returns its state and, on success, a local video URL. Omit the job ID to find the most recent retained export for that project. |
+
+Read the current revision before editing. Lists and details use
+`offset`, `limit`, and `next_offset`. Request `include_assets` for media IDs
+and project settings, or `include_clips` for clip IDs and timings. Add and
+split return the IDs they create. In a batch, set an add's `clip_id` or
+a split's `right_clip_id` to a fresh UUID when a later command needs to refer
+to it. A failed command aborts the whole batch and identifies the command
+that failed. All cut times are integer microseconds.
+
+If an agent disconnects, reconnect and use the project ID with
+`get_timeline` or `get_project` before retrying an edit. A stale revision
+is rejected. Open browser projects refresh automatically. Timeline
+history survives backend restarts. Export statuses remain available
+only while the backend retains the jobs, and completed videos remain
+on disk.
+
+The MCP server has access to the projects under the API's configured
+storage root. Set `REELIO_PROJECTS_DIR` on the backend to choose that
+scope. The MCP tools send metadata and editing results to the agent
+client. They keep media bytes local, with the client responsible for
+how it uses the metadata.

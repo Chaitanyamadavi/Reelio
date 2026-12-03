@@ -57,20 +57,63 @@ export default function Projects() {
   useEffect(() => {
     const controller = new AbortController()
 
-    async function fetchProjects() {
+    let timer: number
+
+    async function fetchProjects(initial = false) {
       try {
-        const projects = await listProjects(controller.signal)
-        if (!controller.signal.aborted) setProjects(projects)
+        const fresh = await listProjects(controller.signal)
+        if (!controller.signal.aborted) {
+          const known = new Set(fresh.map(({ id }) => id))
+          setProjects((previous) => [...fresh, ...previous.filter(({ id }) => !known.has(id))])
+          setListError("")
+        }
       } catch (error) {
-        if (!controller.signal.aborted) setListError(describeError(error))
+        if (initial && !controller.signal.aborted) setListError(describeError(error))
       } finally {
-        if (!controller.signal.aborted) setLoading(false)
+        if (!controller.signal.aborted) {
+          setLoading(false)
+          timer = window.setTimeout(() => void fetchProjects(), 2000)
+        }
       }
     }
 
-    void fetchProjects()
-    return () => controller.abort()
+    void fetchProjects(true)
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
   }, [listAttempt])
+
+  const projectId = project?.id
+
+  useEffect(() => {
+    if (!projectId) return
+    const id = projectId
+    const controller = new AbortController()
+    let timer: number
+
+    async function refreshProject() {
+      try {
+        const fresh = await loadProject(id, controller.signal)
+        if (!controller.signal.aborted) {
+          setProject((current) => {
+            if (current?.id !== id || fresh.assets.length <= current.assets.length) return current
+            return fresh
+          })
+        }
+      } catch {
+        // Keep the current project visible during a temporary connection failure.
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(() => void refreshProject(), 2000)
+      }
+    }
+
+    timer = window.setTimeout(() => void refreshProject(), 2000)
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [projectId])
 
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -79,7 +122,7 @@ export default function Projects() {
     setError("")
     try {
       const created = await createProject(name.trim())
-      setProjects((previous) => [created, ...previous])
+      setProjects((previous) => [created, ...previous.filter(({ id }) => id !== created.id)])
       setProject(created)
       setName("")
     } catch (error) {
@@ -115,7 +158,10 @@ export default function Projects() {
     setError("")
     try {
       const asset = await importAsset(project.id, file)
-      setProject({ ...project, assets: [...project.assets, asset] })
+      setProject((current) => {
+        if (current?.id !== project.id || current.assets.some(({ id }) => id === asset.id)) return current
+        return { ...current, assets: [...current.assets, asset] }
+      })
       form.reset()
     } catch (error) {
       setError(describeError(error))

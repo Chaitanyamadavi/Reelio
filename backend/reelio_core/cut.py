@@ -17,6 +17,7 @@ from .models import (
 )
 
 HISTORY_LIMIT = 50
+MAX_BATCH_EDITS = 50
 
 
 class CutCommand(BaseModel):
@@ -26,6 +27,7 @@ class CutCommand(BaseModel):
 class AddClip(CutCommand):
     operation: Literal["add"] = "add"
     asset_id: UUID
+    clip_id: UUID | None = None
     track_id: UUID | None = None
     new_track_name: Name | None = None
     timeline_start_us: Timestamp | None = None
@@ -44,6 +46,7 @@ class SplitClip(CutCommand):
     operation: Literal["split"] = "split"
     clip_id: UUID
     timeline_time_us: Timestamp
+    right_clip_id: UUID | None = None
 
 
 class MoveClip(CutCommand):
@@ -61,6 +64,9 @@ class DeleteClip(CutCommand):
 CutOperation = Annotated[
     AddClip | TrimClip | SplitClip | MoveClip | DeleteClip,
     Field(discriminator="operation"),
+]
+CutBatch = Annotated[
+    tuple[CutOperation, ...], Field(min_length=1, max_length=MAX_BATCH_EDITS)
 ]
 HistoryAction = Literal["undo", "redo"]
 HistoryStack = Annotated[tuple[Timeline, ...], Field(max_length=HISTORY_LIMIT)]
@@ -173,6 +179,7 @@ def _add_clip(project: Project, operation: AddClip) -> Timeline:
     if start is None:
         start = max((clip_end(clip) for clip in track.clips), default=0)
     clip = Clip(
+        id=operation.clip_id or uuid4(),
         asset_id=asset.id,
         source_start_us=operation.source_start_us,
         source_end_us=end,
@@ -206,7 +213,10 @@ def _split_clip(project: Project, operation: SplitClip) -> Timeline:
     cut = clip.source_start_us + position - clip.timeline_start_us
     left = _update_clip(clip, source_end_us=cut)
     right = _update_clip(
-        clip, id=uuid4(), timeline_start_us=position, source_start_us=cut
+        clip,
+        id=operation.right_clip_id or uuid4(),
+        timeline_start_us=position,
+        source_start_us=cut,
     )
     if _asset(project, clip.asset_id).kind == "image":
         right = _update_clip(
@@ -274,8 +284,22 @@ def apply_cut(project: Project, operation: CutOperation) -> Timeline:
     return timeline
 
 
+def apply_cut_batch(project: Project, edits: CutBatch) -> Timeline:
+    if not 1 <= len(edits) <= MAX_BATCH_EDITS:
+        raise InvalidEdit(f"A batch requires 1 to {MAX_BATCH_EDITS} edits.")
+    for index, edit in enumerate(edits, start=1):
+        try:
+            timeline = apply_cut(project, edit)
+        except InvalidEdit as error:
+            raise InvalidEdit(f"Edit {index}: {error}") from error
+        project = project.model_copy(update={"timeline": timeline})
+    return project.timeline
+
+
 def change_timeline(
-    project: Project, history: TimelineHistory, action: CutOperation | HistoryAction
+    project: Project,
+    history: TimelineHistory,
+    action: CutOperation | CutBatch | HistoryAction,
 ) -> tuple[Timeline, TimelineHistory]:
     undo, redo = history.undo, history.redo
     if action == "undo":
@@ -287,7 +311,11 @@ def change_timeline(
             raise EditConflict("There is no timeline edit to redo.")
         timeline, undo, redo = redo[-1], (*undo, project.timeline), redo[:-1]
     else:
-        timeline = apply_cut(project, action)
+        timeline = (
+            apply_cut_batch(project, action)
+            if isinstance(action, tuple)
+            else apply_cut(project, action)
+        )
         if timeline == project.timeline:
             return timeline, history
         undo, redo = (*undo, project.timeline), ()

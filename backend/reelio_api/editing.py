@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
-from reelio_core.cut import CutOperation, TimelineState
+from reelio_core.cut import CutBatch, CutOperation, TimelineState
 from reelio_core.models import Timestamp
 from reelio_render.jobs import ExportJobs, ExportStatus
 
@@ -32,6 +32,10 @@ class EditRequest(RevisionRequest):
     edit: CutOperation
 
 
+class BatchRequest(RevisionRequest):
+    edits: CutBatch
+
+
 @router.get("/timeline/state")
 def timeline_state(project_id: UUID, projects: Store) -> TimelineState:
     return projects.timeline_state(project_id)
@@ -42,6 +46,11 @@ def edit_timeline(
     project_id: UUID, body: EditRequest, projects: Store
 ) -> TimelineState:
     return projects.edit_timeline(project_id, body.revision, body.edit)
+
+
+@router.post("/timeline/batch")
+def batch_edit(project_id: UUID, body: BatchRequest, projects: Store) -> TimelineState:
+    return projects.edit_timeline(project_id, body.revision, body.edits)
 
 
 @router.post("/timeline/undo")
@@ -59,6 +68,11 @@ def start_export(
     project_id: UUID, body: RevisionRequest, projects: Store, exports: Jobs
 ) -> ExportStatus:
     return exports.start(projects, project_id, body.revision)
+
+
+@router.get("/exports")
+def latest_export(project_id: UUID, exports: Jobs) -> ExportStatus:
+    return exports.latest(project_id)
 
 
 @router.get("/exports/{job_id}")

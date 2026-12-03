@@ -82,11 +82,31 @@ export default function TimelineEditor({ project }: { project: Project }) {
 
   useEffect(() => {
     const controller = new AbortController()
-    void loadTimeline(id, controller.signal).then(
-      (next) => { if (!controller.signal.aborted) setState(next) },
-      (error: Error) => { if (!controller.signal.aborted) setError(error.message) },
-    )
-    return () => controller.abort()
+    let timer: number
+    let loaded = false
+
+    async function refreshTimeline(initial = false) {
+      try {
+        const next = await loadTimeline(id, controller.signal)
+        if (!controller.signal.aborted) {
+          setState((current) => !current || next.revision > current.revision ? next : current)
+          if (!loaded) setError("")
+          loaded = true
+        }
+      } catch (error) {
+        if (initial && !controller.signal.aborted) {
+          setError(error instanceof Error ? error.message : "Could not load the timeline.")
+        }
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(() => void refreshTimeline(), 2000)
+      }
+    }
+
+    void refreshTimeline(true)
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
   }, [id, attempt])
 
   async function submit(build: () => CutEdit | "undo" | "redo") {
@@ -94,7 +114,8 @@ export default function TimelineEditor({ project }: { project: Project }) {
     setError("")
     setBusy(true)
     try {
-      setState(await editTimeline(id, state.revision, build()))
+      const updated = await editTimeline(id, state.revision, build())
+      setState((current) => !current || updated.revision >= current.revision ? updated : current)
     } catch (error) {
       setError(error instanceof Error ? error.message : "The timeline edit failed.")
     } finally {

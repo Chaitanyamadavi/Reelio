@@ -8,9 +8,10 @@ from typing import Literal
 from uuid import UUID
 
 import anyio
-from pydantic import Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from .cut import (
+    CutBatch,
     CutOperation,
     HistoryAction,
     TimelineHistory,
@@ -24,10 +25,15 @@ from .errors import (
     ProjectNotFound,
     StorageError,
 )
-from .models import MediaAsset, Project, ProjectSettings, ProjectSummary
+from .models import MediaAsset, Project, ProjectSettings, ProjectSummary, Timestamp
 from .probe import probe_media
 
 MAX_MEDIA_BYTES = 1024**3
+
+
+class ProjectSnapshot(BaseModel):
+    project: Project
+    revision: Timestamp
 
 
 class StoredProject(Project):
@@ -134,11 +140,20 @@ class ProjectStore:
             raise StorageError("The project document does not match its directory.")
         return project
 
+    def project_snapshot(self, project_id: UUID) -> ProjectSnapshot:
+        current = self._load_document(project_id)
+        return ProjectSnapshot(
+            project=_project_view(current), revision=current.timeline_history.revision
+        )
+
     def timeline_state(self, project_id: UUID) -> TimelineState:
         return _timeline_state(self._load_document(project_id))
 
     def edit_timeline(
-        self, project_id: UUID, revision: int, action: CutOperation | HistoryAction
+        self,
+        project_id: UUID,
+        revision: int,
+        action: CutOperation | CutBatch | HistoryAction,
     ) -> TimelineState:
         with self._write_lock:
             current = self._load_document(project_id)
