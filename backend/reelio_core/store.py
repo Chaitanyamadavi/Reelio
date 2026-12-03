@@ -4,16 +4,50 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Lock
+from typing import Literal
 from uuid import UUID
 
 import anyio
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
-from .errors import InvalidMedia, MediaTooLarge, ProjectNotFound, StorageError
+from .cut import (
+    CutOperation,
+    HistoryAction,
+    TimelineHistory,
+    TimelineState,
+    change_timeline,
+)
+from .errors import (
+    EditConflict,
+    InvalidMedia,
+    MediaTooLarge,
+    ProjectNotFound,
+    StorageError,
+)
 from .models import MediaAsset, Project, ProjectSettings, ProjectSummary
 from .probe import probe_media
 
 MAX_MEDIA_BYTES = 1024**3
+
+
+class StoredProject(Project):
+    timeline_history: TimelineHistory = Field(default_factory=TimelineHistory)
+
+
+def _project_view(document: StoredProject) -> Project:
+    return Project.model_validate(
+        {key: value for key, value in document if key != "timeline_history"}
+    )
+
+
+def _timeline_state(document: StoredProject) -> TimelineState:
+    history = document.timeline_history
+    return TimelineState(
+        revision=history.revision,
+        timeline=document.timeline,
+        can_undo=bool(history.undo),
+        can_redo=bool(history.redo),
+    )
 
 
 class ProjectStore:
@@ -72,18 +106,26 @@ class ProjectStore:
         )
 
     def load(self, project_id: UUID) -> Project:
+        return _project_view(self._load_document(project_id))
+
+    def _project_directory(self, project_id: UUID) -> Path:
         if not isinstance(project_id, UUID):
             raise ProjectNotFound("Project not found.")
-        manifest = self.root / str(project_id) / "project.json"
+        directory = self.root / str(project_id)
+        if (
+            directory.is_symlink()
+            or directory.is_junction()
+            or directory.resolve() != directory
+        ):
+            raise ProjectNotFound("Project not found.")
+        return directory
+
+    def _load_document(self, project_id: UUID) -> StoredProject:
         try:
-            if (
-                manifest.parent.is_symlink()
-                or manifest.parent.is_junction()
-                or manifest.is_symlink()
-                or not manifest.is_file()
-            ):
+            manifest = self._project_directory(project_id) / "project.json"
+            if manifest.is_symlink() or not manifest.is_file():
                 raise ProjectNotFound("Project not found.")
-            project = Project.model_validate_json(manifest.read_bytes())
+            project = StoredProject.model_validate_json(manifest.read_bytes())
         except (FileNotFoundError, NotADirectoryError) as error:
             raise ProjectNotFound("Project not found.") from error
         except (OSError, ValidationError) as error:
@@ -91,6 +133,74 @@ class ProjectStore:
         if project.id != project_id:
             raise StorageError("The project document does not match its directory.")
         return project
+
+    def timeline_state(self, project_id: UUID) -> TimelineState:
+        return _timeline_state(self._load_document(project_id))
+
+    def edit_timeline(
+        self, project_id: UUID, revision: int, action: CutOperation | HistoryAction
+    ) -> TimelineState:
+        with self._write_lock:
+            current = self._load_document(project_id)
+            self._check_revision(current, revision)
+            timeline, history = change_timeline(
+                _project_view(current), current.timeline_history, action
+            )
+            if history == current.timeline_history:
+                return _timeline_state(current)
+            updated = self._updated(
+                current, timeline=timeline, timeline_history=history
+            )
+            try:
+                self._write(updated, self._project_directory(project_id))
+            except OSError as error:
+                raise StorageError("Could not save the timeline edit.") from error
+            return _timeline_state(updated)
+
+    def export_snapshot(self, project_id: UUID, revision: int) -> Project:
+        current = self._load_document(project_id)
+        self._check_revision(current, revision)
+        return _project_view(current)
+
+    @staticmethod
+    def _check_revision(document: StoredProject, revision: int) -> None:
+        if document.timeline_history.revision != revision:
+            raise EditConflict("The timeline changed. Reload it before trying again.")
+
+    def _owned_directory(
+        self, project_id: UUID, name: Literal["media", "exports"]
+    ) -> Path:
+        directory = self._project_directory(project_id) / name
+        if (
+            directory.is_symlink()
+            or directory.is_junction()
+            or directory.resolve() != directory
+        ):
+            raise StorageError(f"The project {name} directory is invalid.")
+        return directory
+
+    def media_path(self, project_id: UUID, asset_id: UUID) -> Path:
+        if not isinstance(asset_id, UUID):
+            raise InvalidMedia("Invalid source media identifier.")
+        path = self._owned_directory(project_id, "media") / str(asset_id)
+        if path.is_symlink() or not path.is_file():
+            raise InvalidMedia("An imported source file is missing or unavailable.")
+        return path
+
+    def exports_directory(self, project_id: UUID) -> Path:
+        return self._owned_directory(project_id, "exports")
+
+    @staticmethod
+    def _updated(current: StoredProject, **changes: object) -> StoredProject:
+        return StoredProject.model_validate(
+            {
+                **dict(current),
+                **changes,
+                "updated_at": max(
+                    datetime.now(UTC), current.updated_at + timedelta(microseconds=1)
+                ),
+            }
+        )
 
     async def import_media(
         self, project_id: UUID, filename: str, chunks: AsyncIterable[bytes]
@@ -106,10 +216,8 @@ class ProjectStore:
             )
 
         await anyio.to_thread.run_sync(self.load, project_id)
-        directory = self.root / str(project_id) / "media"
         try:
-            if directory.is_symlink() or directory.is_junction():
-                raise StorageError("The project media directory is invalid.")
+            directory = self._owned_directory(project_id, "media")
             directory.mkdir(exist_ok=True)
 
             size = 0
@@ -135,20 +243,11 @@ class ProjectStore:
         self, project_id: UUID, filename: str, staged: Path
     ) -> MediaAsset:
         asset = probe_media(staged, filename, self.ffprobe)
-        directory = self.root / str(project_id)
-        destination = directory / "media" / str(asset.id)
         with self._write_lock:
-            current = self.load(project_id)
-            updated = Project.model_validate(
-                {
-                    **current.model_dump(),
-                    "assets": (*current.assets, asset),
-                    "updated_at": max(
-                        datetime.now(UTC),
-                        current.updated_at + timedelta(microseconds=1),
-                    ),
-                }
-            )
+            current = self._load_document(project_id)
+            directory = self._project_directory(project_id)
+            destination = self._owned_directory(project_id, "media") / str(asset.id)
+            updated = self._updated(current, assets=(*current.assets, asset))
             if destination.exists() or destination.is_symlink():
                 raise StorageError("The generated media identifier is already in use.")
             staged.rename(destination)

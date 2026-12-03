@@ -19,13 +19,13 @@ The same proxy forwards project and media requests.
 | --- | --- |
 | Frontend (`frontend/`) | React, Vite, TypeScript, Tailwind CSS, and shadcn/ui for the UI. ESLint and Vitest for code checks and tests. |
 | Backend API (`backend/reelio_api/`) | FastAPI and Uvicorn for local HTTP, project routes, and mapping core errors to HTTP responses. |
-| Core (`backend/reelio_core/`) | Versioned Pydantic models, local project persistence, and FFprobe metadata extraction. The core is independent of FastAPI. |
-| Renderer (`renderer/`) | Reserved directory for the future local renderer. |
+| Core (`backend/reelio_core/`) | Versioned Pydantic models, Cut operations, bounded history, local persistence, and FFprobe metadata extraction. The core is independent of FastAPI and rendering. |
+| Renderer (`backend/reelio_render/`) | FFmpeg render planning, MP4 output, and background job status. |
 | Tooling | npm workspaces and uv for dependency management. ESLint, Vitest, Ruff, and Pytest for checks. |
 
 ## Planned component boundaries
 
-- **Core editing engine** will validate and apply edits to the timeline.
+- **Core editing engine** validates and applies Cut edits to the timeline.
   It should stay independent of FastAPI, the MCP transport, and the
   frontend. The API and MCP server will call the same core operations.
 - **MCP server** will adapt the official Python MCP SDK and its FastMCP
@@ -39,7 +39,7 @@ The same proxy forwards project and media requests.
   the API. It will depend on the API contract and can be developed and
   tested independently of the core and MCP server.
 - **Media processing and capture** uses FFprobe for metadata. Later phases
-  will use FFmpeg for transcoding and clipping, OpenCV for frame analysis,
+  will use OpenCV for frame analysis,
   PySceneDetect for scene boundaries, and faster-whisper for local
   transcription. Playwright and Chromium will support website capture
   when the website-to-video workflow is implemented.
@@ -60,23 +60,45 @@ source timestamps. The models cap timestamps at JavaScript's maximum
 safe integer and check source ranges against known asset duration.
 A still image has no inherent duration, so an image clip starts at
 source time zero and uses its source end as its hold duration.
-Tracks hold independent sequences of clips. Overlap and compositing
-rules belong to future editing modules.
+Tracks hold independent sequences of clips. Cut permits gaps and
+adjacent clips but rejects overlap on the same track. Compositing
+between tracks belongs to a later phase.
 
 New projects have an empty timeline. Importing media adds an asset
-record and updates the project's modification time. Future editing
+record and updates the project's modification time. Cut updates the
+shared timeline separately. Future editing
 modules will write to the shared timeline through the core, and preview
 and export workers will consume snapshots.
 
 | Module | Planned responsibility |
 | --- | --- |
-| Cut | Trim, split, and arrange clips. |
+| Cut | Implemented. Add, trim, split, move, delete, and ripple delete. |
 | Typography | Place and style titles, captions, and text overlays. |
 | Motion | Define animations, keyframes, and transitions. |
 | Audio | Arrange and mix sound, music, and narration. |
 | Camera | Reframe, pan, and zoom within shots. |
 | Visual | Apply looks, filters, effects, and other visual adjustments. |
 | Scene | Group and sequence shots and layers into scenes. |
+
+## Cut operations and history
+
+Cut takes a project snapshot and a typed command and returns a validated
+timeline. Add appends unless a destination time is supplied. Trim anchors
+the clip's timeline start and replaces its source endpoints within the
+asset bounds. Split keeps the left clip's ID, creates a right clip with
+a new ID, and preserves the full covered timeline range. For still-image
+holds, each part starts at source time zero. Move preserves the source
+range. Ordinary delete leaves a gap. Ripple delete shifts clips at or
+after the removed interval left by its exact duration on the same track,
+retaining any pre-existing gaps.
+
+The store saves the timeline and its undo and redo stacks in one atomic
+manifest replacement. Phase 1 documents start at revision zero with
+empty history. Every effective edit, undo, or redo advances the revision.
+Failed and no-op edits leave history intact. An effective edit clears redo.
+The 50-step stacks store timeline snapshots only. Media imports retain
+history and are unaffected by undo. One process lock serializes
+read-modify-write operations and stale revisions are rejected.
 
 ## Project storage and importing
 
@@ -105,9 +127,25 @@ process and should be writable only by its local user.
 
 ## Rendering and distribution
 
-The renderer will turn timeline snapshots into previews and exports.
-FFmpeg is planned for media processing and encoding. Remotion is a
-candidate for React-based compositions. Keep its integration behind the
+At submission, the renderer validates an immutable timeline revision
+and prepares an ordered render plan for the first track. It rejects
+clips on any additional track, unsupported media types,
+overlap, unsupported output settings, and clips shorter than an output
+frame after rounding. Original files stay in project media storage and
+are opened read-only. FFmpeg receives an already open source descriptor
+with an input protocol and format allowlist.
+
+A background worker executes the plan. It rounds absolute timeline boundaries onto the output
+frame grid, seeks to each source start, and re-encodes segments to uniform
+H.264. It letterboxes to the requested resolution and fills timeline
+gaps with black frames. Audio is resampled to 48 kHz stereo, with silence
+for gaps, missing audio, or the remainder of a short source audio stream.
+The final mux copies normalized video and encodes AAC once. Output becomes
+visible only after a successful render and is served with byte-range playback.
+The worker keeps one active job and up to 64 recent in-memory statuses.
+A backend restart clears job status. Completed output files remain on disk.
+
+Remotion remains a candidate for React-based compositions. Keep its integration behind the
 renderer boundary so the timeline format can remain independent of the
 composition implementation.
 
@@ -120,5 +158,5 @@ desktop distribution. [Remotion license FAQ](https://www.remotion.dev/docs/licen
 [FFmpeg legal information](https://ffmpeg.org/legal.html).
 
 Linux is the initial development target. Tauri is planned for future
-desktop packaging. Phase 1 uses local services and the system FFprobe
-executable. Rendering and agent integrations are planned for later phases.
+desktop packaging. Phase 2 uses local services and system FFprobe and FFmpeg.
+Agent integrations and the remaining editing engines are planned for later phases.

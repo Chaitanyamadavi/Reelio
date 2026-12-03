@@ -9,12 +9,16 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from reelio_core.errors import (
+    EditConflict,
+    ExportNotFound,
+    InvalidEdit,
     InvalidMedia,
     MediaTooLarge,
     ProbeUnavailable,
     ProjectError,
     ProjectNotFound,
     StorageError,
+    UnsupportedExport,
 )
 from reelio_core.models import (
     Filename,
@@ -104,6 +108,10 @@ async def import_asset(
 async def handle_project_error(_request: Request, error: ProjectError) -> JSONResponse:
     status_codes = {
         ProjectNotFound: 404,
+        ExportNotFound: 404,
+        EditConflict: 409,
+        InvalidEdit: 422,
+        UnsupportedExport: 422,
         StorageError: 500,
         InvalidMedia: 422,
         MediaTooLarge: 413,

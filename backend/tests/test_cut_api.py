@@ -1,0 +1,240 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier, Event
+from time import monotonic, sleep
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from reelio_api.editing import get_export_jobs
+from reelio_api.main import app
+from reelio_api.projects import get_project_store
+from reelio_core.cut import AddClip
+from reelio_core.errors import EditConflict, StorageError
+from reelio_core.models import MediaAsset, ProjectSettings
+from reelio_core.store import ProjectStore
+from reelio_render.jobs import ExportJobs
+
+
+async def contents():
+    yield b"source bytes"
+
+
+@pytest.fixture
+def local_project(tmp_path, monkeypatch):
+    store = ProjectStore(tmp_path)
+    project = store.create("Timeline project", ProjectSettings())
+    asset = MediaAsset(filename="clip.mp4", kind="video", duration_us=2_000_000)
+    monkeypatch.setattr("reelio_core.store.probe_media", lambda *_: asset)
+    asyncio.run(store.import_media(project.id, asset.filename, contents()))
+    return store, project, asset
+
+
+@pytest.fixture
+def editing_client(local_project, monkeypatch):
+    store, project, asset = local_project
+    manager = ExportJobs()
+    monkeypatch.setitem(app.dependency_overrides, get_project_store, lambda: store)
+    monkeypatch.setitem(app.dependency_overrides, get_export_jobs, lambda: manager)
+    with TestClient(app) as client:
+        yield client, f"/api/projects/{project.id}", asset
+
+
+def add(asset):
+    return {"operation": "add", "asset_id": str(asset.id), "source_end_us": 1_000_000}
+
+
+def test_api_edit_undo_redo_and_validation(editing_client):
+    client, root, asset = editing_client
+    path = root + "/timeline"
+    assert client.get(path).json() == {"schema_version": 1, "tracks": []}
+    assert client.get(path + "/state").json()["revision"] == 0
+    assert client.post(path + "/undo", json={"revision": 0}).status_code == 409
+    assert (
+        client.post(
+            path + "/edits", json={"revision": True, "edit": add(asset)}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            path + "/edits", json={"revision": 0, "edit": {"operation": "bad"}}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            path + "/edits",
+            json={
+                "revision": 0,
+                "edit": {**add(asset), "timeline_start_us": 0.0},
+            },
+        ).status_code
+        == 422
+    )
+
+    response = client.post(path + "/edits", json={"revision": 0, "edit": add(asset)})
+    assert response.status_code == 200
+    first = response.json()
+    clip = first["timeline"]["tracks"][0]["clips"][0]
+    assert first["revision"] == 1 and first["can_undo"] and not first["can_redo"]
+    assert (
+        client.post(
+            path + "/edits", json={"revision": 0, "edit": add(asset)}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            path + "/edits",
+            json={
+                "revision": 1,
+                "edit": {
+                    "operation": "split",
+                    "clip_id": clip["id"],
+                    "timeline_time_us": 1_000_000,
+                },
+            },
+        ).status_code
+        == 422
+    )
+    assert client.get(path + "/state").json() == first
+    undone = client.post(path + "/undo", json={"revision": 1}).json()
+    assert (
+        undone["revision"] == 2
+        and undone["can_redo"]
+        and undone["timeline"]["tracks"] == []
+    )
+    redone = client.post(path + "/redo", json={"revision": 2}).json()
+    assert redone["revision"] == 3 and redone["timeline"] == first["timeline"]
+    assert client.get(path).json() == redone["timeline"]
+
+
+def test_history_persists_and_imports_do_not_replace_it(local_project, monkeypatch):
+    store, initial, asset = local_project
+    added = store.edit_timeline(initial.id, 0, AddClip(asset_id=asset.id))
+    assert store.load(initial.id).updated_at > initial.updated_at
+    assert ProjectStore(store.root).timeline_state(initial.id) == added
+
+    extra = MediaAsset(filename="extra.png", kind="image")
+    monkeypatch.setattr("reelio_core.store.probe_media", lambda *_: extra)
+    asyncio.run(store.import_media(initial.id, extra.filename, contents()))
+    reopened = ProjectStore(store.root)
+    assert reopened.timeline_state(initial.id) == added
+    undone = reopened.edit_timeline(initial.id, 1, "undo")
+    assert undone.can_redo
+    restarted = ProjectStore(store.root)
+    assert restarted.edit_timeline(initial.id, 2, "redo").timeline == added.timeline
+    assert restarted.load(initial.id).assets == (asset, extra)
+    assert restarted.media_path(initial.id, asset.id).read_bytes() == b"source bytes"
+    assert (store.root / str(initial.id) / "project.json").is_file()
+
+
+def test_atomic_failure_and_concurrent_stale_revisions(local_project, monkeypatch):
+    store, project, asset = local_project
+    command = AddClip(asset_id=asset.id)
+
+    def fail_replace(_self, _target):
+        raise OSError("Simulated failure")
+
+    with monkeypatch.context() as context:
+        context.setattr(Path, "replace", fail_replace)
+        with pytest.raises(StorageError):
+            store.edit_timeline(project.id, 0, command)
+    assert store.timeline_state(project.id).revision == 0
+    assert not list((store.root / str(project.id)).glob("*.tmp"))
+    barrier = Barrier(2)
+
+    def concurrent_edit():
+        barrier.wait(timeout=5)
+        try:
+            return store.edit_timeline(project.id, 0, command).revision
+        except EditConflict:
+            return 0
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        calls = [executor.submit(concurrent_edit) for _ in range(2)]
+    assert sorted(call.result() for call in calls) == [0, 1]
+    assert len(store.timeline_state(project.id).timeline.tracks[0].clips) == 1
+
+
+def test_export_job_runs_off_request_thread_and_serves_only_ready_project_output(
+    editing_client, monkeypatch
+):
+    client, root, asset = editing_client
+    started, finish = Event(), Event()
+    captured = []
+
+    def render(plan, resolve, output, _executable):
+        captured.append(plan)
+        assert resolve(asset.id).read_bytes() == b"source bytes"
+        started.set()
+        assert finish.wait(timeout=5)
+        output.write_bytes(b"test-video")
+
+    monkeypatch.setattr("reelio_render.jobs.render_mp4", render)
+    assert client.post(root + "/exports", json={"revision": 0}).status_code == 422
+    result = client.post(
+        root + "/timeline/edits", json={"revision": 0, "edit": add(asset)}
+    ).json()
+    clip = result["timeline"]["tracks"][0]["clips"][0]
+    response = client.post(root + "/exports", json={"revision": 1})
+    assert response.status_code == 202
+    job = response.json()
+    job_path = root + f"/exports/{job['id']}"
+    try:
+        assert started.wait(timeout=2)
+        assert client.get("/api/health").json() == {"status": "ok"}
+        assert client.get(job_path).json()["status"] == "running"
+        assert client.get(job_path + "/video").status_code == 409
+        assert (
+            client.get(f"/api/projects/{uuid4()}/exports/{job['id']}").status_code
+            == 404
+        )
+        moved = client.post(
+            root + "/timeline/edits",
+            json={
+                "revision": 1,
+                "edit": {
+                    "operation": "move",
+                    "clip_id": clip["id"],
+                    "timeline_start_us": 500_000,
+                },
+            },
+        )
+        assert moved.json()["revision"] == 2
+        assert captured[0].segments[0].start_frame == 0
+        assert client.post(root + "/exports", json={"revision": 2}).status_code == 409
+    finally:
+        finish.set()
+    finished = wait_for_export(client, job_path)
+    assert finished["status"] == "succeeded" and finished["revision"] == 1
+    video = client.get(job_path + "/video", headers={"Range": "bytes=0-3"})
+    assert video.status_code == 206
+    assert video.headers["Content-Type"] == "video/mp4"
+    assert video.content == b"test"
+
+
+def wait_for_export(client, job_path):
+    deadline = monotonic() + 5
+    while monotonic() < deadline:
+        job = client.get(job_path).json()
+        if job["status"] in {"failed", "succeeded"}:
+            return job
+        sleep(0.02)
+    pytest.fail("The export did not finish")
+
+
+def test_export_failure_is_visible_in_job_status(editing_client, tmp_path):
+    client, root, asset = editing_client
+    app.dependency_overrides[get_export_jobs]().ffmpeg = str(
+        tmp_path / "missing-ffmpeg"
+    )
+    client.post(root + "/timeline/edits", json={"revision": 0, "edit": add(asset)})
+    response = client.post(root + "/exports", json={"revision": 1})
+    job_path = root + f"/exports/{response.json()['id']}"
+    job = wait_for_export(client, job_path)
+    assert job["status"] == "failed" and "Install FFmpeg" in job["error"]
+    assert client.get(job_path + "/video").status_code == 409

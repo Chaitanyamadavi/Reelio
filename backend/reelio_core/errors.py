@@ -20,3 +20,19 @@ class MediaTooLarge(ProjectError):
 
 class ProbeUnavailable(ProjectError):
     pass
+
+
+class InvalidEdit(ProjectError):
+    pass
+
+
+class EditConflict(ProjectError):
+    pass
+
+
+class ExportNotFound(ProjectError):
+    pass
+
+
+class UnsupportedExport(ProjectError):
+    pass
