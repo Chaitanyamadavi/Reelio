@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { Maximize, Pause, Play, Video } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { assetUrl, createSourceProxy, cancelExport, exportStatus, exportVideoUrl, type RenderMode, type ExportStatus, type Clip, type Project, type TimelineState } from "@/lib/projects"
+import { cameraPicture, outputSize } from "@/lib/camera"
 import { seconds } from "@/lib/time"
 
 export default function ProgramPreview({ project, timeline, clips, time, span, setTime, playing, setPlaying, revision, mode }: {
@@ -28,7 +29,9 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
   const sourceTime = clip ? clip.source_start_us + pictureTime - clip.timeline_start_us : 0
   const usingProxy = quality === "proxy" && proxy?.assetId === asset?.id && proxy?.mode === mode && proxy.job.status === "succeeded"
   const source = asset ? (usingProxy ? exportVideoUrl(project.id, proxy.job.id) : assetUrl(project.id, asset.id)) : undefined
-  const { width, height } = project.settings.resolution
+  const { width, height } = outputSize(project.settings.resolution, timeline?.output_aspect_ratio)
+  const camera = timeline?.camera?.find((effect) => effect.clip_id === clip?.id)
+  const pictureStyle = camera && asset?.resolution ? cameraPicture(camera, asset.resolution, { width, height }, sourceTime) : undefined
 
   useEffect(() => {
     if (!activeProxy || !proxy) return
@@ -128,7 +131,7 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
     </div></div>
     <div className="program-stage" ref={screen}>
       <div className={`program-picture zoom-${zoom}`} style={{ "--aspect": width / height } as React.CSSProperties}>
-        {asset?.kind === "video" && <video ref={(node) => { video.current = node }} key={source} src={source} muted={muteScreen} playsInline preload="auto" onLoadedMetadata={(event) => {
+        {asset?.kind === "video" && <video ref={(node) => { video.current = node }} key={source} src={source} style={pictureStyle} muted={muteScreen} playsInline preload="auto" onLoadedMetadata={(event) => {
           if (event.currentTarget.videoWidth === 0) setError({ source, message: "This source video codec requires a preview proxy. Choose one under Preview quality." })
         }} onError={() => setError({ source, message: "This source video codec requires a preview proxy. Choose one under Preview quality." })} />}
         {asset?.kind === "image" && <img src={source} alt={asset.filename} />}

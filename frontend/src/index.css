@@ -225,3 +225,4 @@ input[type="range"] { accent-color: var(--primary); }
 .track-audio[aria-pressed="true"] { outline: 1px solid #74dfc0; z-index: 1; }
 .audio-wave { display: flex; align-items: center; justify-content: space-between; height: 3rem; padding: .2rem; background: var(--secondary); border-radius: .3rem; }
 .audio-wave i { min-width: 1px; flex: 1; background: #74dfc0; opacity: .85; }
+.track-camera { background: #3c435f; }

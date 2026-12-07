@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict
 
+from reelio_core.camera import output_resolution
 from reelio_core.errors import EditConflict, ExportNotFound, InvalidEdit, ProjectError
 from reelio_core.models import Clip, Resolution, Timeline, Track
 from reelio_core.resources import heavy_work
@@ -57,7 +58,10 @@ class ExportJobs:
         source_asset_id: UUID | None = None,
     ) -> ExportStatus:
         snapshot = store.export_snapshot(project_id, revision)
-        size = snapshot.settings.resolution
+        size = output_resolution(
+            snapshot.settings.resolution, snapshot.timeline.output_aspect_ratio
+        )
+        preview_resolution = None
         if source_asset_id is not None:
             source = next(
                 (asset for asset in snapshot.assets if asset.id == source_asset_id),
@@ -84,7 +88,13 @@ class ExportJobs:
         if audio_preview:
             preview = True
             timeline = snapshot.timeline.model_copy(
-                update={"motion": (), "text": (), "transitions": ()}
+                update={
+                    "motion": (),
+                    "text": (),
+                    "transitions": (),
+                    "camera": (),
+                    "output_aspect_ratio": None,
+                }
             )
             settings = snapshot.settings.model_copy(
                 update={"resolution": Resolution(width=160, height=90)}
@@ -99,18 +109,11 @@ class ExportJobs:
             if size.height > size.width:
                 max_width, max_height = max_height, max_width
             scale = min(1, max_width / size.width, max_height / size.height)
-            resolution = Resolution(
+            preview_resolution = Resolution(
                 width=max(2, int(size.width * scale) // 2 * 2),
                 height=max(2, int(size.height * scale) // 2 * 2),
             )
-            snapshot = snapshot.model_copy(
-                update={
-                    "settings": snapshot.settings.model_copy(
-                        update={"resolution": resolution}
-                    )
-                }
-            )
-        plan = build_plan(snapshot)
+        plan = build_plan(snapshot, resolution=preview_resolution)
         with self._lock:
             if self._active is not None:
                 raise EditConflict(

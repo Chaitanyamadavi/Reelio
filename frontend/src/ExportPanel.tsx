@@ -11,8 +11,8 @@ const labels = {
 }
 
 export default function ExportPanel({
-  projectId, revision, enabled, preview = false, mode, label, audioPreview = false,
-}: { projectId: string; revision: number; enabled: boolean; preview?: boolean; mode?: RenderMode; label?: string; audioPreview?: boolean }) {
+  projectId, revision, enabled, preview = false, mode, label, audioPreview = false, startPreview = startMotionPreview,
+}: { projectId: string; revision: number; enabled: boolean; preview?: boolean; mode?: RenderMode; label?: string; audioPreview?: boolean; startPreview?: typeof startMotionPreview }) {
   const [job, setJob] = useState<ExportStatus | null>(null)
   const [cancelling, setCancelling] = useState(false)
   const [starting, setStarting] = useState(false)
@@ -64,7 +64,7 @@ export default function ExportPanel({
     setError("")
     setStarting(true)
     try {
-      setJob(await (audioPreview ? startAudioPreview : preview ? startMotionPreview : startExport)(projectId, revision, mode))
+      setJob(await (audioPreview ? startAudioPreview : preview ? startPreview : startExport)(projectId, revision, mode))
     } catch (error) {
       setError(error instanceof Error ? error.message : "The export could not start.")
     } finally {

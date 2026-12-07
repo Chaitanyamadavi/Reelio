@@ -268,18 +268,67 @@ segments. Independent inputs are decoded once to 48 kHz stereo float PCM.
 Per-clip processing applies enhancement, automation and fades before
 placement into sparse track files. For looping, bounded streaming repeats
 the trimmed PCM with the stored phase and applies fades over the whole
-placement. The final FFmpeg graph applies track gain, sidechains music from
-the selected dialogue input, mixes active tracks and limits peaks before a
-single AAC encode. Audio uses the existing disk, RAM and cancellation
-checks, and introduces no Chromium workers. Audio previews share the
-queue and drop picture effects, captions and transitions before rendering.
+placement. Denoising compensates for the filter's fixed 25 ms delay.
+Audio and picture use separate FFmpeg filter graphs so picture format changes
+cannot reset the audio clock or the ducking state. The audio graph applies
+track gain, sidechains music from the selected dialogue input, mixes active
+tracks and limits peaks before a single AAC encode. Audio uses the existing
+disk, RAM and cancellation checks and introduces no Chromium workers.
+Audio previews share the queue and drop picture effects, captions and
+transitions before rendering.
+
+The [Phase 6 verification in the README](../README.md#phase-6-verification)
+records measured synchronization, ducking, media integrity and Eco render
+costs for the synthetic demo.
+
+## Camera Engine
+
+Camera effects and the optional output aspect are schema v1 timeline fields.
+Older projects omit both fields. Each effect has a unique ID and a target
+picture clip, a base transform, normalized source crop and anchor, optional
+tracking settings, and up to 96 eased keyframes. Its window uses integer
+source microseconds. Trimming and moving retain the trajectory in source time.
+Splits and Clean Cut derive independent clip effects from the same trajectory.
+Deleting the clip removes its effect. Placing the same asset again starts a
+separate clip with its own framing. Camera edits share the timeline revision,
+atomic persistence and undo/redo transaction with every other engine.
+
+The output aspect determines the project's effective render dimensions.
+Source regions and subject boxes use normalized source coordinates.
+FFmpeg samples the trajectory on the normalized picture frame clock,
+clamps each crop to the source and applies a safe inner crop after rotation.
+It writes dense filter expressions to the existing job's temporary directory.
+Remotion transition plates sample the reframed first and last clip frames.
+Motion windows composite on top next, then ASS captions. The isolated audio
+graph retains the original sample clock. Mixed RGB and RGBA transition plates
+are normalized to one format without resetting their overlay frame clocks.
+Camera transforms use the existing picture preparation and slot. The regular
+preview renders the selected revision at reduced dimensions. Audio-only
+preview and source proxy generation omit camera operations.
+
+Tracking uses the shared heavy-work slot with one active job. Eco, Balanced
+and Performance downscale the analysis to a longest edge of 384, 480 and 640
+pixels respectively. Sampling accepts 100 ms to 2 s intervals, with an upper
+bound of 480 frames per request. FFmpeg decodes grayscale samples to temporary
+storage. OpenCV uses one worker thread in that slot. Detection associates
+nearby boxes, rejects low confidence results and builds an editable trajectory
+with smoothing and a velocity limit. Selected-region tracking uses a luminance
+template. Results live in a 16-entry process cache keyed by source identity and
+analysis settings. A restart clears the cache and keeps saved camera edits.
+Analysis supports progress, cancellation and temp-file cleanup.
+
+Camera audio accents reuse source-relative Audio Engine beat, transient and
+activity timestamps. The edit maps them to the target clip's source window,
+filters them by a confidence threshold and minimum spacing, and emits ordinary
+editable keyframes. The optional camera algorithms avoid GPU and external
+inference dependencies.
 
 ## Rendering and distribution
 
 At submission, the renderer validates an immutable timeline revision
-and prepares an ordered render plan for the first track. It rejects
-clips on any additional track, unsupported media types,
-overlap, unsupported output settings, and clips shorter than an output
+and prepares an ordered render plan for the first picture track and the
+independent audio mix. It rejects clips on any additional picture track,
+unsupported media types, overlap, unsupported output settings, and clips shorter than an output
 frame after rounding. Original files stay in project media storage and
 are opened read-only. FFmpeg receives an already open source descriptor
 with an input protocol and format allowlist.
@@ -307,6 +356,6 @@ license of bundled FFmpeg builds and codecs separately.
 [FFmpeg legal information](https://ffmpeg.org/legal.html).
 
 Linux is the initial development target. Tauri is planned for future
-desktop packaging. Phase 5 uses local services, stdio MCP, system
+desktop packaging. Reelio uses local services, stdio MCP, system
 FFprobe and FFmpeg, optional on-device speech inference, and a local
 Remotion browser renderer. The remaining editing engines are planned for later phases.

@@ -12,6 +12,7 @@ from pydantic import (
 )
 
 from .audio_models import SOUND_LENGTHS, AudioMix
+from .camera_models import Aspect, CameraEffect
 from .motion_models import MotionElement, Transition
 from .schema import MAX_TIMESTAMP_US
 from .schema import Colour as Colour
@@ -208,6 +209,12 @@ class TextElement(TimedText):
 
 class Timeline(SchemaV1):
     tracks: tuple[Track, ...] = ()
+    camera: tuple[CameraEffect, ...] = Field(
+        default=(), max_length=200, exclude_if=lambda value: not value
+    )
+    output_aspect_ratio: Aspect | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     audio: AudioMix | None = Field(default=None, exclude_if=lambda value: value is None)
     motion: tuple[MotionElement, ...] = Field(
         default=(), max_length=64, exclude_if=lambda value: not value
@@ -239,6 +246,13 @@ class Timeline(SchemaV1):
             raise ValueError(
                 "Detached source audio must reference existing picture clips."
             )
+        camera_targets = {item.clip_id for item in self.camera}
+        if len({item.id for item in self.camera}) != len(self.camera) or len(
+            camera_targets
+        ) != len(self.camera):
+            raise ValueError("Camera IDs must be unique with one effect per clip.")
+        if not camera_targets.issubset({clip.id for clip in clips}):
+            raise ValueError("Camera effects must reference an existing picture clip.")
         self.transition_windows()
         return self
 
@@ -315,6 +329,17 @@ class Project(ProjectSummary):
                     raise ValueError("clip source range exceeds the asset duration")
                 if asset.kind == "image" and clip.source_start_us != 0:
                     raise ValueError("still image clips must start at source time zero")
+        clips = {
+            clip.id: clip for track in self.timeline.tracks for clip in track.clips
+        }
+        for effect in self.timeline.camera:
+            asset = assets[clips[effect.clip_id].asset_id]
+            if (
+                asset.kind != "video"
+                or asset.duration_us is None
+                or effect.end_us > asset.duration_us
+            ):
+                raise ValueError("Camera effects must fit the video source.")
         if self.timeline.audio:
             for track in self.timeline.audio.tracks:
                 for clip in track.clips:
