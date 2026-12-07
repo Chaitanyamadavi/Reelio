@@ -325,6 +325,45 @@ Use `--without-motion` on each render and verification command to isolate audio
 overhead from Chromium. Outputs live in `artifacts/audio-demo`. Set `REELIO_PROJECTS_DIR` to
 `artifacts/audio-demo/projects` when starting the local editor to open the demo.
 
+### Phase 6 verification
+
+The full 10-second demo decoded successfully with H.264 video and AAC audio.
+Both streams start at zero and report 10.000 seconds. At the verifier's 8 kHz
+resolution, both dialogue phrases aligned with the original soundtrack with a
+measured offset of 0.00 ms. The decoded mix peaked at −7.68 dBFS. Ducking reduced
+the measured 180 Hz music component by 14.48 dB during dialogue and 0.09 dB
+in the quiet gap. These are signal measurements.
+
+| Eco workload on Ryzen 5 5600H | Baseline wall time · CPU · peak RSS | Mixed wall time · CPU · peak RSS |
+| --- | --- | --- |
+| Cuts and captions | 1.34 s · 95% · 80 MiB | 2.05 s · 99% · 199 MiB |
+| Full demo with cold motion rendering | 21.13 s · 134% · 462 MiB | 22.05 s · 131% · 458 MiB |
+
+Each row compares one baseline and one mixed render of the same fixture.
+CPU percentage uses one logical core as 100%. Peak RSS is the maximum reported
+by GNU time. The cold-motion runs used a 320 MiB Node old-space limit and a
+4 MiB semi-space limit. The logs and playable `mix.mp4` are in
+`artifacts/audio-demo` after running the demo.
+
+The API verification exercised all five skills with audio options, undo and
+redo, and mixed playback exports in Eco, Balanced and Performance. SHA-256
+checks confirmed that the input files and imported project copies stayed
+unchanged. The automated suite covers combined captions, motion and audio
+rendering, MCP edits through stdio, and cancellation through the shared queue.
+All 80 backend, 12 frontend and 5 renderer tests passed, along with lint,
+TypeScript checks and production builds. The passing suite used the same
+Node heap limits as the cold-motion benchmark.
+
+### Audio limits
+
+- Analysis and rendering use the first audio stream in each imported asset.
+  Signal activity and beat candidates are estimates based on the waveform.
+- A mix supports 12 audio tracks and 250 clips. Analysis and exports support up
+  to two hours. Picture export still uses the first picture track.
+- Clean Cut and Podcast Polish require one primary video clip with its source
+  audio attached. The live monitor auditions embedded audio. The mixed preview
+  includes independent tracks, effects and ducking.
+
 ## Project API
 
 | Method | Endpoint | Behavior |

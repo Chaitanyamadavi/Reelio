@@ -268,18 +268,25 @@ segments. Independent inputs are decoded once to 48 kHz stereo float PCM.
 Per-clip processing applies enhancement, automation and fades before
 placement into sparse track files. For looping, bounded streaming repeats
 the trimmed PCM with the stored phase and applies fades over the whole
-placement. The final FFmpeg graph applies track gain, sidechains music from
-the selected dialogue input, mixes active tracks and limits peaks before a
-single AAC encode. Audio uses the existing disk, RAM and cancellation
-checks, and introduces no Chromium workers. Audio previews share the
-queue and drop picture effects, captions and transitions before rendering.
+placement. Denoising compensates for the filter's fixed 25 ms delay.
+Audio and picture use separate FFmpeg filter graphs so picture format changes
+cannot reset the audio clock or the ducking state. The audio graph applies
+track gain, sidechains music from the selected dialogue input, mixes active
+tracks and limits peaks before a single AAC encode. Audio uses the existing
+disk, RAM and cancellation checks and introduces no Chromium workers.
+Audio previews share the queue and drop picture effects, captions and
+transitions before rendering.
+
+The [Phase 6 verification in the README](../README.md#phase-6-verification)
+records measured synchronization, ducking, media integrity and Eco render
+costs for the synthetic demo.
 
 ## Rendering and distribution
 
 At submission, the renderer validates an immutable timeline revision
-and prepares an ordered render plan for the first track. It rejects
-clips on any additional track, unsupported media types,
-overlap, unsupported output settings, and clips shorter than an output
+and prepares an ordered render plan for the first picture track and the
+independent audio mix. It rejects clips on any additional picture track,
+unsupported media types, overlap, unsupported output settings, and clips shorter than an output
 frame after rounding. Original files stay in project media storage and
 are opened read-only. FFmpeg receives an already open source descriptor
 with an input protocol and format allowlist.
@@ -307,6 +314,6 @@ license of bundled FFmpeg builds and codecs separately.
 [FFmpeg legal information](https://ffmpeg.org/legal.html).
 
 Linux is the initial development target. Tauri is planned for future
-desktop packaging. Phase 5 uses local services, stdio MCP, system
+desktop packaging. Reelio uses local services, stdio MCP, system
 FFprobe and FFmpeg, optional on-device speech inference, and a local
 Remotion browser renderer. The remaining editing engines are planned for later phases.
