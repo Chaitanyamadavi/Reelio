@@ -21,6 +21,9 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
   const [zoom, setZoom] = useState("fit")
   const [error, setError] = useState<{ message: string; source?: string }>({ message: "" })
   const clip = clips.find((clip) => pictureTime >= clip.timeline_start_us && pictureTime < clip.timeline_start_us + clip.source_end_us - clip.source_start_us)
+  const mix = timeline?.audio
+  const muteScreen = !!mix && (mix.source_mute || (!!clip && mix.detached.includes(clip.id))
+    || (!mix.source_solo && mix.tracks.some((track) => track.solo && !track.mute)))
   const asset = project.assets.find(({ id }) => id === clip?.asset_id)
   const sourceTime = clip ? clip.source_start_us + pictureTime - clip.timeline_start_us : 0
   const usingProxy = quality === "proxy" && proxy?.assetId === asset?.id && proxy?.mode === mode && proxy.job.status === "succeeded"
@@ -105,6 +108,10 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
     else if (!element.paused) element.pause()
   }, [playing, source])
 
+  useEffect(() => {
+    if (video.current) video.current.volume = Math.min(1, 10 ** ((mix?.source_gain_db ?? 0) / 20))
+  }, [source, mix?.source_gain_db])
+
   const captions = (timeline?.text ?? []).filter((text) => {
     const clock = text.asset_id ? sourceTime : pictureTime
     return (!text.asset_id || text.asset_id === asset?.id) && clock >= text.start_us && clock < text.end_us
@@ -121,11 +128,11 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
     </div></div>
     <div className="program-stage" ref={screen}>
       <div className={`program-picture zoom-${zoom}`} style={{ "--aspect": width / height } as React.CSSProperties}>
-        {asset?.kind === "video" && <video ref={(node) => { video.current = node }} key={source} src={source} playsInline preload="auto" onLoadedMetadata={(event) => {
+        {asset?.kind === "video" && <video ref={(node) => { video.current = node }} key={source} src={source} muted={muteScreen} playsInline preload="auto" onLoadedMetadata={(event) => {
           if (event.currentTarget.videoWidth === 0) setError({ source, message: "This source video codec requires a preview proxy. Choose one under Preview quality." })
         }} onError={() => setError({ source, message: "This source video codec requires a preview proxy. Choose one under Preview quality." })} />}
         {asset?.kind === "image" && <img src={source} alt={asset.filename} />}
-        {asset?.kind === "audio" && <audio ref={(node) => { video.current = node }} key={source} src={source} preload="metadata" />}
+        {asset?.kind === "audio" && <audio ref={(node) => { video.current = node }} key={source} src={source} muted={muteScreen} preload="metadata" />}
         {(!asset || asset.kind === "audio") && <div className="program-placeholder"><Video size={25}/><span>{asset?.filename || (span ? "Timeline gap" : "Add media to the timeline")}</span></div>}
         {activeElements(timeline?.motion ?? [], pictureTime).map((element) => <Graphic key={element.id} element={element}
           time={pictureTime} fontSize={`${element.properties.font_size * height / width / 7.2}cqw`}

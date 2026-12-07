@@ -11,6 +11,7 @@ from pydantic import (
     model_validator,
 )
 
+from .audio_models import SOUND_LENGTHS, AudioMix
 from .motion_models import MotionElement, Transition
 from .schema import MAX_TIMESTAMP_US
 from .schema import Colour as Colour
@@ -207,6 +208,7 @@ class TextElement(TimedText):
 
 class Timeline(SchemaV1):
     tracks: tuple[Track, ...] = ()
+    audio: AudioMix | None = Field(default=None, exclude_if=lambda value: value is None)
     motion: tuple[MotionElement, ...] = Field(
         default=(), max_length=64, exclude_if=lambda value: not value
     )
@@ -231,6 +233,12 @@ class Timeline(SchemaV1):
             raise ValueError("Motion element IDs must be unique.")
         if len({item.id for item in self.transitions}) != len(self.transitions):
             raise ValueError("Transition IDs must be unique.")
+        if self.audio and not set(self.audio.detached).issubset(
+            {clip.id for clip in clips}
+        ):
+            raise ValueError(
+                "Detached source audio must reference existing picture clips."
+            )
         self.transition_windows()
         return self
 
@@ -307,6 +315,24 @@ class Project(ProjectSummary):
                     raise ValueError("clip source range exceeds the asset duration")
                 if asset.kind == "image" and clip.source_start_us != 0:
                     raise ValueError("still image clips must start at source time zero")
+        if self.timeline.audio:
+            for track in self.timeline.audio.tracks:
+                for clip in track.clips:
+                    if clip.sound:
+                        maximum = SOUND_LENGTHS[clip.sound]
+                    else:
+                        asset = assets.get(clip.asset_id)
+                        if (
+                            asset is None
+                            or not asset.has_audio
+                            or asset.duration_us is None
+                        ):
+                            raise ValueError(
+                                "An audio clip requires a source with known audio duration."
+                            )
+                        maximum = asset.duration_us
+                    if clip.source_end_us > maximum:
+                        raise ValueError("The audio source range exceeds its duration.")
         for element in self.timeline.text:
             if element.asset_id is not None:
                 asset = assets.get(element.asset_id)

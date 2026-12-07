@@ -69,6 +69,7 @@ export default function Projects({ connection, home }: { connection?: ReactNode;
   const [busy, setBusy] = useState<"create" | "open" | "import" | null>(null)
   const [error, setError] = useState("")
   const fileInput = useRef<HTMLInputElement>(null)
+  const audioInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -208,6 +209,7 @@ export default function Projects({ connection, home }: { connection?: ReactNode;
       upload.current = null
       setBusy(null)
       if (fileInput.current) fileInput.current.value = ""
+      if (audioInput.current) audioInput.current.value = ""
     }
   }
 
@@ -271,7 +273,12 @@ export default function Projects({ connection, home }: { connection?: ReactNode;
     {(listError || (!project && busy === "open")) && <div className="editor-notice">
       {listError ? <><span role="alert">{listError}</span><Button variant="secondary" onClick={() => setListAttempt((previous) => previous + 1)}>Reload projects</Button></> : "Opening project…"}
     </div>}
-    {project ? <TimelineEditor key={project.id} project={project} library={library} /> : <div className="editor-empty">
+    {project ? <TimelineEditor key={project.id} project={project} library={library} importAudio={<>
+      <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => audioInput.current?.click()}>Import audio or music</Button>
+      <input ref={audioInput} aria-label="Audio files" type="file" multiple className="sr-only" tabIndex={-1}
+        accept="audio/*,.flac,.ogg,.wav,.mp3,.m4a,.opus" disabled={busy !== null}
+        onChange={(event) => void handleImport(Array.from(event.currentTarget.files ?? []))} />
+    </>} /> : <div className="editor-empty">
       <aside className="editor-library">{library}
         <details className="new-project"><summary>Create a named project</summary>
           <form onSubmit={handleCreate} className="grid gap-2">

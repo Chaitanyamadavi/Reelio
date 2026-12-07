@@ -57,6 +57,8 @@ try {
     entryPoint: fileURLToPath(new URL("./src/composition.tsx", import.meta.url)),
     publicDir: join(work, "motion-assets"), outDir: join(work, "motion-bundle"),
     enableCaching: false, askAIEnabled: false, interactivityEnabled: false,
+    // Limit simultaneous module builds on the same machine that is editing footage.
+    webpackOverride: (config) => ({ ...config, parallelism: Math.min(config.parallelism ?? 100, concurrency * 4) }),
   })
   stage = "browser"
   browser = await openBrowser("chrome", {

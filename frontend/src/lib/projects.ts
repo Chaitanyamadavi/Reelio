@@ -81,6 +81,8 @@ export type Clip = {
 type Track = { id: string; name: string; clips: Clip[] }
 export type Timeline = {
   tracks: Track[]
+  audio?: import("@/lib/audio").AudioMix
+  transitions?: { id: string }[]
   text?: { id: string; start_us: number; end_us: number; asset_id: string | null; text: string; style: import("@/lib/typography").TextStyle }[]
   motion?: import("@/lib/motion").MotionElement[]
 }
@@ -135,6 +137,10 @@ function exportPath(id: string, jobId: string) {
 
 export function startExport(id: string, revision: number, mode?: RenderMode) {
   return postJson<ExportStatus>(`/${encodeURIComponent(id)}/exports`, { revision, mode })
+}
+
+export function startAudioPreview(id: string, revision: number, mode?: RenderMode) {
+  return postJson<ExportStatus>(`/${encodeURIComponent(id)}/audio/preview`, { revision, mode })
 }
 
 export function startMotionPreview(id: string, revision: number, mode?: RenderMode) {

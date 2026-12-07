@@ -11,19 +11,21 @@ from time import monotonic
 from typing import BinaryIO
 from uuid import UUID
 
+from reelio_core.audio_models import AudioMix
 from reelio_core.cut import clip_duration, clip_end, ordered_clips, validate_no_overlaps
 from reelio_core.errors import InvalidEdit, UnsupportedExport
 from reelio_core.models import MediaAsset, Project, Resolution
 from reelio_core.probe import IMAGE_FORMATS
 from reelio_core.typography import TextOccurrence, resolve_text
 
+from .audio import RATE as AUDIO_RATE
+from .audio import mix_graph, prepare_audio
 from .control import PROFILES, render_control
 from .errors import HardwareEncodingFailed, RenderFailed
 from .motion import MotionManifest, ReportProgress, plan_motion, render_motion
 from .subtitles import ass_tick, build_ass
 
 logger = logging.getLogger(__name__)
-AUDIO_RATE = 48_000
 MAX_DURATION_US = 2 * 60 * 60 * 1_000_000
 
 
@@ -48,6 +50,7 @@ class RenderPlan:
     segments: tuple[Segment, ...]
     text: tuple[TextOccurrence, ...] = ()
     motion: MotionManifest | None = None
+    audio: AudioMix | None = None
 
 
 def _round(value: Fraction) -> int:
@@ -60,7 +63,15 @@ def _seconds(microseconds: int) -> str:
 
 def build_plan(project: Project) -> RenderPlan:
     tracks = project.timeline.tracks
-    if not tracks or not tracks[0].clips:
+    mix = project.timeline.audio
+    audio_end = (
+        max((clip.end for track in mix.tracks for clip in track.clips), default=0)
+        if mix
+        else 0
+    )
+    if audio_end > MAX_DURATION_US:
+        raise UnsupportedExport("Audio extends beyond the two-hour export limit.")
+    if not audio_end and (not tracks or not tracks[0].clips):
         raise UnsupportedExport(
             "Add video clips to the primary track before exporting."
         )
@@ -89,8 +100,9 @@ def build_plan(project: Project) -> RenderPlan:
         raise UnsupportedExport(
             "Export requires a supported frame rate between 1 and 120 fps."
         )
-    clips = ordered_clips(tracks[0])
-    if len(clips) > 200 or clip_end(clips[-1]) > MAX_DURATION_US:
+    clips = ordered_clips(tracks[0]) if tracks else ()
+    picture_end = clip_end(clips[-1]) if clips else 0
+    if len(clips) > 200 or picture_end > MAX_DURATION_US:
         raise UnsupportedExport(
             "Export supports up to 200 clips and two hours of timeline duration."
         )
@@ -120,16 +132,23 @@ def build_plan(project: Project) -> RenderPlan:
         )
         clip_starts[clip.id] = start
         cursor = end
+    end_frame = max(cursor, _round(audio_end * rate / 1_000_000))
+    if end_frame > cursor:
+        segments.append(Segment(cursor, end_frame))
+    if not segments:
+        raise UnsupportedExport("The timeline is shorter than one frame.")
     if any(
-        item.asset_id is None and item.end_us > clip_end(clips[-1])
+        item.asset_id is None and item.end_us > max(picture_end, audio_end)
         for item in project.timeline.text
     ):
         raise UnsupportedExport("A text element extends beyond the exported timeline.")
     text = resolve_text(project.timeline)
     if any(ass_tick(item.end_us) <= ass_tick(item.start_us) for item in text):
         raise UnsupportedExport("A visible text interval is too short for ASS timing.")
-    motion = plan_motion(project, rate, cursor, clip_end(clips[-1]), clip_starts)
-    return RenderPlan(resolution, rate, tuple(segments), text, motion)
+    motion = plan_motion(
+        project, rate, end_frame, max(picture_end, audio_end), clip_starts
+    )
+    return RenderPlan(resolution, rate, tuple(segments), text, motion, mix)
 
 
 def _run(
@@ -289,8 +308,14 @@ def _render_segment(
             "-i",
             "fd:",
         ]
+    mix = plan.audio
+    has_source = bool(
+        segment.asset
+        and segment.asset.has_audio
+        and (not mix or (not mix.source_mute and segment.clip_id not in mix.detached))
+    )
     audio_stream = "0:a:0"
-    if segment.asset is None or not segment.asset.has_audio:
+    if not has_source:
         args += ["-f", "lavfi", "-i", f"anullsrc=r={AUDIO_RATE}:cl=stereo"]
         audio_stream = "1:a:0"
     samples = _round(segment.end_frame * AUDIO_RATE / plan.rate) - _round(
@@ -298,17 +323,22 @@ def _render_segment(
     )
     source_duration = _seconds(segment.source_duration_us)
     video_trim = f"trim=end={source_duration}," if segment.asset is not None else ""
-    audio_trim = (
-        f"atrim=end={source_duration},"
-        if segment.asset and segment.asset.has_audio
-        else ""
-    )
+    audio_trim = f"atrim=end={source_duration}," if has_source else ""
     video_filters = (
         f"{video_trim}fps=fps={rate}:start_time=0:eof_action=pass,scale={width}:{height}:force_original_aspect_ratio=decrease:"
         f"force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,"
         f"tpad=stop_mode=clone:stop={segment.frames},trim=end_frame={segment.frames}"
     )
     audio_filters = f"aresample={AUDIO_RATE}:async=1:first_pts=0,{audio_trim}apad,atrim=end_sample={samples}"
+    if has_source and mix and mix.source_cut_fade_us:
+        fade = min(
+            samples // 2,
+            _round(Fraction(mix.source_cut_fade_us * AUDIO_RATE, 1_000_000)),
+        )
+        if fade:
+            audio_filters += (
+                f",afade=t=in:ns={fade},afade=t=out:ss={samples - fade}:ns={fade}"
+            )
     args += [
         "-map",
         "0:V:0",
@@ -428,14 +458,14 @@ def _picture_options(
     executable: str,
     deadline: float,
     progress: ReportProgress,
-) -> tuple[list[str], str, list[str]]:
+) -> tuple[list[str], str, list[str], list[str]]:
     motion = plan.motion
     if plan.text:
         (work / "captions.ass").write_text(
             build_ass(plan.text, plan.resolution), encoding="utf-8"
         )
     if motion is None and not plan.text:
-        return [], "0:v:0", ["-c:v", "copy"]
+        return [], "0:v:0", ["-c:v", "copy"], []
 
     encode = [
         *_encode_options(hardware_eligible=True),
@@ -445,7 +475,7 @@ def _picture_options(
         "yuv420p",
     ]
     if motion is None:
-        return [], "0:v:0", ["-filter_threads", "1", "-vf", "ass=captions.ass", *encode]
+        return [], "[captioned]", encode, ["[0:v]ass=captions.ass[captioned]"]
 
     _motion_assets(plan, work, media_path, executable, deadline)
     render_motion(motion, work, deadline, progress)
@@ -472,9 +502,10 @@ def _picture_options(
         graph.append(f"[{source}]ass=captions.ass[captioned]")
         source = "captioned"
     return (
-        [*inputs, "-filter_complex_threads", "1", "-filter_complex", ";".join(graph)],
+        inputs,
         f"[{source}]",
         encode,
+        graph,
     )
 
 
@@ -537,9 +568,35 @@ def render_mp4(
         concat = work / "segments.ffconcat"
         concat.write_text("\n".join(manifest) + "\n", encoding="ascii")
         result = work / "result.mp4"
-        picture_input, picture_stream, video_options = _picture_options(
+        audio_tracks = []
+        final_samples = _round(plan.segments[-1].end_frame * AUDIO_RATE / plan.rate)
+        if plan.audio:
+
+            def run_audio(args, source=None):
+                _run(executable, args, deadline, source, watch=work)
+
+            audio_tracks = prepare_audio(
+                plan.audio, work, final_samples, media_path, run_audio, report
+            )
+
+        picture_input, picture_stream, video_options, graph = _picture_options(
             plan, work, media_path, executable, deadline, report
         )
+        audio_input, audio_stream, audio_graph = [], "1:a:0", []
+        if plan.audio:
+            first_audio = 2 + (len(plan.motion.windows) if plan.motion else 0)
+            audio_input, audio_graph = mix_graph(
+                plan.audio, audio_tracks, first_audio, final_samples
+            )
+            audio_stream = "[audiomix]"
+        filter_options = (
+            ["-filter_complex_threads", "1"] if graph or audio_graph else []
+        )
+        # A picture format change may reinitialize FFmpeg's video filters. Keep
+        # the audio graph separate so the audio sample clock and sidechain survive.
+        for filters in (graph, audio_graph):
+            if filters:
+                filter_options += ["-filter_complex", ";".join(filters)]
         if control:
             control.check(work)
             control.check_memory()
@@ -571,10 +628,12 @@ def render_mp4(
                 "-i",
                 str(work / "audio.pcm"),
                 *picture_input,
+                *audio_input,
+                *filter_options,
                 "-map",
                 picture_stream,
                 "-map",
-                "1:a:0",
+                audio_stream,
                 *video_options,
                 "-c:a",
                 "aac",

@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .audio_models import AudioMix
 from .errors import EditConflict, InvalidEdit
 from .models import (
     Clip,
@@ -140,9 +141,14 @@ def _update_clip(clip: Clip, **changes: object) -> Clip:
 def _replace_tracks(timeline: Timeline, *changed: Track) -> Timeline:
     replacements = {track.id: track for track in changed}
     tracks = tuple(replacements.pop(track.id, track) for track in timeline.tracks)
-    return Timeline.model_validate(
-        {**dict(timeline), "tracks": tracks + tuple(replacements.values())}
-    )
+    tracks += tuple(replacements.values())
+    mix = timeline.audio
+    if mix and mix.detached:
+        ids = {clip.id for track in tracks for clip in track.clips}
+        mix = mix.model_copy(
+            update={"detached": tuple(item for item in mix.detached if item in ids)}
+        )
+    return Timeline.model_validate({**dict(timeline), "tracks": tracks, "audio": mix})
 
 
 def _with_clips(track: Track, clips: tuple[Clip, ...]) -> Track:
@@ -227,7 +233,14 @@ def _split_clip(project: Project, operation: SplitClip) -> Timeline:
             right, source_start_us=0, source_end_us=clip.source_end_us - cut
         )
     others = tuple(item for item in track.clips if item.id != clip.id)
-    return _replace_tracks(project.timeline, _with_clips(track, (*others, left, right)))
+    timeline = project.timeline
+    updated = _replace_tracks(timeline, _with_clips(track, (*others, left, right)))
+    if timeline.audio and clip.id in timeline.audio.detached:
+        mix = AudioMix.model_validate(
+            {**dict(timeline.audio), "detached": (*timeline.audio.detached, right.id)}
+        )
+        updated = Timeline.model_validate({**dict(updated), "audio": mix})
+    return updated
 
 
 def _move_clip(project: Project, operation: MoveClip) -> Timeline:

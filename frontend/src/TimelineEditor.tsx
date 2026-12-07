@@ -3,6 +3,8 @@ import { createPortal } from "react-dom"
 import { Redo2, Undo2 } from "lucide-react"
 import ProgramPreview from "@/ProgramPreview"
 import SkillPanel from "@/SkillPanel"
+import AudioEditor from "@/AudioEditor"
+import { audioLength } from "@/lib/audio"
 import ExportPanel from "@/ExportPanel"
 import MotionEditor from "@/MotionEditor"
 import TypographyEditor from "@/TypographyEditor"
@@ -62,7 +64,7 @@ function ClipControls({
   )
 }
 
-export default function TimelineEditor({ project, library }: { project: Project; library?: ReactNode }) {
+export default function TimelineEditor({ project, library, importAudio }: { project: Project; library?: ReactNode; importAudio?: ReactNode }) {
   const { id, assets } = project
   const [state, setState] = useState<TimelineState | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -77,6 +79,8 @@ export default function TimelineEditor({ project, library }: { project: Project;
   const [panel, setPanel] = useState<"director" | "inspector">("director")
   const [showExport, setShowExport] = useState(false)
   const [mode, setMode] = useState<"eco" | "balanced" | "performance">("eco")
+  const [audioOpen, setAudioOpen] = useState(false)
+  const [audioSelection, setAudioSelection] = useState<{ trackId: string; clipId?: string }>()
   const [motionOpen, setMotionOpen] = useState(false)
 
   useEffect(() => {
@@ -138,6 +142,8 @@ export default function TimelineEditor({ project, library }: { project: Project;
   const tracks = state?.timeline.tracks ?? []
   const clips = tracks.flatMap((track) => track.clips)
   const selected = clips.find((clip) => clip.id === selectedId)
+  const audioTracks = state?.timeline.audio?.tracks ?? []
+  const audioSpan = audioTracks.reduce((length, track) => track.clips.reduce((end, clip) => Math.max(end, clip.timeline_start_us + audioLength(clip)), length), 0)
   const span = clips.reduce((maximum, clip) => Math.max(maximum, endTime(clip)), 0)
   const filename = (assetId: string) => assets.find(({ id }) => id === assetId)?.filename ?? "Imported clip"
 
@@ -173,7 +179,7 @@ export default function TimelineEditor({ project, library }: { project: Project;
     <Button size="sm" onClick={() => setShowExport(!showExport)} aria-expanded={showExport}>Export</Button>
   </div>
 
-  const sourceAudio = clips.filter((clip) => assets.find(({ id }) => id === clip.asset_id)?.has_audio)
+  const sourceAudio = clips.filter((clip) => assets.find(({ id }) => id === clip.asset_id)?.has_audio && !state?.timeline.audio?.detached.includes(clip.id))
   const overlays = [
     { name: "Source audio", style: "audio", blocks: sourceAudio.map((clip) => ({ start: clip.timeline_start_us, end: endTime(clip), label: filename(clip.asset_id), id: clip.id, elementId: clip.id })) },
     { name: "Captions", style: "caption", blocks: (state?.timeline.text ?? []).flatMap((text) => {
@@ -191,7 +197,7 @@ export default function TimelineEditor({ project, library }: { project: Project;
     })) },
   ]
   const timelineSpan = overlays.reduce((maximum, { blocks }) =>
-    blocks.reduce((end, block) => Math.max(end, block.end), maximum), Math.max(span, 1))
+    blocks.reduce((end, block) => Math.max(end, block.end), maximum), Math.max(span, audioSpan, 1))
 
   return <div className="editor-workspace">
     {menu ? createPortal(history, menu) : history}
@@ -200,23 +206,30 @@ export default function TimelineEditor({ project, library }: { project: Project;
         <Button variant="ghost" size="sm" onClick={() => setPanel("director")}>Skills</Button>
         <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setTypographyOpen(true) }}>Captions</Button>
         <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setMotionOpen(true) }}>Motion</Button>
+        <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setAudioOpen(true) }}>Audio</Button>
       </nav>
       {library}
       {addMedia}
     </aside>}
-    <ProgramPreview project={project} timeline={state?.timeline} clips={tracks[0]?.clips ?? []} time={Math.min(time, span)} span={span} setTime={setTime} playing={playing} setPlaying={setPlaying} revision={state?.revision} mode={mode} />
+    <ProgramPreview project={project} timeline={state?.timeline} clips={tracks[0]?.clips ?? []} time={Math.min(time, Math.max(span, audioSpan))} span={Math.max(span, audioSpan)} setTime={setTime} playing={playing} setPlaying={setPlaying} revision={state?.revision} mode={mode} />
     <aside className="editor-inspector">
       <div className="inspector-tabs">
         <Button size="sm" variant={panel === "director" ? "secondary" : "ghost"} onClick={() => setPanel("director")}>AI Director</Button>
         <Button size="sm" variant={panel === "inspector" ? "secondary" : "ghost"} onClick={() => setPanel("inspector")}>Inspector</Button>
       </div>
       <div hidden={!showExport} className="export-controls">
-        <ExportPanel projectId={id} revision={state?.revision ?? 0} enabled={!!state && clips.length > 0 && !busy} mode={library ? mode : undefined} />
-        <ExportPanel projectId={id} revision={state?.revision ?? 0} enabled={!!state && clips.length > 0 && !busy} mode={library ? mode : undefined} preview />
+        <ExportPanel projectId={id} revision={state?.revision ?? 0} enabled={!!state && (clips.length > 0 || audioSpan > 0) && !busy} mode={library ? mode : undefined} />
+        <ExportPanel projectId={id} revision={state?.revision ?? 0} enabled={!!state && (clips.length > 0 || audioSpan > 0) && !busy} mode={library ? mode : undefined} preview />
       </div>
       <div hidden={panel !== "director"}><SkillPanel project={project} state={state} onEdited={() => setAttempt((current) => current + 1)} /></div>
       <div hidden={panel !== "inspector"} className="inspector-content">
         {selected && state && <ClipControls key={`${selected.id}:${state.revision}`} clip={selected} busy={busy} submit={(action) => void submit(action)} />}
+      <details className="space-y-4 border-t pt-4" open={audioOpen} onToggle={(event) => setAudioOpen(event.currentTarget.open)}>
+        <summary className="cursor-pointer text-sm font-semibold">Audio</summary>
+        {audioOpen && state && <AudioEditor project={project} state={state} time={time} mode={mode}
+          selectedClipId={audioSelection?.clipId} selectedTrackId={audioSelection?.trackId} selectedVideoId={selectedId}
+          importAudio={importAudio} onEdited={(next) => setState((current) => !current || next.revision >= current.revision ? next : current)} />}
+      </details>
       <details className="space-y-4 border-t pt-4" open={typographyOpen} onToggle={(event) => setTypographyOpen(event.currentTarget.open)}>
         <summary className="cursor-pointer text-sm font-semibold">Typography</summary>
         {typographyOpen && <TypographyEditor key={selectedOverlay?.type === "caption" ? selectedOverlay.id : undefined} initialSelection={selectedOverlay?.type === "caption" ? selectedOverlay.id : undefined} project={project} span={span} revision={state?.revision} onEdited={() => setAttempt((current) => current + 1)} />}
@@ -262,7 +275,7 @@ export default function TimelineEditor({ project, library }: { project: Project;
                           aria-pressed={selectedId === clip.id}
                           aria-label={`${filename(clip.asset_id)} at ${seconds(clip.timeline_start_us)} seconds on ${track.name}`}
                           title={filename(clip.asset_id)}
-                          onClick={() => { setSelectedId(clip.id); setSelectedOverlay(null); setPanel("inspector") }}
+                          onClick={() => { setSelectedId(clip.id); setSelectedOverlay(null); setAudioSelection(undefined); setPanel("inspector") }}
                           draggable={!busy}
                           onDragStart={(event) => {
                             event.dataTransfer.setData("application/x-reelio-clip", clip.id)
@@ -276,6 +289,21 @@ export default function TimelineEditor({ project, library }: { project: Project;
               <i className="track-playhead" style={{ left: Math.min(time / timelineSpan, 1) * 100 + "%" }} />
             </div>
           </div>)}
+          {audioTracks.map((track) => <div className="timeline-row" key={track.id}>
+            <button type="button" className="audio-track-name" onClick={() => {
+              setAudioSelection({ trackId: track.id }); setSelectedId(""); setAudioOpen(true); setPanel("inspector")
+            }}>{track.name}{track.mute ? " · Muted" : track.solo ? " · Solo" : ""}</button>
+            <div className="track-blocks">
+              {track.clips.map((clip) => <button type="button" key={clip.id} className="overlay-block track-audio"
+                aria-pressed={audioSelection?.clipId === clip.id}
+                style={{ left: clip.timeline_start_us / timelineSpan * 100 + "%", width: audioLength(clip) / timelineSpan * 100 + "%" }}
+                onClick={() => {
+                  setPlaying(false); setTime(clip.timeline_start_us); setSelectedId("")
+                  setAudioSelection({ trackId: track.id, clipId: clip.id }); setAudioOpen(true); setPanel("inspector")
+                }}>{clip.asset_id ? filename(clip.asset_id) : clip.sound}</button>)}
+              <i className="track-playhead" style={{ left: Math.min(time / timelineSpan, 1) * 100 + "%" }} />
+            </div>
+          </div>)}
           {overlays.map(({ name, style, blocks }) => <div className="timeline-row" key={name}><span>{name}</span>
             <div className="track-blocks">{blocks.map(({ start, end, label, id, elementId }) => <button type="button" className={`overlay-block track-${style}`} key={id} title={label}
               style={{ left: start / timelineSpan * 100 + "%", width: (end - start) / timelineSpan * 100 + "%" }} onClick={() => {
@@ -284,6 +312,8 @@ export default function TimelineEditor({ project, library }: { project: Project;
                 setPanel("inspector")
                 if (style === "audio") {
                   setSelectedId(elementId)
+                  setAudioSelection(undefined)
+                  setAudioOpen(true)
                   setSelectedOverlay(null)
                 } else if (style === "caption" || style === "motion") {
                   setSelectedId("")

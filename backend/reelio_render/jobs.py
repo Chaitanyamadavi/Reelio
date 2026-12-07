@@ -30,6 +30,7 @@ class ExportStatus(BaseModel):
     stage: str | None = None
     progress: int = 0
     preview: bool = False
+    audio_preview: bool = False
     mode: Mode = "eco"
     source_asset_id: UUID | None = None
 
@@ -51,6 +52,7 @@ class ExportJobs:
         revision: int,
         *,
         preview: bool = False,
+        audio_preview: bool = False,
         mode: Mode = "eco",
         source_asset_id: UUID | None = None,
     ) -> ExportStatus:
@@ -79,6 +81,18 @@ class ExportJobs:
                     ),
                 }
             )
+        if audio_preview:
+            preview = True
+            timeline = snapshot.timeline.model_copy(
+                update={"motion": (), "text": (), "transitions": ()}
+            )
+            settings = snapshot.settings.model_copy(
+                update={"resolution": Resolution(width=160, height=90)}
+            )
+            snapshot = snapshot.model_copy(
+                update={"timeline": timeline, "settings": settings}
+            )
+            size = settings.resolution
         if preview:
             profile = PROFILES[mode]
             max_width, max_height = profile.preview_width, profile.preview_height
@@ -107,6 +121,7 @@ class ExportJobs:
                     if (
                         cached.project_id == project_id
                         and cached.preview
+                        and cached.audio_preview == audio_preview
                         and cached.mode == mode
                         and cached.status == "succeeded"
                         and cached.source_asset_id == source_asset_id
@@ -124,6 +139,7 @@ class ExportJobs:
                 project_id=project_id,
                 revision=revision,
                 preview=preview,
+                audio_preview=audio_preview,
                 mode=mode,
                 source_asset_id=source_asset_id,
             )
