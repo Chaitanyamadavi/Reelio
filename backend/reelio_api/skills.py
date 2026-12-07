@@ -7,8 +7,22 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
+from reelio_core.audio import (
+    SoundDesign,
+    add_effects,
+    picture_span,
+    replace_track,
+    source_length,
+)
+from reelio_core.audio_models import (
+    AudioClip,
+    AudioMix,
+    AudioTrack,
+    Ducking,
+    Enhancement,
+)
 from reelio_core.cut import AddClip, DeleteClip, apply_cut_batch, clip_end
 from reelio_core.errors import EditConflict, InvalidEdit
 from reelio_core.models import Colour, Project, Timeline
@@ -41,7 +55,15 @@ SKILLS: dict[Skill, str] = {
 }
 
 
+class SkillAudioOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    music_asset_id: UUID | None = None
+    sound_effects: bool = True
+
+
 class SkillRequest(RevisionRequest):
+    audio: SkillAudioOptions | None = None
     asset_id: UUID | None = None
     image_id: UUID | None = None
     transcript_id: UUID | None = None
@@ -93,6 +115,8 @@ def clean_cut(project: Project, store: Store) -> Timeline:
             "Apply Clean Cut before adding timeline-positioned titles, graphics or transitions."
         )
     clip = timeline.tracks[0].clips[0]
+    if timeline.audio and clip.id in timeline.audio.detached:
+        raise InvalidEdit("Clean Cut requires source audio attached to the video clip.")
     asset = next(asset for asset in project.assets if asset.id == clip.asset_id)
     if asset.kind != "video" or not asset.has_audio:
         raise InvalidEdit("Choose a video with source audio for silence detection.")
@@ -187,6 +211,56 @@ def clean_cut(project: Project, store: Store) -> Timeline:
         )
         cursor += end - start
     return apply_cut_batch(project, tuple(edits))
+
+
+def skill_audio(
+    project: Project, timeline: Timeline, skill: Skill, options: SkillAudioOptions
+) -> Timeline:
+    if skill == "caption-studio":
+        return timeline
+    mix = timeline.audio or AudioMix()
+    if skill in ("clean-cut", "podcast-polish"):
+        mix = mix.model_copy(update={"source_cut_fade_us": 7_000})
+    if skill == "podcast-polish":
+        mix = mix.model_copy(
+            update={
+                "source_enhancement": Enhancement(
+                    normalize=True, denoise=True, compress=True
+                )
+            }
+        )
+    if skill in ("cinematic-intro", "product-showcase") and options.sound_effects:
+        mix = add_effects(timeline, mix, SoundDesign(operation="sound_design"))
+    if (
+        skill in ("podcast-polish", "cinematic-intro", "product-showcase")
+        and options.music_asset_id
+    ):
+        size = source_length(project, options.music_asset_id)
+        duration = picture_span(timeline)
+        track = AudioTrack(
+            name="Skill music",
+            role="music",
+            gain_db=-18,
+            clips=(
+                AudioClip(
+                    asset_id=options.music_asset_id,
+                    source_end_us=min(size, duration),
+                    duration_us=duration if 50_000 <= size < duration else None,
+                    fade_in_us=min(
+                        300_000, min(duration, size if size < 50_000 else duration) // 4
+                    ),
+                    fade_out_us=min(
+                        750_000, min(duration, size if size < 50_000 else duration) // 4
+                    ),
+                ),
+            ),
+        )
+        mix = replace_track(mix, track)
+        if skill == "podcast-polish":
+            mix = mix.model_copy(update={"ducking": Ducking(music_track_id=track.id)})
+    return Project.model_validate(
+        {**dict(project), "timeline": timeline.model_copy(update={"audio": mix})}
+    ).timeline
 
 
 @router.post("/{skill}")
@@ -296,6 +370,13 @@ def apply_skill(
             layer=1 if skill == "product-showcase" else 0,
         )
         timeline = add_motion(source, element)
+    if body.audio:
+        try:
+            timeline = skill_audio(project, timeline, skill, body.audio)
+        except ValueError as error:
+            raise InvalidEdit(
+                "The skill's audio settings exceed the project limits."
+            ) from error
     state = store.edit_timeline(project_id, body.revision, lambda _project: timeline)
     return SkillResult(
         revision=state.revision,

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { cancelExport, latestExport, exportStatus, exportVideoUrl, ProjectRequestError, startExport, startMotionPreview, type ExportStatus, type RenderMode } from "@/lib/projects"
+import { cancelExport, latestExport, exportStatus, exportVideoUrl, ProjectRequestError, startExport, startMotionPreview, startAudioPreview, type ExportStatus, type RenderMode } from "@/lib/projects"
 
 const labels = {
   queued: "Export queued…",
@@ -11,8 +11,8 @@ const labels = {
 }
 
 export default function ExportPanel({
-  projectId, revision, enabled, preview = false, mode,
-}: { projectId: string; revision: number; enabled: boolean; preview?: boolean; mode?: RenderMode }) {
+  projectId, revision, enabled, preview = false, mode, label, audioPreview = false,
+}: { projectId: string; revision: number; enabled: boolean; preview?: boolean; mode?: RenderMode; label?: string; audioPreview?: boolean }) {
   const [job, setJob] = useState<ExportStatus | null>(null)
   const [cancelling, setCancelling] = useState(false)
   const [starting, setStarting] = useState(false)
@@ -64,7 +64,7 @@ export default function ExportPanel({
     setError("")
     setStarting(true)
     try {
-      setJob(await (preview ? startMotionPreview : startExport)(projectId, revision, mode))
+      setJob(await (audioPreview ? startAudioPreview : preview ? startMotionPreview : startExport)(projectId, revision, mode))
     } catch (error) {
       setError(error instanceof Error ? error.message : "The export could not start.")
     } finally {
@@ -85,17 +85,17 @@ export default function ExportPanel({
     }
   }
 
-  const heading = preview ? "motion-preview-heading" : "export-heading"
+  const heading = useId()
 
   return (
     <section aria-labelledby={heading} className="space-y-3 border-t pt-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h4 id={heading} className="text-sm font-semibold">{preview ? "Motion preview" : "Export"}</h4>
+        <h4 id={heading} className="text-sm font-semibold">{label ?? (preview ? "Motion preview" : "Export")}</h4>
         <Button type="button" disabled={!enabled || starting || active} onClick={() => void handleExport()}>
-          {starting || active ? (preview ? "Rendering preview…" : "Exporting…") : (preview ? "Render preview" : "Export MP4")}
+          {starting || active ? (preview ? "Rendering preview…" : "Exporting…") : (label ?? (preview ? "Render preview" : "Export MP4"))}
         </Button>
       </div>
-      {mode && preview && <p className="text-xs text-muted-foreground">Up to {({ eco: 640, balanced: 1280, performance: 1920 })[mode]} px on the longest edge.</p>}
+      {mode && preview && !audioPreview && <p className="text-xs text-muted-foreground">Up to {({ eco: 640, balanced: 1280, performance: 1920 })[mode]} px on the longest edge.</p>}
       {active && <Button size="sm" variant="outline" type="button" disabled={cancelling || job?.stage === "Cancelling export"} onClick={() => void cancel()}>Cancel {preview ? "preview" : "export"}</Button>}
       {job && (
         <p role="status" className="text-sm text-muted-foreground">
@@ -105,12 +105,13 @@ export default function ExportPanel({
       {(error || job?.error) && <p role="alert" className="text-sm text-destructive">{error || job?.error}</p>}
       {job?.status === "succeeded" && (
         <>
-        <video
-          aria-label={preview ? "Motion preview video" : "Exported video"}
+        {audioPreview ? <audio controls preload="metadata" className="w-full" aria-label="Mixed audio preview"
+          src={exportVideoUrl(projectId, job.id)} /> : <video
+          aria-label={label ? label + " video" : preview ? "Motion preview video" : "Exported video"}
           className="w-full max-h-96 rounded-lg bg-black"
           controls playsInline preload="metadata"
           src={exportVideoUrl(projectId, job.id)}
-        />
+        />}
         <Button asChild variant="outline" size="sm"><a href={exportVideoUrl(projectId, job.id)} download={preview ? "reelio-preview.mp4" : "reelio-export.mp4"}>Download MP4</a></Button>
         </>
       )}

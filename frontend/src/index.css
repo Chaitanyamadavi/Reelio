@@ -217,3 +217,11 @@ input[type="range"] { accent-color: var(--primary); }
 .skill-video-start img { display: block; max-height: 100%; height: 100%; width: 100%; object-fit: contain; }
 .skill-video-start span { position: absolute; right: .6rem; bottom: .6rem; display: grid; place-items: center; width: 2rem; height: 2rem; color: white; background: #111d; border: 1px solid #fff4; border-radius: 999px; }
 .skill-video-start:hover span { background: #635bff; }
+
+.audio-form { display: grid; gap: .55rem; font-size: .83rem; margin-top: .45rem; }
+.audio-field { display: grid; gap: .25rem; }
+.audio-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.audio-track-name { padding: .2rem .55rem; font-size: .75rem; text-align: left; overflow-wrap: anywhere; }
+.track-audio[aria-pressed="true"] { outline: 1px solid #74dfc0; z-index: 1; }
+.audio-wave { display: flex; align-items: center; justify-content: space-between; height: 3rem; padding: .2rem; background: var(--secondary); border-radius: .3rem; }
+.audio-wave i { min-width: 1px; flex: 1; background: #74dfc0; opacity: .85; }

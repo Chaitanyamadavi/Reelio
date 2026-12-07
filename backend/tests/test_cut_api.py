@@ -353,3 +353,52 @@ def test_source_proxy_uses_asset_and_reuses_output_after_edits(
     cached = client.post(proxy_path, json={"revision": 1, "mode": "eco"}).json()
     assert cached["id"] == job["id"] and len(rendered) == 1
     assert client.get(root + "/exports").status_code == 404
+
+
+def test_audio_preview_keeps_mix_and_skips_motion_and_can_cancel(
+    editing_client, monkeypatch
+):
+    client, root, asset = editing_client
+    first = client.post(
+        root + "/timeline/edits", json={"revision": 0, "edit": add(asset)}
+    )
+    assert first.status_code == 200
+    skill = client.post(
+        root + "/skills/cinematic-intro",
+        json={
+            "revision": 1,
+            "title": "Opening",
+            "audio": {"sound_effects": True},
+        },
+    )
+    assert skill.status_code == 200
+    timeline = client.get(root + "/timeline/state").json()["timeline"]
+    assert (
+        timeline["motion"]
+        and timeline["audio"]["tracks"][0]["clips"][0]["sound"] == "whoosh"
+    )
+    started, finish = Event(), Event()
+
+    def render(plan, _, output, executable):
+        assert plan.audio.tracks and plan.motion is None and not plan.text
+        assert plan.resolution.width == 160
+        started.set()
+        assert finish.wait(timeout=4)
+        output.write_bytes(b"preview")
+
+    monkeypatch.setattr("reelio_render.jobs.render_mp4", render)
+    response = client.post(root + "/audio/preview", json={"revision": 2})
+    job = response.json()
+    assert response.status_code == 202 and job["audio_preview"] and job["preview"]
+    path = root + "/exports/" + job["id"]
+    try:
+        assert started.wait(timeout=2)
+        assert client.post(path + "/cancel").status_code == 200
+    finally:
+        finish.set()
+    assert wait_for_export(client, path)["status"] == "cancelled"
+    assert client.get(path + "/video").status_code == 409
+    undone = client.post(root + "/timeline/undo", json={"revision": 2}).json()[
+        "timeline"
+    ]
+    assert "audio" not in undone and "motion" not in undone

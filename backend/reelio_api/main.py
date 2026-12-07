@@ -8,6 +8,8 @@ from pydantic import BaseModel
 
 from reelio_core.errors import ProjectError
 
+from .audio import catalog as audio_catalog
+from .audio import router as audio_router
 from .editing import get_export_jobs
 from .editing import router as editing_router
 from .motion import catalog as motion_catalog
@@ -29,6 +31,8 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Reelio API", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.include_router(router)
 app.include_router(editing_router)
+app.include_router(audio_router)
+app.include_router(audio_catalog)
 app.include_router(skills_router)
 app.include_router(typography_router)
 app.include_router(typography_catalog)

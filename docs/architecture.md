@@ -235,6 +235,45 @@ reports preparation, frame rendering, and final encoding progress.
 Intermediate assets and frame sequences live in the export job's
 temporary directory. Rendering failures never publish a partial MP4.
 
+## Audio Engine
+
+`Timeline.audio` is an optional schema v1 extension. Legacy documents omit
+the field and retain the original export audio path. The mix stores
+independent role-based tracks, source settings and a ducking route alongside
+picture, caption and motion edits. The store validates the entire timeline
+and commits each revision atomically. Undo and redo restore the whole mix,
+including effects added by a skill.
+
+Audio clips have integer-microsecond source and placement times, with an
+optional loop duration and phase. Splitting preserves loop phase, gain
+automation and outer fades. Clips on the same track are exclusive. Clips
+on different tracks can overlap. Attached sound follows picture time.
+Detachment copies the source range and placement to an independent clip
+and suppresses embedded audio for that picture clip. Further picture edits
+leave detached placements at their absolute timestamps. A picture split
+inherits suppression on both halves. Picture deletion can leave an
+independent audio tail, which exports over black. Captions keep their
+existing picture/source timing.
+
+Analysis uses FFmpeg's first audio stream, decoded as bounded 8 kHz mono
+PCM to temporary storage. It measures 20 ms RMS and peaks, emits a
+192-bin maximum amplitude envelope and estimates beats from recurring
+onsets. Results are kept in a bounded process cache keyed by source path,
+file size and modification time. The audio analyzer shares the heavy-work
+slot with transcription, silence detection and exports.
+
+Export uses the existing revision snapshot, scheduling, process control
+and motion reuse. Source audio remains sample-aligned with the picture
+segments. Independent inputs are decoded once to 48 kHz stereo float PCM.
+Per-clip processing applies enhancement, automation and fades before
+placement into sparse track files. For looping, bounded streaming repeats
+the trimmed PCM with the stored phase and applies fades over the whole
+placement. The final FFmpeg graph applies track gain, sidechains music from
+the selected dialogue input, mixes active tracks and limits peaks before a
+single AAC encode. Audio uses the existing disk, RAM and cancellation
+checks, and introduces no Chromium workers. Audio previews share the
+queue and drop picture effects, captions and transitions before rendering.
+
 ## Rendering and distribution
 
 At submission, the renderer validates an immutable timeline revision

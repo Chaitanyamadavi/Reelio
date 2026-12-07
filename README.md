@@ -1,7 +1,7 @@
 # Reelio
 
 Reelio is a local-first video production platform. Create and reopen local projects, import media, edit the shared timeline,
-transcribe speech, animate graphics, and export a styled MP4 from the React app or a local MCP client.
+transcribe speech, animate graphics, mix audio, and export a styled MP4 from the React app or a local MCP client.
 
 ## Prerequisites
 
@@ -96,8 +96,8 @@ number. If another client has changed the timeline, reload it before
 retrying.
 
 Open **Export** and choose **Export MP4** to render the current revision.
-Reelio shows progress, offers cancellation and plays the output when ready. Export supports video clips
-with known duration on the first track. Other tracks must be empty.
+Reelio shows progress, offers cancellation and plays the output when ready. Picture export uses video clips with known duration on the first picture track.
+Use the Audio Inspector for independent audio tracks.
 The exporter fills gaps with black video and silence, preserves the first
 audio stream when present, and produces H.264 video with stereo AAC.
 Clip and gap boundaries round to the nearest output frame.
@@ -257,6 +257,73 @@ or running a commercial deployment. Reelio accepts only structured
 parameters for its built-in compositions and does not accept user
 composition code. [Remotion terms](https://www.remotion.dev/docs/terms) ·
 [Remotion license FAQ](https://www.remotion.dev/docs/license/faq).
+
+## Audio Engine
+
+Open **Audio** in the editor. Import music or narration, choose it in the Audio
+Library, and place it on a new or existing dialogue, music, voiceover or effects
+track. Click a track name for gain, mute and solo. Click a clip to move, trim, split,
+delete, loop, fade or automate it. Gain automation uses one `seconds, dB` pair per
+line, relative to clip start. **Preview mix** renders a small, revision-pinned
+preview without loading the motion renderer. The live picture monitor plays
+embedded source audio. Use the mixed preview to hear independent tracks and processing.
+
+- **Detach selected video audio** creates an independently editable dialogue
+  clip and mutes the matching picture clip's embedded track. Attached audio follows
+  picture trims, splits, moves and deletions. Detached audio stays at its own
+  timeline position. Both halves of a split picture clip retain source suppression.
+  Use **Restore source audio** to explicitly re-enable that picture clip.
+- **Apply dialogue preset** enables loudness normalization, compression and basic
+  noise reduction. **Auto-duck under source dialogue** applies the defaults for
+  the first music track. Advanced settings select either embedded audio or a
+  dialogue or voiceover track as the key and set threshold, ratio, attack and release.
+- **Sync effects to motion and cuts** places accents at motion starts and transitions
+  using minimum spacing and overlap rules. The included Whoosh, Impact, Pop, Click,
+  Rise, Transition and Notification are original waveforms synthesized from code
+  under the repository's [Apache-2.0 license](LICENSE).
+- **Load source waveform** generates a compact peak envelope. The local signal
+  analyzer also returns periodic beat candidates, transients, peaks, quiet
+  intervals and signal activity. Interpret activity as dialogue when analyzing
+  an isolated dialogue source. The detector uses signal level and periodicity,
+  so overlapping music and speech need separate sources for reliable interpretation.
+
+In the AI Director, **Audio options** adds opt-in smoothing for Clean Cut and
+dialogue enhancement for Podcast Polish. Podcast Polish can duck optional imported
+music. Cinematic Intro and Product Showcase support synchronized effects and
+optional music with fades. Caption Studio keeps its source timing and the existing mix.
+
+### Audio analysis and MCP
+
+`GET /api/projects/{id}/audio/analysis/{asset_id}` accepts `kind`, `offset`
+and `limit`. Analysis timestamps are source-relative integer microseconds.
+`POST /api/projects/{id}/audio/edits` takes `revision` and one typed `edit`.
+`POST /api/projects/{id}/audio/preview` uses the export status and cancellation routes.
+
+| Task | MCP tools |
+| --- | --- |
+| Read the mix and analyze sources | `get_audio_mix`, `get_audio_analysis`, `detect_beats`, `detect_silence` |
+| Place or edit clips | `add_audio_clip`, `edit_audio_clip`, `delete_audio_clip`, `edit_audio_timeline` |
+| Shape and automate a mix | `set_track_volume`, `apply_audio_fade`, `normalize_audio`, `configure_audio_ducking` |
+| Add sound design | `list_sound_effects`, `add_sound_effect`, `apply_sound_design` |
+
+### Demonstration
+
+The demo uses synthetic Flite narration and an original procedural music bed.
+It creates a loadable project with captions, motion, a transition, music, ducking
+and sound effects. FFmpeg needs libflite for the demo's source generation.
+
+```sh
+uv run --directory backend --locked python -m reelio_render.audio_demo prepare
+uv run --directory backend --locked python -m reelio_render.audio_demo baseline
+uv run --directory backend --locked python -m reelio_render.audio_demo mix
+uv run --directory backend --locked python -m reelio_render.audio_demo unducked
+uv run --directory backend --locked python -m reelio_render.audio_demo dialogue
+uv run --directory backend --locked python -m reelio_render.audio_demo verify
+```
+
+Use `--without-motion` on each render and verification command to isolate audio
+overhead from Chromium. Outputs live in `artifacts/audio-demo`. Set `REELIO_PROJECTS_DIR` to
+`artifacts/audio-demo/projects` when starting the local editor to open the demo.
 
 ## Project API
 

@@ -19,6 +19,21 @@ from reelio_mcp.client import loopback_origin
 
 BACKEND = Path(__file__).resolve().parents[1]
 TOOL_NAMES = {
+    "get_audio_mix",
+    "get_audio_analysis",
+    "detect_beats",
+    "detect_silence",
+    "edit_audio_timeline",
+    "add_audio_clip",
+    "edit_audio_clip",
+    "delete_audio_clip",
+    "set_track_volume",
+    "apply_audio_fade",
+    "normalize_audio",
+    "configure_audio_ducking",
+    "list_sound_effects",
+    "add_sound_effect",
+    "apply_sound_design",
     "list_projects",
     "create_project",
     "get_project",
@@ -203,6 +218,32 @@ def test_stdio_discovery_projects_and_input_validation(local_api):
                 loaded["assets"] == []
                 and loaded["settings"]["resolution"]["width"] == 1920
             )
+            effect = await call(
+                session,
+                "add_sound_effect",
+                project_id=identifier,
+                revision=0,
+                sound="pop",
+                start_us=500_000,
+            )
+            assert effect["revision"] == 1 and effect["clip_count"] == 1
+            mix = await call(session, "get_audio_mix", project_id=identifier)
+            track = await call(
+                session,
+                "get_audio_mix",
+                project_id=identifier,
+                track_id=mix["tracks"][0]["id"],
+            )
+            clip_id = track["clips"][0]["id"]
+            faded = await call(
+                session,
+                "apply_audio_fade",
+                project_id=identifier,
+                revision=1,
+                clip_id=clip_id,
+                fade_out_us=40_000,
+            )
+            assert faded["revision"] == 2
             await fails(
                 session,
                 "import_media",

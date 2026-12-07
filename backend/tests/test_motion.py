@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from reelio_core.audio import AddAudio, SourceSettings, apply_audio
+from reelio_core.audio_models import Enhancement
 from reelio_core.cut import MoveClip, apply_cut
 from reelio_core.errors import EditConflict, InvalidEdit, UnsupportedExport
 from reelio_core.models import (
@@ -267,6 +269,29 @@ def test_combined_render_preserves_caption_timing_audio_and_resolution(
         style=TextStyle(font_size=104, y=85),
     )
     project = replace(project, add_text(project, label))
+    project = replace(
+        project,
+        apply_audio(
+            project,
+            SourceSettings(
+                operation="source_settings",
+                enhancement=Enhancement(denoise=True),
+            ),
+        ),
+    )
+    project = replace(
+        project,
+        apply_audio(
+            project,
+            AddAudio(
+                operation="add_clip",
+                role="effects",
+                sound="click",
+                start_us=1_400_000,
+                gain_db=-18,
+            ),
+        ),
+    )
     original = {path: path.read_bytes() for path in (left, right)}
     output_asset_paths = {a.id: left, b.id: right}
     reported = []
