@@ -44,14 +44,54 @@ function verify(manifest) {
   return frameCount
 }
 
+async function renderLayer(layer, serveUrl, browser, total, completed) {
+  const { manifest, folder, frameCount } = layer
+  const inputProps = { manifest }
+  const composition = await selectComposition({ serveUrl, id: "ReelioMotion", inputProps, puppeteerInstance: browser, logLevel: "error" })
+  const frames = []
+  const windowForFrame = new Map()
+  for (const [index, window] of manifest.windows.entries()) {
+    await mkdir(join(folder, "motion-frames-" + index))
+    for (let frame = window.start; frame < window.end; frame++) {
+      frames.push(frame)
+      windowForFrame.set(frame, index)
+    }
+  }
+  let progress = Promise.resolve()
+  await renderFrames({
+    serveUrl, inputProps, composition, frames, concurrency, puppeteerInstance: browser,
+    logLevel: "error", outputDir: null, imageFormat: "png", muted: true,
+    timeoutInMilliseconds: 30_000,
+    onStart: () => {},
+    onFrameUpdate: (count) => {
+      if (count % 8 === 0 || count === frameCount) {
+        progress = progress.then(() => status({ stage: "frames", progress: (completed + count) / total }))
+      }
+    },
+    onFrameBuffer: async (buffer, frame) => {
+      const index = windowForFrame.get(frame)
+      if (index === undefined) throw new Error("Renderer returned an unrequested frame.")
+      const local = frame - manifest.windows[index].start
+      await writeFile(join(folder, "motion-frames-" + index, "frame-" + String(local).padStart(6, "0") + ".png"), buffer, { flag: "wx" })
+    },
+  })
+  await progress
+}
+
 let browser
 let stage = "bundle"
 try {
   if (!process.argv[2] || !browserExecutable || !Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4) {
     throw new Error("Invalid renderer launch configuration.")
   }
-  const manifest = JSON.parse(await readFile(join(work, "motion.json"), "utf8"))
-  const frameCount = verify(manifest)
+  const folders = process.argv[5] === "depth" ? [work, join(work, "behind")] : [work]
+  const layers = await Promise.all(folders.map(async (folder) => {
+    const manifest = JSON.parse(await readFile(join(folder, "motion.json"), "utf8"))
+    return { folder, manifest, frameCount: verify(manifest) }
+  }))
+  const total = layers.reduce((sum, layer) => sum + layer.frameCount, 0)
+  const pixels = layers.reduce((sum, layer) => sum + layer.frameCount * layer.manifest.width * layer.manifest.height, 0)
+  if (total > 6000 || pixels > 8_000_000_000) throw new Error("Combined depth layers exceed the frame budget.")
   await status({ stage: "bundling", progress: 0 })
   const serveUrl = await bundle({
     entryPoint: fileURLToPath(new URL("./src/composition.tsx", import.meta.url)),
@@ -65,37 +105,12 @@ try {
     browserExecutable, logLevel: "error", chromeMode: "chrome-for-testing",
     chromiumOptions: { disableWebSecurity: false, enableMultiProcessOnLinux: true, flags: { "disable-gpu": true } },
   })
-  const inputProps = { manifest }
-  const composition = await selectComposition({ serveUrl, id: "ReelioMotion", inputProps, puppeteerInstance: browser, logLevel: "error" })
-  const frames = []
-  const windowForFrame = new Map()
-  for (const [index, window] of manifest.windows.entries()) {
-    await mkdir(join(work, "motion-frames-" + index))
-    for (let frame = window.start; frame < window.end; frame++) {
-      frames.push(frame)
-      windowForFrame.set(frame, index)
-    }
-  }
   stage = "frames"
-  let progress = Promise.resolve()
-  await renderFrames({
-    serveUrl, inputProps, composition, frames, concurrency, puppeteerInstance: browser,
-    logLevel: "error", outputDir: null, imageFormat: "png", muted: true,
-    timeoutInMilliseconds: 30_000,
-    onStart: () => {},
-    onFrameUpdate: (count) => {
-      if (count % 8 === 0 || count === frameCount) {
-        progress = progress.then(() => status({ stage: "frames", progress: count / frameCount }))
-      }
-    },
-    onFrameBuffer: async (buffer, frame) => {
-      const index = windowForFrame.get(frame)
-      if (index === undefined) throw new Error("Renderer returned an unrequested frame.")
-      const local = frame - manifest.windows[index].start
-      await writeFile(join(work, "motion-frames-" + index, "frame-" + String(local).padStart(6, "0") + ".png"), buffer, { flag: "wx" })
-    },
-  })
-  await progress
+  let completed = 0
+  for (const layer of layers) {
+    await renderLayer(layer, serveUrl, browser, total, completed)
+    completed += layer.frameCount
+  }
   await status({ stage: "complete", progress: 1 })
 } catch (error) {
   console.error(error instanceof Error ? error.stack : String(error))

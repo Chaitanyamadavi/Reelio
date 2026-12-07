@@ -32,6 +32,7 @@ class ExportStatus(BaseModel):
     progress: int = 0
     preview: bool = False
     audio_preview: bool = False
+    visual_baseline: bool = False
     mode: Mode = "eco"
     source_asset_id: UUID | None = None
 
@@ -54,6 +55,7 @@ class ExportJobs:
         *,
         preview: bool = False,
         audio_preview: bool = False,
+        visual_baseline: bool = False,
         mode: Mode = "eco",
         source_asset_id: UUID | None = None,
     ) -> ExportStatus:
@@ -62,6 +64,13 @@ class ExportJobs:
             snapshot.settings.resolution, snapshot.timeline.output_aspect_ratio
         )
         preview_resolution = None
+        if visual_baseline:
+            snapshot = snapshot.model_copy(
+                update={
+                    "timeline": snapshot.timeline.model_copy(update={"visual": None})
+                }
+            )
+
         if source_asset_id is not None:
             source = next(
                 (asset for asset in snapshot.assets if asset.id == source_asset_id),
@@ -93,6 +102,7 @@ class ExportJobs:
                     "text": (),
                     "transitions": (),
                     "camera": (),
+                    "visual": None,
                     "output_aspect_ratio": None,
                 }
             )
@@ -125,6 +135,7 @@ class ExportJobs:
                         cached.project_id == project_id
                         and cached.preview
                         and cached.audio_preview == audio_preview
+                        and cached.visual_baseline == visual_baseline
                         and cached.mode == mode
                         and cached.status == "succeeded"
                         and cached.source_asset_id == source_asset_id
@@ -143,6 +154,7 @@ class ExportJobs:
                 revision=revision,
                 preview=preview,
                 audio_preview=audio_preview,
+                visual_baseline=visual_baseline,
                 mode=mode,
                 source_asset_id=source_asset_id,
             )
@@ -282,16 +294,30 @@ class ExportJobs:
             control.progress = progress
             control.check()
             control.hardware = job.mode == "performance" and self._hardware_available()
+            optional = (
+                {"visual_dir": store.visual_directory(job.project_id)}
+                if plan.visual
+                else {}
+            )
             try:
-                if plan.motion is not None:
-                    render_mp4(plan, resolve, output, self.ffmpeg, progress=progress)
+                if plan.motion is not None or plan.behind_motion is not None:
+                    render_mp4(
+                        plan,
+                        resolve,
+                        output,
+                        self.ffmpeg,
+                        progress=progress,
+                        **optional,
+                    )
                 else:
-                    render_mp4(plan, resolve, output, self.ffmpeg)
+                    render_mp4(plan, resolve, output, self.ffmpeg, **optional)
             except HardwareEncodingFailed:
                 control.hardware = False
                 self._nvenc = False
                 progress("Retrying with software encoding", 0)
-                render_mp4(plan, resolve, output, self.ffmpeg, progress=progress)
+                render_mp4(
+                    plan, resolve, output, self.ffmpeg, progress=progress, **optional
+                )
         except RenderCancelled:
             status = "cancelled"
         except (RenderFailed, ProjectError) as error:

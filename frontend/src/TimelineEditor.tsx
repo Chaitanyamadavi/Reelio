@@ -1,3 +1,5 @@
+import VisualEditor from "@/VisualEditor"
+import { nameOf } from "@/lib/visual"
 import { useEffect, useState, type FormEvent, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { Redo2, Undo2 } from "lucide-react"
@@ -81,6 +83,8 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
   const [showExport, setShowExport] = useState(false)
   const [mode, setMode] = useState<"eco" | "balanced" | "performance">("eco")
   const [cameraOpen, setCameraOpen] = useState(false)
+  const [visualOpen, setVisualOpen] = useState(false)
+  const [visualEffect, setVisualEffect] = useState<string>()
   const [audioOpen, setAudioOpen] = useState(false)
   const [audioSelection, setAudioSelection] = useState<{ trackId: string; clipId?: string }>()
   const [motionOpen, setMotionOpen] = useState(false)
@@ -203,6 +207,22 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
         end: clip.timeline_start_us + end - clip.source_start_us, label: effect.tracking ? "Subject tracking" : "Camera",
         id: effect.id, elementId: clip.id }] : []
     }) },
+    { name: "Visual", style: "visual", blocks: clips.flatMap((clip) => {
+      const visual = state?.timeline.visual
+      if (!visual) return []
+      const effects = visual.effects.filter((effect) => effect.clip_id === clip.id).flatMap((effect) => {
+        const start = Math.max(clip.source_start_us, effect.start_us)
+        const end = Math.min(clip.source_end_us, effect.end_us)
+        return start < end ? [{ start: clip.timeline_start_us + start - clip.source_start_us,
+          end: clip.timeline_start_us + end - clip.source_start_us,
+          label: nameOf(effect.kind), id: effect.id, elementId: clip.id }] : []
+      })
+      if (effects.length) return effects
+      const mask = visual.masks.some((item) => item.clip_id === clip.id)
+      const grade = visual.grades.some((item) => item.clip_id === clip.id || item.clip_id == null)
+      return mask || grade ? [{ start: clip.timeline_start_us, end: endTime(clip),
+        label: mask ? "Subject mask" : "Colour grade", id: clip.id, elementId: clip.id }] : []
+    }) },
     { name: "Motion graphics", style: "motion", blocks: (state?.timeline.motion ?? []).map((item) => ({
       start: item.start_us, end: item.end_us, label: item.properties.text || item.kind.replaceAll("_", " "), id: item.id, elementId: item.id,
     })) },
@@ -239,6 +259,12 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
       <details className="space-y-4 border-t pt-4" open={cameraOpen} onToggle={(event) => setCameraOpen(event.currentTarget.open)}>
         <summary className="cursor-pointer text-sm font-semibold">Camera</summary>
         {cameraOpen && state && <CameraEditor key={selectedId} project={project} state={state} selectedId={selectedId} mode={mode}
+          onEdited={(next) => setState((current) => !current || next.revision >= current.revision ? next : current)} />}
+      </details>
+      <details className="space-y-4 border-t pt-4" open={visualOpen} onToggle={(event) => setVisualOpen(event.currentTarget.open)}>
+        <summary className="cursor-pointer text-sm font-semibold">Visual</summary>
+        {visualOpen && state && <VisualEditor key={selectedId + ":" + visualEffect} project={project} state={state}
+          selectedId={selectedId} effectId={visualEffect} mode={mode}
           onEdited={(next) => setState((current) => !current || next.revision >= current.revision ? next : current)} />}
       </details>
       <details className="space-y-4 border-t pt-4" open={audioOpen} onToggle={(event) => setAudioOpen(event.currentTarget.open)}>
@@ -321,7 +347,7 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
               <i className="track-playhead" style={{ left: Math.min(time / timelineSpan, 1) * 100 + "%" }} />
             </div>
           </div>)}
-          {overlays.filter(({ style, blocks }) => style !== "camera" || blocks.length).map(({ name, style, blocks }) => <div className="timeline-row" key={name}><span>{name}</span>
+          {overlays.filter(({ style, blocks }) => (style !== "camera" && style !== "visual") || blocks.length).map(({ name, style, blocks }) => <div className="timeline-row" key={name}><span>{name}</span>
             <div className="track-blocks">{blocks.map(({ start, end, label, id, elementId }) => <button type="button" className={`overlay-block track-${style}`} key={id} title={label}
               style={{ left: start / timelineSpan * 100 + "%", width: (end - start) / timelineSpan * 100 + "%" }} onClick={() => {
                 setPlaying(false)
@@ -336,6 +362,11 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
                   setSelectedId(elementId)
                   setSelectedOverlay(null)
                   setCameraOpen(true)
+                } else if (style === "visual") {
+                  setSelectedId(elementId)
+                  setSelectedOverlay(null)
+                  setVisualEffect(id)
+                  setVisualOpen(true)
                 } else if (style === "caption" || style === "motion") {
                   setSelectedId("")
                   setSelectedOverlay({ id: elementId, type: style })

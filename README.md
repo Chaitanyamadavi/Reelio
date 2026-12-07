@@ -712,3 +712,148 @@ export. Camera added 0.46 s to the full paired render in this run.
 The complete suite passed with 86 backend, 13 frontend and 5 Remotion
 tests. ESLint, Ruff lint and formatting, both TypeScript checks and both
 production builds passed.
+
+## Visual Engine
+
+Open **Inspector → Visual** and select a picture clip. Apply an original colour
+preset or use **Auto colour correct** to sample exposure, contrast, the colour
+distribution and clipping. The automatic operation applies one conservative
+correction per clip. **Manual colour controls** let you refine the result.
+Enable **Grade entire project** to add a shared grade before each clip's own
+grade. Import a 3D `.cube` LUT with 2–33 grid points, bounded SDR values and
+up to 3 MiB of text, and set its strength. **Compare before and after** renders
+the same timeline revision with and without Visual Engine processing.
+
+Apply a timed effect with an intensity and layer order. Enter optional
+keyframes as one `offset seconds, intensity` pair per line. The clock is
+relative to the effect's source start. Open **Subject mask and background**
+for rectangle, ellipse or local person masks, feathering, expansion,
+contraction and mask preview. Use a mask to blur or replace the background
+with a solid colour or an imported still. **Graphic depth** can place selected
+typography or motion graphics behind the mask.
+
+The AI Director's **Apply visual treatment** is opt-in. Clean Cut can
+automatically balance colour, Caption Studio applies a soft treatment,
+Podcast Polish uses a portrait look, Cinematic Intro adds a film grade,
+grain, glow and vignette, and Product Showcase applies a consistent product
+grade. MCP skill options accept an explicit mask for background blur and
+an explicit text or motion ID for depth. The default skill paths use their
+existing behavior.
+
+### Optional person model
+
+Manual geometry uses NumPy from the camera or visual extra. For person
+segmentation, install the visual extra to add Google's LiteRT CPU runtime.
+The MediaPipe Selfie Segmenter landscape weights are 250,177 bytes under
+Apache-2.0. Inference uses one CPU thread and 256 × 144 RGB input. Mask
+analysis permits up to 480 samples per request with a 256, 384 or 512
+pixel longest edge by render mode. Regular colour correction and effects
+use the base installation.
+[Google model card and license](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20MediaPipe%20Selfie%20Segmentation.pdf)
+
+```sh
+uv sync --project backend --locked --extra camera --extra visual
+UV_NO_SYNC=1 uv run --directory backend --locked python -m reelio_render.visual_model --allow-download
+UV_NO_SYNC=1 npm run dev
+```
+
+Run the model installation command only after approving the download. It
+verifies the pinned SHA-256 and exact size. The editor and MCP use local
+weights and send no footage to a model provider. You can also supply the
+same pinned file through `REELIO_SEGMENTATION_MODEL`. Choose a CPU-compatible
+platform supported by the optional LiteRT wheel.
+
+The Visual Engine works in display-referred SDR and exports 8-bit H.264.
+Exposure is a bounded SDR curve. Grades and LUTs are creative controls,
+with no calibrated monitor, HDR tone mapping, wide-gamut colour management
+or log-input conversion. Person masks target prominent people, with
+limited reliability for small subjects, occlusion, fast motion and fine
+edges. Mask samples hold between analysis timestamps. Low-confidence runs
+hold at most two previous samples, then retain the picture and occlude
+behind graphics or report an export failure as configured. A configured
+mask follows the source crop and assumes the same upright, square-pixel
+source geometry as the Camera Engine. During an existing transition the
+transition artwork composites ahead of the depth layer.
+
+### Visual API and MCP
+
+| Task | MCP tools |
+| --- | --- |
+| Inspect and grade | `analyze_visuals`, `auto_color_correct`, `list_color_presets`, `apply_color_grade` |
+| Import and apply LUTs | `import_lut`, `apply_lut` |
+| Manage timed effects | `add_visual_effect`, `edit_visual_effect`, `delete_visual_effect` |
+| Apply visual recipes | `list_visual_presets`, `apply_visual_preset` |
+| Generate and manage masks | `segment_subject`, `get_segmentation_status`, `cancel_segmentation`, `configure_mask` |
+| Composite and preview | `replace_background`, `set_element_depth`, `preview_visual` |
+
+Use `POST /api/projects/{id}/visual/edits` with the expected revision for
+timeline mutations. Segmentation status includes progress, cache reuse and
+low-confidence sample counts. The editor can fetch a sampled mask preview.
+MCP tools return numeric summaries and job status.
+
+### Visual demos
+
+Prepare the [Camera demonstrations](#camera-demonstrations) first so the
+authorized talking-head excerpt and the combined project are available.
+
+```sh
+uv run --directory backend --locked --extra visual python -m reelio_render.visual_demo prepare
+uv run --directory backend --locked --extra visual python -m reelio_render.visual_demo segment
+for demo in grade-before grade effects depth background product combined-before combined; do
+  uv run --directory backend --locked --extra visual python -m reelio_render.visual_demo "$demo"
+done
+uv run --directory backend --locked --extra visual python -m reelio_render.visual_demo verify
+```
+
+Use `prepare --manual` for the two mask demos with geometric mattes. The
+script produces revisioned projects, MP4s and representative frames under
+`artifacts/visual-demo`. Point `REELIO_PROJECTS_DIR` at an individual variant's
+`projects` directory to open it in the editor.
+
+### Phase 8 verification
+
+One Eco benchmark on the Ryzen 5 5600H used FFmpeg 6.1.1, Chromium,
+software video encoding and Python 3.12. CPU percentages are relative
+to one logical core. Peak RSS is GNU `time`'s peak for an individual
+process. Wall times include startup and, where applicable, motion
+compilation.
+
+| Workload | Wall time | CPU | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Eight-second ordinary picture baseline | 1.50 s | 99% | 76 MiB |
+| Cinematic grade | 2.39 s | 101% | 79 MiB |
+| Vignette, grain and letterbox | 1.85 s | 101% | 79 MiB |
+| Geometric background blur | 2.23 s | 138% | 84 MiB |
+| Geometric mask generation | 0.28 s | 396% | 48 MiB |
+| Geometric mask cache hit | 0.20 s | 99% | 34 MiB |
+| Person segmentation, cold, 40 samples | 1.03 s | 172% | 61 MiB |
+| Person segmentation, cached, 40 samples | 0.19 s | 95% | 34 MiB |
+| Person-masked vertical depth export, cached | 3.14 s | 100% | 85 MiB |
+| Person-masked background blur export, cold | 3.11 s | 127% | 85 MiB |
+| Six-engine demo with Visual disabled | 23.53 s | 128% | 440 MiB |
+| Six-engine demo with Visual enabled | 24.64 s | 131% | 448 MiB |
+
+All demo exports decoded successfully at 24 fps. The vertical export was
+360 × 640, and the others were 640 × 360. The six-engine demo contained
+240 video frames over 10 seconds, and its decoded audio matched the
+baseline byte for byte. The colour and effect comparisons also preserved
+decoded audio. All source media hashes matched before and after export.
+The person model was tested on the authorized eight-second NASA
+talking-head excerpt with LiteRT 2.4.1. Two of 40 sampled masks triggered
+the low-confidence policy. At the inspected midpoint, the model classified
+all 11 selected foreground points and all 11 selected background points
+correctly. The median intersection-over-union between adjacent thresholded
+mattes was 0.939, with a minimum of 0.298. This sample describes one clip
+and includes sharp changes in the matte. The rendered background and
+depth demos preserve the speaker, with soft edges and some uncertainty
+around the handheld radio. Both exports retained 192 frames and their
+decoded audio matched the Camera Engine baselines.
+
+A separate depth check kept a Remotion layer on each side of the subject
+in one browser session. Its 240 video timestamps were contiguous and its
+decoded audio matched the six-engine export. A short export also checked
+an imported 3D LUT, the full picture effect set and still-image replacement.
+
+The complete suite passed with 94 backend, 14 frontend and 5 Remotion
+tests. ESLint, Ruff, both TypeScript checks and both production builds
+passed.

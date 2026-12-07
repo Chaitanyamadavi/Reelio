@@ -226,3 +226,4 @@ input[type="range"] { accent-color: var(--primary); }
 .audio-wave { display: flex; align-items: center; justify-content: space-between; height: 3rem; padding: .2rem; background: var(--secondary); border-radius: .3rem; }
 .audio-wave i { min-width: 1px; flex: 1; background: #74dfc0; opacity: .85; }
 .track-camera { background: #3c435f; }
+.track-visual { background: #394269; color: #e9eeff; border-color: #6979b8; }

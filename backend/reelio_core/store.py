@@ -189,7 +189,9 @@ class ProjectStore:
             raise EditConflict("The timeline changed. Reload it before trying again.")
 
     def _owned_directory(
-        self, project_id: UUID, name: Literal["media", "exports", "transcripts"]
+        self,
+        project_id: UUID,
+        name: Literal["media", "exports", "transcripts", "visual"],
     ) -> Path:
         directory = self._project_directory(project_id) / name
         if (
@@ -207,6 +209,9 @@ class ProjectStore:
         if path.is_symlink() or not path.is_file():
             raise InvalidMedia("An imported source file is missing or unavailable.")
         return path
+
+    def visual_directory(self, project_id: UUID) -> Path:
+        return self._owned_directory(project_id, "visual")
 
     def transcripts_directory(self, project_id: UUID) -> Path:
         return self._owned_directory(project_id, "transcripts")

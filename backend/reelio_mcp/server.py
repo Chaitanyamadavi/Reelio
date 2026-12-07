@@ -17,6 +17,7 @@ from reelio_api.skills import (
     SkillCameraOptions,
     SkillRequest,
     SkillResult,
+    SkillVisualOptions,
 )
 from reelio_core.cut import (
     AddClip,
@@ -66,6 +67,7 @@ from reelio_transcribe.models import Device, Language, ModelName, TranscriptPage
 from .audio import register_audio_tools
 from .camera import register_camera_tools
 from .client import PROJECTS_PATH, ReelioClient, loopback_origin
+from .visual import register_visual_tools
 
 Offset = Annotated[int, Field(strict=True, ge=0, le=1_000_000)]
 PageSize = Annotated[int, Field(strict=True, ge=1, le=100)]
@@ -581,6 +583,7 @@ def create_server(api_url: str, media_roots: tuple[Path, ...] = ()) -> FastMCP:
         allow_download: bool = False,
         audio: SkillAudioOptions | None = None,
         camera: SkillCameraOptions | None = None,
+        visual: SkillVisualOptions | None = None,
     ) -> SkillResult:
         """Apply one undoable recipe. For Caption Studio or Podcast Polish, omit transcript_id to queue local transcription. Poll get_transcription_status then call again with its transcript_id and original revision. Ask before allowing a first model download."""
         body = SkillRequest(
@@ -593,6 +596,7 @@ def create_server(api_url: str, media_roots: tuple[Path, ...] = ()) -> FastMCP:
             allow_download=allow_download,
             audio=audio,
             camera=camera,
+            visual=visual,
         )
         return await _api(ctx).request(
             SkillResult,
@@ -977,4 +981,5 @@ def create_server(api_url: str, media_roots: tuple[Path, ...] = ()) -> FastMCP:
 
     register_audio_tools(server, _api)
     register_camera_tools(server, _api)
+    register_visual_tools(server, _api)
     return server

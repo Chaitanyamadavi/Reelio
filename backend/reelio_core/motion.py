@@ -13,6 +13,7 @@ from .motion_models import (
     Transform,
     Transition,
 )
+from .visual import retain_visual
 
 PresetName = Literal[
     "cinematic_title",
@@ -92,6 +93,12 @@ class MotionReceipt(BaseModel):
 
 def _validate(project: Project, **changes) -> Timeline:
     try:
+        if "motion" in changes:
+            changes["visual"] = retain_visual(
+                project.timeline,
+                (clip for track in project.timeline.tracks for clip in track.clips),
+                motion=changes["motion"],
+            )
         timeline = Timeline.model_validate({**dict(project.timeline), **changes})
         Project.model_validate({**dict(project), "timeline": timeline})
         return timeline

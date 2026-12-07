@@ -21,6 +21,9 @@ from .projects import handle_project_error, router
 from .skills import router as skills_router
 from .typography import catalog as typography_catalog
 from .typography import router as typography_router
+from .visual import catalog as visual_catalog
+from .visual import router as visual_router
+from .visual import segmenter
 
 
 @asynccontextmanager
@@ -29,6 +32,7 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         await to_thread.run_sync(tracker.shutdown)
+        await to_thread.run_sync(segmenter.shutdown)
         await to_thread.run_sync(get_export_jobs().shutdown)
 
 
@@ -39,6 +43,8 @@ app.include_router(audio_router)
 app.include_router(audio_catalog)
 app.include_router(camera_router)
 app.include_router(camera_catalog)
+app.include_router(visual_router)
+app.include_router(visual_catalog)
 app.include_router(skills_router)
 app.include_router(typography_router)
 app.include_router(typography_catalog)
