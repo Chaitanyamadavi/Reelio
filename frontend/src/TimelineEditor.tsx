@@ -3,6 +3,7 @@ import { createPortal } from "react-dom"
 import { Redo2, Undo2 } from "lucide-react"
 import ProgramPreview from "@/ProgramPreview"
 import SkillPanel from "@/SkillPanel"
+import CameraEditor from "@/CameraEditor"
 import AudioEditor from "@/AudioEditor"
 import { audioLength } from "@/lib/audio"
 import ExportPanel from "@/ExportPanel"
@@ -79,6 +80,7 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
   const [panel, setPanel] = useState<"director" | "inspector">("director")
   const [showExport, setShowExport] = useState(false)
   const [mode, setMode] = useState<"eco" | "balanced" | "performance">("eco")
+  const [cameraOpen, setCameraOpen] = useState(false)
   const [audioOpen, setAudioOpen] = useState(false)
   const [audioSelection, setAudioSelection] = useState<{ trackId: string; clipId?: string }>()
   const [motionOpen, setMotionOpen] = useState(false)
@@ -192,6 +194,15 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
           end: clip.timeline_start_us + end - clip.source_start_us, label, id: text.id + clip.id, elementId: text.id }] : []
       })
     }) },
+    { name: "Camera", style: "camera", blocks: (state?.timeline.camera ?? []).flatMap((effect) => {
+      const clip = clips.find((item) => item.id === effect.clip_id)
+      if (!clip) return []
+      const start = Math.max(clip.source_start_us, effect.start_us)
+      const end = Math.min(clip.source_end_us, effect.end_us)
+      return start < end ? [{ start: clip.timeline_start_us + start - clip.source_start_us,
+        end: clip.timeline_start_us + end - clip.source_start_us, label: effect.tracking ? "Subject tracking" : "Camera",
+        id: effect.id, elementId: clip.id }] : []
+    }) },
     { name: "Motion graphics", style: "motion", blocks: (state?.timeline.motion ?? []).map((item) => ({
       start: item.start_us, end: item.end_us, label: item.properties.text || item.kind.replaceAll("_", " "), id: item.id, elementId: item.id,
     })) },
@@ -207,6 +218,7 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
         <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setTypographyOpen(true) }}>Captions</Button>
         <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setMotionOpen(true) }}>Motion</Button>
         <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setAudioOpen(true) }}>Audio</Button>
+        <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setCameraOpen(true) }}>Camera</Button>
       </nav>
       {library}
       {addMedia}
@@ -224,6 +236,11 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
       <div hidden={panel !== "director"}><SkillPanel project={project} state={state} onEdited={() => setAttempt((current) => current + 1)} /></div>
       <div hidden={panel !== "inspector"} className="inspector-content">
         {selected && state && <ClipControls key={`${selected.id}:${state.revision}`} clip={selected} busy={busy} submit={(action) => void submit(action)} />}
+      <details className="space-y-4 border-t pt-4" open={cameraOpen} onToggle={(event) => setCameraOpen(event.currentTarget.open)}>
+        <summary className="cursor-pointer text-sm font-semibold">Camera</summary>
+        {cameraOpen && state && <CameraEditor key={selectedId} project={project} state={state} selectedId={selectedId} mode={mode}
+          onEdited={(next) => setState((current) => !current || next.revision >= current.revision ? next : current)} />}
+      </details>
       <details className="space-y-4 border-t pt-4" open={audioOpen} onToggle={(event) => setAudioOpen(event.currentTarget.open)}>
         <summary className="cursor-pointer text-sm font-semibold">Audio</summary>
         {audioOpen && state && <AudioEditor project={project} state={state} time={time} mode={mode}
@@ -304,7 +321,7 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
               <i className="track-playhead" style={{ left: Math.min(time / timelineSpan, 1) * 100 + "%" }} />
             </div>
           </div>)}
-          {overlays.map(({ name, style, blocks }) => <div className="timeline-row" key={name}><span>{name}</span>
+          {overlays.filter(({ style, blocks }) => style !== "camera" || blocks.length).map(({ name, style, blocks }) => <div className="timeline-row" key={name}><span>{name}</span>
             <div className="track-blocks">{blocks.map(({ start, end, label, id, elementId }) => <button type="button" className={`overlay-block track-${style}`} key={id} title={label}
               style={{ left: start / timelineSpan * 100 + "%", width: (end - start) / timelineSpan * 100 + "%" }} onClick={() => {
                 setPlaying(false)
@@ -315,6 +332,10 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
                   setAudioSelection(undefined)
                   setAudioOpen(true)
                   setSelectedOverlay(null)
+                } else if (style === "camera") {
+                  setSelectedId(elementId)
+                  setSelectedOverlay(null)
+                  setCameraOpen(true)
                 } else if (style === "caption" || style === "motion") {
                   setSelectedId("")
                   setSelectedOverlay({ id: elementId, type: style })

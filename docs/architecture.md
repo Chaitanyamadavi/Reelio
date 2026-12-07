@@ -281,6 +281,48 @@ The [Phase 6 verification in the README](../README.md#phase-6-verification)
 records measured synchronization, ducking, media integrity and Eco render
 costs for the synthetic demo.
 
+## Camera Engine
+
+Camera effects and the optional output aspect are schema v1 timeline fields.
+Older projects omit both fields. Each effect has a unique ID and a target
+picture clip, a base transform, normalized source crop and anchor, optional
+tracking settings, and up to 96 eased keyframes. Its window uses integer
+source microseconds. Trimming and moving retain the trajectory in source time.
+Splits and Clean Cut derive independent clip effects from the same trajectory.
+Deleting the clip removes its effect. Placing the same asset again starts a
+separate clip with its own framing. Camera edits share the timeline revision,
+atomic persistence and undo/redo transaction with every other engine.
+
+The output aspect determines the project's effective render dimensions.
+Source regions and subject boxes use normalized source coordinates.
+FFmpeg samples the trajectory on the normalized picture frame clock,
+clamps each crop to the source and applies a safe inner crop after rotation.
+It writes dense filter expressions to the existing job's temporary directory.
+Remotion transition plates sample the reframed first and last clip frames.
+Motion windows composite on top next, then ASS captions. The isolated audio
+graph retains the original sample clock. Mixed RGB and RGBA transition plates
+are normalized to one format without resetting their overlay frame clocks.
+Camera transforms use the existing picture preparation and slot. The regular
+preview renders the selected revision at reduced dimensions. Audio-only
+preview and source proxy generation omit camera operations.
+
+Tracking uses the shared heavy-work slot with one active job. Eco, Balanced
+and Performance downscale the analysis to a longest edge of 384, 480 and 640
+pixels respectively. Sampling accepts 100 ms to 2 s intervals, with an upper
+bound of 480 frames per request. FFmpeg decodes grayscale samples to temporary
+storage. OpenCV uses one worker thread in that slot. Detection associates
+nearby boxes, rejects low confidence results and builds an editable trajectory
+with smoothing and a velocity limit. Selected-region tracking uses a luminance
+template. Results live in a 16-entry process cache keyed by source identity and
+analysis settings. A restart clears the cache and keeps saved camera edits.
+Analysis supports progress, cancellation and temp-file cleanup.
+
+Camera audio accents reuse source-relative Audio Engine beat, transient and
+activity timestamps. The edit maps them to the target clip's source window,
+filters them by a confidence threshold and minimum spacing, and emits ordinary
+editable keyframes. The optional camera algorithms avoid GPU and external
+inference dependencies.
+
 ## Rendering and distribution
 
 At submission, the renderer validates an immutable timeline revision

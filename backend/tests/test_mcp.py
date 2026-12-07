@@ -19,6 +19,22 @@ from reelio_mcp.client import loopback_origin
 
 BACKEND = Path(__file__).resolve().parents[1]
 TOOL_NAMES = {
+    "analyze_subjects",
+    "get_tracking_data",
+    "cancel_subject_analysis",
+    "track_subject",
+    "get_camera_effects",
+    "set_camera_transform",
+    "add_camera_keyframes",
+    "edit_camera_keyframes",
+    "delete_camera_effect",
+    "apply_camera_movement",
+    "apply_camera_preset",
+    "list_camera_presets",
+    "auto_reframe",
+    "set_output_aspect_ratio",
+    "apply_beat_synced_camera",
+    "preview_camera",
     "get_audio_mix",
     "get_audio_analysis",
     "detect_beats",
@@ -244,6 +260,18 @@ def test_stdio_discovery_projects_and_input_validation(local_api):
                 fade_out_us=40_000,
             )
             assert faded["revision"] == 2
+            presets = await call(session, "list_camera_presets")
+            assert len(presets["result"]) == 7
+            aspect = await call(
+                session,
+                "set_output_aspect_ratio",
+                project_id=identifier,
+                revision=2,
+                aspect="9:16",
+            )
+            assert aspect["revision"] == 3 and aspect["output_aspect_ratio"] == "9:16"
+            camera = await call(session, "get_camera_effects", project_id=identifier)
+            assert camera["effects"] == [] and camera["revision"] == 3
             await fails(
                 session,
                 "import_media",
@@ -473,10 +501,31 @@ def test_stdio_end_to_end_export_resumes_after_client_disconnect(
                 source_end_us=750_000,
             )
             assert trimmed["revision"] == 2
-            export = await call(
-                session, "export_video", project_id=identifier, revision=2
+            camera = await call(
+                session,
+                "apply_camera_movement",
+                project_id=identifier,
+                revision=2,
+                action={
+                    "operation": "movement",
+                    "clip_id": clip_id,
+                    "primitive": "punch-in",
+                },
             )
-            assert export["status"] == "queued" and export["revision"] == 2
+            assert camera["revision"] == 3
+            first_page = await call(
+                session,
+                "get_camera_effects",
+                project_id=identifier,
+                clip_id=clip_id,
+                limit=1,
+            )
+            assert first_page["effects"][0]["start_us"] == 150_000
+            assert len(first_page["keyframes"]) == 1 and first_page["next_offset"] == 1
+            export = await call(
+                session, "export_video", project_id=identifier, revision=3
+            )
+            assert export["status"] == "queued" and export["revision"] == 3
 
         async with (
             connect(local_api) as resumed,
@@ -486,7 +535,7 @@ def test_stdio_end_to_end_export_resumes_after_client_disconnect(
                 resumed, "get_project", project_id=identifier, include_assets=True
             )
             assert (
-                reopened["revision"] == 2 and reopened["assets"][0]["id"] == asset["id"]
+                reopened["revision"] == 3 and reopened["assets"][0]["id"] == asset["id"]
             )
             deadline = monotonic() + 8
             while True:

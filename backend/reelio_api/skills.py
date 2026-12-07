@@ -4,7 +4,7 @@ import subprocess
 from fractions import Fraction
 from threading import Event
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
@@ -23,17 +23,20 @@ from reelio_core.audio_models import (
     Ducking,
     Enhancement,
 )
+from reelio_core.camera import output_resolution
+from reelio_core.camera_models import CameraEffect, TrackingSettings, Unit
 from reelio_core.cut import AddClip, DeleteClip, apply_cut_batch, clip_end
 from reelio_core.errors import EditConflict, InvalidEdit
 from reelio_core.models import Colour, Project, Timeline
 from reelio_core.motion import PRESETS, add_motion, make_preset
-from reelio_core.motion_models import MotionProperties, MotionText, Transform
+from reelio_core.motion_models import Keyframe, MotionProperties, MotionText, Transform
 from reelio_core.resources import heavy_work
 from reelio_core.typography import caption_style, generate_captions
 from reelio_render.control import RenderControl
 from reelio_transcribe.jobs import TranscriptionStatus
 from reelio_transcribe.models import TranscriptionOptions
 
+from .camera import PresetOptions, preset_timeline
 from .editing import RevisionRequest
 from .projects import Store
 from .typography import Jobs
@@ -62,8 +65,16 @@ class SkillAudioOptions(BaseModel):
     sound_effects: bool = True
 
 
+class SkillCameraOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    intensity: Unit = 0.3
+    tracking: TrackingSettings | None = None
+
+
 class SkillRequest(RevisionRequest):
     audio: SkillAudioOptions | None = None
+    camera: SkillCameraOptions | None = None
     asset_id: UUID | None = None
     image_id: UUID | None = None
     transcript_id: UUID | None = None
@@ -210,7 +221,17 @@ def clean_cut(project: Project, store: Store) -> Timeline:
             )
         )
         cursor += end - start
-    return apply_cut_batch(project, tuple(edits))
+    cleaned = apply_cut_batch(project, tuple(edits))
+    original = next((item for item in timeline.camera if item.clip_id == clip.id), None)
+    if original:
+        inherited = tuple(
+            original.model_copy(update={"clip_id": updated.id, "id": uuid4()})
+            for updated in cleaned.tracks[0].clips
+        )
+        cleaned = Timeline.model_validate(
+            {**dict(cleaned), "camera": (*cleaned.camera, *inherited)}
+        )
+    return cleaned
 
 
 def skill_audio(
@@ -335,7 +356,9 @@ def apply_skill(
         props = PRESETS[preset][4].model_copy(
             update={"text": title or "Podcast", "accent": body.accent}
         )
-        resolution = project.settings.resolution
+        resolution = output_resolution(
+            project.settings.resolution, timeline.output_aspect_ratio
+        )
         if resolution.height > resolution.width:
             portrait_font_size = {
                 "cinematic-intro": 34,
@@ -356,6 +379,20 @@ def apply_skill(
                 properties=MotionProperties(image_asset_id=image.id),
                 transform=Transform(x=28, width=44, height=58),
             )
+            if body.camera:
+                logo = logo.model_copy(
+                    update={
+                        "keyframes": (
+                            Keyframe(property="scale", offset_us=0, value=1),
+                            Keyframe(
+                                property="scale",
+                                offset_us=end - start,
+                                value=1 + body.camera.intensity * 0.16,
+                                easing="ease_in_out",
+                            ),
+                        )
+                    }
+                )
             timeline = add_motion(source, logo)
             source = source.model_copy(update={"timeline": timeline})
             props = props.model_copy(update={"subtitle": ""})
@@ -377,6 +414,47 @@ def apply_skill(
             raise InvalidEdit(
                 "The skill's audio settings exceed the project limits."
             ) from error
+    if body.camera:
+        source = project.model_copy(update={"timeline": timeline})
+        if skill in ("clean-cut", "caption-studio"):
+            current = {item.clip_id for item in timeline.camera}
+            framing = tuple(
+                CameraEffect(
+                    clip_id=clip.id,
+                    start_us=clip.source_start_us,
+                    end_us=clip.source_end_us,
+                    framing="fit",
+                    safe_margin=0.15,
+                )
+                for clip in timeline.tracks[0].clips
+                if clip.id not in current and assets[clip.asset_id].kind == "video"
+            )
+            timeline = Timeline.model_validate(
+                {**dict(timeline), "camera": (*timeline.camera, *framing)}
+            )
+        else:
+            preset = {
+                "podcast-polish": "dynamic-podcast",
+                "cinematic-intro": "cinematic-push-in",
+                "product-showcase": "product-focus",
+            }[skill]
+            try:
+                timeline = preset_timeline(
+                    source,
+                    first.id,
+                    PresetOptions(
+                        preset=preset,
+                        intensity=body.camera.intensity,
+                        tracking=body.camera.tracking,
+                    ),
+                    store.media_path(project_id, first.asset_id)
+                    if skill == "podcast-polish"
+                    else None,
+                )
+            except ValueError as error:
+                raise InvalidEdit(
+                    "The skill camera settings exceed the project limits."
+                ) from error
     state = store.edit_timeline(project_id, body.revision, lambda _project: timeline)
     return SkillResult(
         revision=state.revision,

@@ -143,12 +143,15 @@ def _replace_tracks(timeline: Timeline, *changed: Track) -> Timeline:
     tracks = tuple(replacements.pop(track.id, track) for track in timeline.tracks)
     tracks += tuple(replacements.values())
     mix = timeline.audio
+    ids = {clip.id for track in tracks for clip in track.clips}
     if mix and mix.detached:
-        ids = {clip.id for track in tracks for clip in track.clips}
         mix = mix.model_copy(
             update={"detached": tuple(item for item in mix.detached if item in ids)}
         )
-    return Timeline.model_validate({**dict(timeline), "tracks": tracks, "audio": mix})
+    camera = tuple(item for item in timeline.camera if item.clip_id in ids)
+    return Timeline.model_validate(
+        {**dict(timeline), "tracks": tracks, "audio": mix, "camera": camera}
+    )
 
 
 def _with_clips(track: Track, clips: tuple[Clip, ...]) -> Track:
@@ -240,6 +243,13 @@ def _split_clip(project: Project, operation: SplitClip) -> Timeline:
             {**dict(timeline.audio), "detached": (*timeline.audio.detached, right.id)}
         )
         updated = Timeline.model_validate({**dict(updated), "audio": mix})
+    if effect := next(
+        (item for item in timeline.camera if item.clip_id == clip.id), None
+    ):
+        inherited = effect.model_copy(update={"id": uuid4(), "clip_id": right.id})
+        updated = Timeline.model_validate(
+            {**dict(updated), "camera": (*updated.camera, inherited)}
+        )
     return updated
 
 

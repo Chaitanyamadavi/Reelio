@@ -12,6 +12,8 @@ from typing import BinaryIO
 from uuid import UUID
 
 from reelio_core.audio_models import AudioMix
+from reelio_core.camera import output_resolution
+from reelio_core.camera_models import CameraEffect
 from reelio_core.cut import clip_duration, clip_end, ordered_clips, validate_no_overlaps
 from reelio_core.errors import InvalidEdit, UnsupportedExport
 from reelio_core.models import MediaAsset, Project, Resolution
@@ -20,6 +22,7 @@ from reelio_core.typography import TextOccurrence, resolve_text
 
 from .audio import RATE as AUDIO_RATE
 from .audio import mix_graph, prepare_audio
+from .camera import camera_filters
 from .control import PROFILES, render_control
 from .errors import HardwareEncodingFailed, RenderFailed
 from .motion import MotionManifest, ReportProgress, plan_motion, render_motion
@@ -37,6 +40,7 @@ class Segment:
     source_start_us: int = 0
     source_duration_us: int = 0
     clip_id: UUID | None = None
+    camera: CameraEffect | None = None
 
     @property
     def frames(self) -> int:
@@ -61,7 +65,7 @@ def _seconds(microseconds: int) -> str:
     return f"{microseconds // 1_000_000}.{microseconds % 1_000_000:06d}"
 
 
-def build_plan(project: Project) -> RenderPlan:
+def build_plan(project: Project, *, resolution: Resolution | None = None) -> RenderPlan:
     tracks = project.timeline.tracks
     mix = project.timeline.audio
     audio_end = (
@@ -82,7 +86,17 @@ def build_plan(project: Project) -> RenderPlan:
     except InvalidEdit as error:
         raise UnsupportedExport(str(error)) from error
 
-    resolution = project.settings.resolution
+    resolution = resolution or output_resolution(
+        project.settings.resolution, project.timeline.output_aspect_ratio
+    )
+    if resolution != project.settings.resolution:
+        project = project.model_copy(
+            update={
+                "settings": project.settings.model_copy(
+                    update={"resolution": resolution}
+                )
+            }
+        )
     width, height = resolution.width, resolution.height
     if (
         width % 2
@@ -108,6 +122,7 @@ def build_plan(project: Project) -> RenderPlan:
         )
 
     assets = {asset.id: asset for asset in project.assets}
+    cameras = {item.clip_id: item for item in project.timeline.camera}
     segments = []
     clip_starts = {}
     cursor = 0
@@ -127,7 +142,13 @@ def build_plan(project: Project) -> RenderPlan:
             segments.append(Segment(cursor, start))
         segments.append(
             Segment(
-                start, end, asset, clip.source_start_us, clip_duration(clip), clip.id
+                start,
+                end,
+                asset,
+                clip.source_start_us,
+                clip_duration(clip),
+                clip.id,
+                cameras.get(clip.id),
             )
         )
         clip_starts[clip.id] = start
@@ -329,6 +350,25 @@ def _render_segment(
         f"force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,"
         f"tpad=stop_mode=clone:stop={segment.frames},trim=end_frame={segment.frames}"
     )
+    filter_options = ["-vf", video_filters]
+    if segment.camera:
+        source_size = segment.asset.resolution if segment.asset else None
+        reframed = camera_filters(
+            segment.camera,
+            width,
+            height,
+            plan.rate,
+            segment.source_start_us,
+            source_size.width / source_size.height if source_size else width / height,
+        )
+        video_filters = (
+            f"{video_trim}fps=fps={rate}:start_time=0:eof_action=pass,{reframed},"
+            f"tpad=stop_mode=clone:stop={segment.frames},trim=end_frame={segment.frames}"
+        )
+        # Dense keyframe expressions can exceed the OS's per-argument limit.
+        script = video.with_suffix(".filters")
+        script.write_text(video_filters, encoding="ascii")
+        filter_options = ["-filter_script:v", str(script)]
     audio_filters = f"aresample={AUDIO_RATE}:async=1:first_pts=0,{audio_trim}apad,atrim=end_sample={samples}"
     if has_source and mix and mix.source_cut_fade_us:
         fade = min(
@@ -344,8 +384,7 @@ def _render_segment(
         "0:V:0",
         "-map_metadata",
         "-1",
-        "-vf",
-        video_filters,
+        *filter_options,
         *_encode_options(hardware_eligible=plan.motion is None and not plan.text),
         "-fps_mode",
         "passthrough",
@@ -488,13 +527,17 @@ def _picture_options(
             f"{plan.rate.numerator}/{plan.rate.denominator}",
             "-start_number",
             "0",
+            # Chromium may write an opaque frame as RGB amid RGBA frames. Keep
+            # the overlay clocks alive through the decoder's pixel-format change.
+            "-reinit_filter",
+            "0",
             "-threads",
             _threads(),
             "-i",
             str(work / f"motion-frames-{index}" / "frame-%06d.png"),
         ]
         graph += [
-            f"[{index + 2}:v]setpts=PTS+{window.start}[motion{index}]",
+            f"[{index + 2}:v]format=rgba,setpts=PTS+{window.start}[motion{index}]",
             f"[{source}][motion{index}]overlay=eof_action=pass:repeatlast=0[picture{index}]",
         ]
         source = f"picture{index}"

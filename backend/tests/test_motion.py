@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from reelio_core.audio import AddAudio, SourceSettings, apply_audio
 from reelio_core.audio_models import Enhancement
+from reelio_core.camera import movement, replace_camera
 from reelio_core.cut import MoveClip, apply_cut
 from reelio_core.errors import EditConflict, InvalidEdit, UnsupportedExport
 from reelio_core.models import (
@@ -41,6 +42,7 @@ from reelio_core.motion_models import (
 from reelio_core.probe import probe_media
 from reelio_core.store import ProjectStore
 from reelio_core.typography import add_text
+from reelio_render import ffmpeg as pipeline
 from reelio_render.ffmpeg import RenderFailed, build_plan, render_mp4
 
 RENDERER_PACKAGE = (
@@ -292,6 +294,51 @@ def test_combined_render_preserves_caption_timing_audio_and_resolution(
             ),
         ),
     )
+    project = replace(
+        project,
+        replace_camera(
+            project,
+            movement(project.timeline.tracks[0].clips[0], "slow-zoom"),
+        ),
+    )
+
+    def render_with_opaque_frame(manifest, work, deadline, progress):
+        render_motion(manifest, work, deadline, progress)
+        index = next(
+            number
+            for number, window in enumerate(manifest.windows)
+            if window.start <= 30 < window.end
+        )
+        frame = (
+            work
+            / f"motion-frames-{index}"
+            / (f"frame-{30 - manifest.windows[index].start:06d}.png")
+        )
+        opaque = work / "opaque.png"
+        subprocess.run(
+            [
+                ffmpeg,
+                "-v",
+                "error",
+                "-i",
+                str(frame),
+                "-pix_fmt",
+                "rgb24",
+                "-threads",
+                "1",
+                "-frames:v",
+                "1",
+                "-update",
+                "1",
+                str(opaque),
+            ],
+            check=True,
+            timeout=10,
+        )
+        opaque.replace(frame)
+
+    render_motion = pipeline.render_motion
+    monkeypatch.setattr(pipeline, "render_motion", render_with_opaque_frame)
     original = {path: path.read_bytes() for path in (left, right)}
     output_asset_paths = {a.id: left, b.id: right}
     reported = []
@@ -307,6 +354,23 @@ def test_combined_render_preserves_caption_timing_audio_and_resolution(
     assert (rendered.frame_rate.numerator, rendered.frame_rate.denominator) == (30, 1)
     assert rendered.duration_us == pytest.approx(2_000_000, abs=3000)
     assert rendered.video_codec == "h264" and rendered.audio_codec == "aac"
+    pts = subprocess.check_output(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-select_streams",
+            "v",
+            "-show_entries",
+            "packet=pts",
+            "-of",
+            "csv=p=0",
+            str(output),
+        ],
+        text=True,
+        timeout=10,
+    )
+    assert [int(line) for line in pts.splitlines()] == list(range(60))
     assert any(stage == "Rendering motion graphics" for stage, _value in reported)
     assert all(path.read_bytes() == data for path, data in original.items())
 

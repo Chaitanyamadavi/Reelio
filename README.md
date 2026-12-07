@@ -590,3 +590,125 @@ dev server contend for the same storage root. A safe automatic launcher would
 need a shared per-storage-root process lock, readiness verification and an
 API lifetime independent of individual MCP sessions. Start the shared API
 with the existing launcher for this release.
+
+## Camera Engine
+
+Open **Camera** in the editor and select a picture clip. **Set aspect only**
+sets the whole project's output shape to 16:9, 9:16, 1:1 or 4:5. **Auto reframe**
+also changes the selected clip's crop. Choose a center crop, fit with padding,
+a manual source region, face-aware framing or a tracked region. Use **Analyze
+subjects** to choose a face explicitly when several people are in the shot.
+With a single reliable subject, the editor can track and reframe in one action.
+If it can't pick a subject, it keeps a padded composition.
+
+The Inspector includes nine movements and seven parameterized presets: Clean
+Talking Head, Dynamic Podcast, Cinematic Push-In, Beat-Synced Montage, Vertical
+Shorts, Product Focus and Minimal Documentary. Each Camera lane entry can be
+edited or removed. Keyframe offsets are seconds from the camera effect's source
+start in the editor and integer microseconds in the API. The live monitor previews
+framing as you edit. Use **Preview camera** to check the FFmpeg composition with
+captions, motion and audio.
+
+In the AI Director, enable **Camera options** to preserve framing in Clean Cut,
+keep captions readable in Caption Studio, add restrained punch-ins to Podcast
+Polish, and apply smooth moves to Cinematic Intro or Product Showcase.
+Product Showcase also gives the selected still a gentle, editable push-in,
+with the product card composed independently. The skill options accept a
+prior subject analysis over MCP.
+
+### Local tracking
+
+Install the optional detector alongside Python 3.12. If you use additional
+Python extras, include them in the same command.
+
+```sh
+uv sync --project backend --locked --extra camera
+UV_NO_SYNC=1 npm run dev
+```
+
+Tracking runs locally on sampled, downscaled frames. The implementation uses
+OpenCV's bundled frontal-face Haar cascade and a template matcher for a
+user-selected region. The cascade carries an Intel BSD-style license in the
+model file. OpenCV 4.14.0.94 was verified with Python 3.12. OpenCV is optional
+for manual framing, camera edits and rendering. [OpenCV face model and license](https://raw.githubusercontent.com/opencv/opencv/4.x/data/haarcascades/haarcascade_frontalface_default.xml)
+
+Tracking confidence is a detector or match score. Profile faces, occlusion and
+large changes in appearance can cause tracking loss. The engine holds its
+last stable pose and eases toward a reacquired subject. For dialogue with
+multiple faces, select a subject or use stable framing. The detector tracks
+positions and has no speaker or identity recognition. Each clip holds one
+camera effect with up to 96 editable keyframes. The browser preview approximates
+FFmpeg framing and interpolation at pixel boundaries. Use the rendered preview
+when checking tight margins or rotation. Tracking and camera framing assume
+upright, square-pixel source geometry. Normalize sources with unusual display
+rotation or pixel-aspect metadata before precision reframing.
+
+### API and MCP
+
+Camera mutations use `POST /api/projects/{id}/camera/edits` with an expected
+revision and one typed edit. Tracking is a separate local job. Its result pages
+contain timestamps, boxes and scores. Camera previews share export status and
+cancellation. For MCP face- or subject-aware reframing, pass the analysis and
+subject selection to `auto_reframe` or `track_subject`. Calling `auto_reframe`
+without a selection gives a stable center crop in those modes.
+
+| Task | MCP tools |
+| --- | --- |
+| Analyze and choose a subject | `analyze_subjects`, `get_tracking_data`, `cancel_subject_analysis`, `track_subject` |
+| Set output dimensions and framing | `auto_reframe`, `set_output_aspect_ratio` |
+| Read and edit camera effects | `get_camera_effects`, `set_camera_transform`, `add_camera_keyframes`, `edit_camera_keyframes`, `delete_camera_effect` |
+| Apply automatic moves | `apply_camera_movement`, `apply_camera_preset`, `list_camera_presets`, `apply_beat_synced_camera` |
+| Render a preview | `preview_camera` |
+
+### Camera demonstrations
+
+Prepare the Audio Engine demo first. Provide an eight-second authorized local
+video excerpt for the vertical and talking-head examples. Verification used
+seconds 43–51 of the public-domain NASA Johnson *ARISS: Talking to Astronauts*
+video, downscaled to 640 × 360 at 24 fps.
+[Wikimedia Commons source and public-domain notice](https://commons.wikimedia.org/wiki/File:ARISS-_Talking_to_Astronauts.webm)
+
+```sh
+uv run --directory backend --locked python -m reelio_render.audio_demo prepare
+uv run --directory backend --locked --extra camera python -m reelio_render.camera_demo track --source /path/to/excerpt.mp4
+uv run --directory backend --locked --extra camera python -m reelio_render.camera_demo prepare --source /path/to/excerpt.mp4
+for example in vertical talking-head product baseline combined; do
+  uv run --directory backend --locked python -m reelio_render.camera_demo "$example"
+done
+uv run --directory backend --locked python -m reelio_render.camera_demo verify
+```
+
+The commands create loadable projects and MP4s under `artifacts/camera-demo`.
+The four example frame stills live with their MP4s. Point
+`REELIO_PROJECTS_DIR` to the absolute path of `artifacts/camera-demo/projects` to
+open them in the editor. Use a new `--destination` for a fresh camera demo run.
+
+### Phase 7 verification
+
+One Eco benchmark on the Ryzen 5 5600H used CPU encoding, FFmpeg 6.1.1,
+local Chromium and Python 3.12. GNU `time` reports process-tree CPU usage
+relative to one logical core and peak resident memory for an individual
+process. These single-run times include startup and motion compilation.
+
+| Workload | Wall time | CPU | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Eight-second face analysis at 300 ms intervals | 2.28 s | 169% | 169 MiB |
+| Tracked vertical export | 1.41 s | 99% | 78 MiB |
+| Talking-head punch-in export | 1.35 s | 101% | 76 MiB |
+| Product export with Remotion | 16.48 s | 144% | 468 MiB |
+| Combined baseline with camera disabled | 19.30 s | 128% | 580 MiB |
+| Combined with camera | 19.76 s | 127% | 472 MiB |
+
+The selected face appeared in 22 of 27 samples with a mean detector score
+of 0.888. A selected-region check found matches in all 10 samples of a
+three-second excerpt. The tracked output was 360 × 640 and the three other exports
+were 640 × 360. All were H.264/AAC at 24 fps, with aligned audio and video
+starts and exact durations of 8, 8, 6 and 10 seconds respectively. The
+combined export contained all 240 expected frames across its transition.
+Camera changed the combined picture hash and preserved the decoded audio
+SHA-256 exactly. All original project media hashes matched before and after
+export. Camera added 0.46 s to the full paired render in this run.
+
+The complete suite passed with 86 backend, 13 frontend and 5 Remotion
+tests. ESLint, Ruff lint and formatting, both TypeScript checks and both
+production builds passed.
