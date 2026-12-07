@@ -16,6 +16,7 @@ from .models import (
     Timeline,
     word_spans,
 )
+from .visual import retain_visual
 
 Preset = Literal[
     "minimal", "cinematic", "bold", "podcast", "keyword_highlight", "karaoke"
@@ -55,7 +56,14 @@ def caption_style(
 
 def _timeline(project: Project, elements: tuple[TextElement, ...]) -> Timeline:
     try:
-        timeline = Timeline.model_validate({**dict(project.timeline), "text": elements})
+        visual = retain_visual(
+            project.timeline,
+            (clip for track in project.timeline.tracks for clip in track.clips),
+            text=elements,
+        )
+        timeline = Timeline.model_validate(
+            {**dict(project.timeline), "text": elements, "visual": visual}
+        )
         Project.model_validate({**dict(project), "timeline": timeline})
     except ValidationError as error:
         raise InvalidEdit(

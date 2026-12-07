@@ -19,6 +19,24 @@ from reelio_mcp.client import loopback_origin
 
 BACKEND = Path(__file__).resolve().parents[1]
 TOOL_NAMES = {
+    "analyze_visuals",
+    "auto_color_correct",
+    "list_color_presets",
+    "apply_color_grade",
+    "import_lut",
+    "apply_lut",
+    "add_visual_effect",
+    "edit_visual_effect",
+    "delete_visual_effect",
+    "list_visual_presets",
+    "apply_visual_preset",
+    "segment_subject",
+    "get_segmentation_status",
+    "cancel_segmentation",
+    "configure_mask",
+    "replace_background",
+    "set_element_depth",
+    "preview_visual",
     "analyze_subjects",
     "get_tracking_data",
     "cancel_subject_analysis",
@@ -522,10 +540,22 @@ def test_stdio_end_to_end_export_resumes_after_client_disconnect(
             )
             assert first_page["effects"][0]["start_us"] == 150_000
             assert len(first_page["keyframes"]) == 1 and first_page["next_offset"] == 1
-            export = await call(
-                session, "export_video", project_id=identifier, revision=3
+            presets = await call(session, "list_color_presets")
+            assert len(presets["result"]) == 10
+            grade = await call(
+                session,
+                "apply_color_grade",
+                project_id=identifier,
+                revision=3,
+                clip_id=clip_id,
+                preset="cinematic",
+                intensity=0.6,
             )
-            assert export["status"] == "queued" and export["revision"] == 3
+            assert grade["revision"] == 4 and grade["grade_count"] == 1
+            export = await call(
+                session, "export_video", project_id=identifier, revision=4
+            )
+            assert export["status"] == "queued" and export["revision"] == 4
 
         async with (
             connect(local_api) as resumed,
@@ -535,7 +565,7 @@ def test_stdio_end_to_end_export_resumes_after_client_disconnect(
                 resumed, "get_project", project_id=identifier, include_assets=True
             )
             assert (
-                reopened["revision"] == 3 and reopened["assets"][0]["id"] == asset["id"]
+                reopened["revision"] == 4 and reopened["assets"][0]["id"] == asset["id"]
             )
             deadline = monotonic() + 8
             while True:

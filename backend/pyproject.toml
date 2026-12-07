@@ -16,6 +16,9 @@ transcription = ["faster-whisper>=1.2,<2", "numpy>=1.26,<3"]
 camera = [
     "opencv-python-headless>=4.12,<5",
 ]
+visual = [
+    "ai-edge-litert>=2,<3",
+]
 
 [dependency-groups]
 dev = [

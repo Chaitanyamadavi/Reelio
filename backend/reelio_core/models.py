@@ -19,6 +19,7 @@ from .schema import Colour as Colour
 from .schema import Duration as Duration
 from .schema import SchemaV1 as SchemaV1
 from .schema import Timestamp as Timestamp
+from .visual_models import VisualSettings
 
 PositiveInt = Annotated[int, Field(strict=True, gt=0, le=2**31 - 1)]
 Name = Annotated[
@@ -215,6 +216,9 @@ class Timeline(SchemaV1):
     output_aspect_ratio: Aspect | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    visual: VisualSettings | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     audio: AudioMix | None = Field(default=None, exclude_if=lambda value: value is None)
     motion: tuple[MotionElement, ...] = Field(
         default=(), max_length=64, exclude_if=lambda value: not value
@@ -253,6 +257,27 @@ class Timeline(SchemaV1):
             raise ValueError("Camera IDs must be unique with one effect per clip.")
         if not camera_targets.issubset({clip.id for clip in clips}):
             raise ValueError("Camera effects must reference an existing picture clip.")
+        if self.visual:
+            targets = {
+                item.clip_id
+                for item in (
+                    *self.visual.grades,
+                    *self.visual.effects,
+                    *self.visual.masks,
+                )
+            }
+            if not (targets - {None}).issubset({clip.id for clip in clips}):
+                raise ValueError("Visual edits must target existing picture clips.")
+            layers = {
+                "text": {item.id for item in self.text},
+                "motion": {item.id for item in self.motion},
+            }
+            if any(
+                item.element_id not in layers[item.kind] for item in self.visual.behind
+            ):
+                raise ValueError(
+                    "Depth assignments must reference an existing graphics element."
+                )
         self.transition_windows()
         return self
 
@@ -340,6 +365,24 @@ class Project(ProjectSummary):
                 or effect.end_us > asset.duration_us
             ):
                 raise ValueError("Camera effects must fit the video source.")
+        if self.timeline.visual:
+            visual = self.timeline.visual
+            for effect in (*visual.grades, *visual.effects, *visual.masks):
+                if effect.clip_id is None:
+                    continue
+                asset = assets[clips[effect.clip_id].asset_id]
+                if asset.kind != "video" or asset.duration_us is None:
+                    raise ValueError("Visual edits require video sources.")
+            for effect in visual.effects:
+                if effect.end_us > assets[clips[effect.clip_id].asset_id].duration_us:
+                    raise ValueError("Visual effect times must fit the source media.")
+            for mask in visual.masks:
+                if mask.background_asset_id:
+                    image = assets.get(mask.background_asset_id)
+                    if image is None or image.kind != "image":
+                        raise ValueError(
+                            "A replacement image must be an imported still."
+                        )
         if self.timeline.audio:
             for track in self.timeline.audio.tracks:
                 for clip in track.clips:

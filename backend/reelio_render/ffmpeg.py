@@ -3,7 +3,7 @@ import re
 import shutil
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,14 +19,22 @@ from reelio_core.errors import InvalidEdit, UnsupportedExport
 from reelio_core.models import MediaAsset, Project, Resolution
 from reelio_core.probe import IMAGE_FORMATS
 from reelio_core.typography import TextOccurrence, resolve_text
+from reelio_core.visual_models import VisualSettings
 
 from .audio import RATE as AUDIO_RATE
 from .audio import mix_graph, prepare_audio
 from .camera import camera_filters
 from .control import PROFILES, render_control
 from .errors import HardwareEncodingFailed, RenderFailed
-from .motion import MotionManifest, ReportProgress, plan_motion, render_motion
+from .motion import (
+    MotionManifest,
+    ReportProgress,
+    plan_motion,
+    render_depth_motion,
+    render_motion,
+)
 from .subtitles import ass_tick, build_ass
+from .visual import clip_visual_filters, render_clip_mask, restore_subject
 
 logger = logging.getLogger(__name__)
 MAX_DURATION_US = 2 * 60 * 60 * 1_000_000
@@ -55,6 +63,9 @@ class RenderPlan:
     text: tuple[TextOccurrence, ...] = ()
     motion: MotionManifest | None = None
     audio: AudioMix | None = None
+    visual: VisualSettings | None = None
+    behind_text: tuple[TextOccurrence, ...] = ()
+    behind_motion: MotionManifest | None = None
 
 
 def _round(value: Fraction) -> int:
@@ -166,10 +177,61 @@ def build_plan(project: Project, *, resolution: Resolution | None = None) -> Ren
     text = resolve_text(project.timeline)
     if any(ass_tick(item.end_us) <= ass_tick(item.start_us) for item in text):
         raise UnsupportedExport("A visible text interval is too short for ASS timing.")
+    visual = project.timeline.visual
+    behind_text = ()
+    behind_motion = None
+    depth = visual.behind if visual else ()
+    if depth:
+        text_ids = {item.element_id for item in depth if item.kind == "text"}
+        motion_ids = {item.element_id for item in depth if item.kind == "motion"}
+        behind_text = tuple(item for item in text if item.element_id in text_ids)
+        text = tuple(item for item in text if item.element_id not in text_ids)
+        if motion_ids:
+            original = project.timeline
+            background = project.model_copy(
+                update={
+                    "timeline": original.model_copy(
+                        update={
+                            "motion": tuple(
+                                item
+                                for item in original.motion
+                                if item.id in motion_ids
+                            ),
+                            "transitions": (),
+                        }
+                    )
+                }
+            )
+            behind_motion = plan_motion(
+                background, rate, end_frame, max(picture_end, audio_end), clip_starts
+            )
+            project = project.model_copy(
+                update={
+                    "timeline": original.model_copy(
+                        update={
+                            "motion": tuple(
+                                item
+                                for item in original.motion
+                                if item.id not in motion_ids
+                            ),
+                        }
+                    )
+                }
+            )
     motion = plan_motion(
         project, rate, end_frame, max(picture_end, audio_end), clip_starts
     )
-    return RenderPlan(resolution, rate, tuple(segments), text, motion, mix)
+    return RenderPlan(
+        resolution,
+        rate,
+        tuple(segments),
+        text,
+        motion,
+        mix,
+        visual,
+        behind_text,
+        behind_motion,
+    )
 
 
 def _run(
@@ -310,6 +372,8 @@ def _render_segment(
     executable: str,
     deadline: float,
     on_time: Callable[[int], None] | None,
+    visual_dir: Path | None = None,
+    mask_path: Path | None = None,
 ) -> None:
     width, height = plan.resolution.width, plan.resolution.height
     rate = f"{plan.rate.numerator}/{plan.rate.denominator}"
@@ -379,15 +443,51 @@ def _render_segment(
             audio_filters += (
                 f",afade=t=in:ns={fade},afade=t=out:ss={samples - fade}:ns={fade}"
             )
+    picture = "0:V:0"
+    work = None
+    if (
+        plan.visual
+        and segment.asset is not None
+        and (
+            any(item.clip_id in (None, segment.clip_id) for item in plan.visual.grades)
+            or any(
+                item.clip_id == segment.clip_id
+                for item in (*plan.visual.effects, *plan.visual.masks)
+            )
+        )
+    ):
+        work = video.parent
+        inputs, graph, label = clip_visual_filters(
+            plan,
+            segment,
+            video_filters,
+            visual_dir,
+            work,
+            mask_path,
+            media_path,
+            1 if has_source else 2,
+        )
+        args += inputs
+        script = video.with_suffix(".visual")
+        script.write_text(";".join(graph), encoding="ascii")
+        filter_options = [
+            "-filter_complex_threads",
+            "1",
+            "-filter_complex_script",
+            str(script),
+        ]
+        picture = f"[{label}]"
     args += [
         "-map",
-        "0:V:0",
+        picture,
         "-map_metadata",
         "-1",
         *filter_options,
         *_encode_options(hardware_eligible=plan.motion is None and not plan.text),
         "-fps_mode",
         "passthrough",
+        "-frames:v",
+        str(segment.frames),
         "-video_track_timescale",
         str(plan.rate.numerator),
         str(video),
@@ -406,7 +506,13 @@ def _render_segment(
     else:
         with media_path(segment.asset.id).open("rb") as source:
             _run(
-                executable, args, deadline, source, watch=video.parent, on_time=on_time
+                executable,
+                args,
+                deadline,
+                source,
+                cwd=work,
+                watch=video.parent,
+                on_time=on_time,
             )
     if audio.stat().st_size != samples * 4:
         raise RenderFailed("FFmpeg returned an incomplete audio segment.")
@@ -423,8 +529,10 @@ def _motion_assets(
     if motion is None:
         return
     assets = work / "motion-assets"
-    assets.mkdir()
+    assets.mkdir(exist_ok=True)
     for asset_id, filename in motion.images.items():
+        if (assets / filename).is_file():
+            continue
         with media_path(asset_id).open("rb") as source:
             _run(
                 executable,
@@ -497,13 +605,10 @@ def _picture_options(
     executable: str,
     deadline: float,
     progress: ReportProgress,
+    masks: Path | None = None,
 ) -> tuple[list[str], str, list[str], list[str]]:
-    motion = plan.motion
-    if plan.text:
-        (work / "captions.ass").write_text(
-            build_ass(plan.text, plan.resolution), encoding="utf-8"
-        )
-    if motion is None and not plan.text:
+    overlays = plan.motion or plan.text or plan.behind_text or plan.behind_motion
+    if not overlays:
         return [], "0:v:0", ["-c:v", "copy"], []
 
     encode = [
@@ -513,43 +618,93 @@ def _picture_options(
         "-pix_fmt",
         "yuv420p",
     ]
-    if motion is None:
-        return [], "[captioned]", encode, ["[0:v]ass=captions.ass[captioned]"]
-
-    _motion_assets(plan, work, media_path, executable, deadline)
-    render_motion(motion, work, deadline, progress)
-    inputs = []
-    graph = []
+    inputs, graph = [], []
+    next_input = 2
     source = "0:v"
-    for index, window in enumerate(motion.windows):
-        inputs += [
-            "-framerate",
-            f"{plan.rate.numerator}/{plan.rate.denominator}",
-            "-start_number",
-            "0",
-            # Chromium may write an opaque frame as RGB amid RGBA frames. Keep
-            # the overlay clocks alive through the decoder's pixel-format change.
-            "-reinit_filter",
-            "0",
-            "-threads",
-            _threads(),
-            "-i",
-            str(work / f"motion-frames-{index}" / "frame-%06d.png"),
-        ]
-        graph += [
-            f"[{index + 2}:v]format=rgba,setpts=PTS+{window.start}[motion{index}]",
-            f"[{source}][motion{index}]overlay=eof_action=pass:repeatlast=0[picture{index}]",
-        ]
-        source = f"picture{index}"
+    paired = plan.motion is not None and plan.behind_motion is not None
+    behind_folder = work / "behind"
+    if plan.behind_motion:
+        behind_folder.mkdir()
+    if paired:
+        _motion_assets(plan, work, media_path, executable, deadline)
+        _motion_assets(
+            replace(plan, motion=plan.behind_motion),
+            work,
+            media_path,
+            executable,
+            deadline,
+        )
+        render_depth_motion(plan.motion, plan.behind_motion, work, deadline, progress)
+
+    def overlay_motion(
+        manifest: MotionManifest | None, folder: Path, prefix: str, source: str
+    ) -> str:
+        nonlocal next_input
+        if manifest is None:
+            return source
+        if not paired:
+            _motion_assets(
+                replace(plan, motion=manifest), folder, media_path, executable, deadline
+            )
+            render_motion(manifest, folder, deadline, progress)
+        for index, window in enumerate(manifest.windows):
+            layer = f"{prefix}{index}"
+            inputs.extend(
+                (
+                    "-framerate",
+                    f"{plan.rate.numerator}/{plan.rate.denominator}",
+                    "-start_number",
+                    "0",
+                    # PNG opacity can change the decoder's pixel format midstream.
+                    "-reinit_filter",
+                    "0",
+                    "-threads",
+                    _threads(),
+                    "-i",
+                    str(folder / f"motion-frames-{index}" / "frame-%06d.png"),
+                )
+            )
+            graph.extend(
+                (
+                    f"[{next_input}:v]format=rgba,setpts=PTS+{window.start}[{layer}]",
+                    f"[{source}][{layer}]overlay=eof_action=pass:repeatlast=0[{layer}picture]",
+                )
+            )
+            source = f"{layer}picture"
+            next_input += 1
+        return source
+
+    if plan.behind_text or plan.behind_motion:
+        inputs.extend(("-f", "concat", "-safe", "1", "-threads", "1", "-i", str(masks)))
+        graph.extend(
+            (
+                f"[{next_input}:v]settb={plan.rate.denominator}/{plan.rate.numerator},setpts=N[subjectmatte]",
+                "[0:v]split[depthbase][depthsource]",
+            )
+        )
+        next_input += 1
+        source = "depthbase"
+        if plan.behind_motion:
+            source = overlay_motion(
+                plan.behind_motion, behind_folder, "behindmotion", source
+            )
+        if plan.behind_text:
+            (work / "behind.ass").write_text(
+                build_ass(plan.behind_text, plan.resolution), encoding="utf-8"
+            )
+            graph.append(f"[{source}]ass=behind.ass[behindtext]")
+            source = "behindtext"
+        restore_subject(graph, source, "depthsource", "subjectmatte", "depthpicture")
+        source = "depthpicture"
+
+    source = overlay_motion(plan.motion, work, "motion", source)
     if plan.text:
+        (work / "captions.ass").write_text(
+            build_ass(plan.text, plan.resolution), encoding="utf-8"
+        )
         graph.append(f"[{source}]ass=captions.ass[captioned]")
         source = "captioned"
-    return (
-        inputs,
-        f"[{source}]",
-        encode,
-        graph,
-    )
+    return inputs, f"[{source}]", encode, graph
 
 
 def render_mp4(
@@ -559,6 +714,7 @@ def render_mp4(
     executable: str = "ffmpeg",
     *,
     progress: ReportProgress | None = None,
+    visual_dir: Path | None = None,
 ) -> None:
     control = render_control.get()
     if control:
@@ -573,6 +729,8 @@ def render_mp4(
     with TemporaryDirectory(prefix=".render-", dir=output.parent) as directory:
         work = Path(directory)
         manifest = ["ffconcat version 1.0"]
+        mask_manifest = ["ffconcat version 1.0"]
+        depth = bool(plan.behind_text or plan.behind_motion)
         with (work / "audio.pcm").open("xb") as audio:
             for index, segment in enumerate(plan.segments):
                 if control:
@@ -592,6 +750,40 @@ def render_mp4(
                         round(35 * (index + fraction) / len(plan.segments)),
                     )
 
+                mask_path = None
+                if plan.visual:
+                    mask = next(
+                        (
+                            item
+                            for item in plan.visual.masks
+                            if item.clip_id == segment.clip_id
+                        ),
+                        None,
+                    )
+                    background = mask and (
+                        mask.background_color
+                        or mask.background_asset_id
+                        or any(
+                            item.clip_id == segment.clip_id
+                            and item.kind == "background-blur"
+                            for item in plan.visual.effects
+                        )
+                    )
+                    if depth or background:
+                        mask_path = work / f"mask-{index}.mkv"
+                        render_clip_mask(
+                            plan,
+                            segment,
+                            mask,
+                            media_path,
+                            mask_path,
+                            visual_dir,
+                            executable,
+                            deadline,
+                            lambda stage, _p: report(
+                                stage, round(35 * index / len(plan.segments))
+                            ),
+                        )
                 _render_segment(
                     plan,
                     segment,
@@ -601,6 +793,8 @@ def render_mp4(
                     executable,
                     deadline,
                     segment_progress if control else None,
+                    visual_dir,
+                    mask_path,
                 )
                 with pcm.open("rb") as samples:
                     shutil.copyfileobj(samples, audio)
@@ -608,6 +802,15 @@ def render_mp4(
                 end = _round(segment.end_frame * 1_000_000 / plan.rate)
                 start = _round(segment.start_frame * 1_000_000 / plan.rate)
                 manifest += [f"file {video.name}", f"duration {_seconds(end - start)}"]
+                if depth:
+                    mask_manifest += [
+                        f"file {mask_path.name}",
+                        f"duration {_seconds(end - start)}",
+                    ]
+        masks = None
+        if depth:
+            masks = work / "masks.ffconcat"
+            masks.write_text("\n".join(mask_manifest) + "\n", encoding="ascii")
         concat = work / "segments.ffconcat"
         concat.write_text("\n".join(manifest) + "\n", encoding="ascii")
         result = work / "result.mp4"
@@ -623,11 +826,11 @@ def render_mp4(
             )
 
         picture_input, picture_stream, video_options, graph = _picture_options(
-            plan, work, media_path, executable, deadline, report
+            plan, work, media_path, executable, deadline, report, masks
         )
         audio_input, audio_stream, audio_graph = [], "1:a:0", []
         if plan.audio:
-            first_audio = 2 + (len(plan.motion.windows) if plan.motion else 0)
+            first_audio = 2 + picture_input.count("-i")
             audio_input, audio_graph = mix_graph(
                 plan.audio, audio_tracks, first_audio, final_samples
             )

@@ -12,6 +12,7 @@ export default function SkillPanel({ project, state, onEdited }: {
   project: Project; state: TimelineState | null; onEdited: () => void
 }) {
   const [enhanceCamera, setEnhanceCamera] = useState(false)
+  const [enhanceVisual, setEnhanceVisual] = useState(false)
   const [enhanceAudio, setEnhanceAudio] = useState(false)
   const [music, setMusic] = useState("")
   const [skillId, setSkillId] = useState<(typeof recipes)[number]["id"]>("clean-cut")
@@ -69,7 +70,7 @@ export default function SkillPanel({ project, state, onEdited }: {
     const path = `/${project.id}/skills/${skillId}`
     const audio = canEnhanceAudio && (enhanceAudio || (canAddMusic && music))
       ? { music_asset_id: canAddMusic && music ? music : undefined, sound_effects: enhanceAudio } : undefined
-    const body = { revision: state.revision, title, accent, asset_id: asset || undefined, image_id: image || undefined, allow_download: allowDownload, audio, camera: enhanceCamera ? {} : undefined }
+    const body = { revision: state.revision, title, accent, asset_id: asset || undefined, image_id: image || undefined, allow_download: allowDownload, audio, camera: enhanceCamera ? {} : undefined, visual: enhanceVisual ? {} : undefined }
     function apply(transcript_id?: string) {
       return request<SkillResponse>(path, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -160,6 +161,8 @@ ${text}`)
       </details>}
       <label className="inline-option"><input type="checkbox" checked={enhanceCamera} disabled={running}
         onChange={(event) => setEnhanceCamera(event.target.checked)} /> {skillId === "clean-cut" || skillId === "caption-studio" ? "Keep camera framing stable" : "Add camera movement"}</label>
+      <label className="inline-option"><input type="checkbox" checked={enhanceVisual} disabled={running}
+        onChange={(event) => setEnhanceVisual(event.target.checked)} /> {skillId === "clean-cut" ? "Auto colour correct" : "Apply visual treatment"}</label>
       <Button onClick={() => void run()} disabled={!videos.length || running || (needsSingleClip && clips.length !== 1) || (needsTitle && !title.trim()) || (skillId === "product-showcase" && !image)}>{running ? "Applying skill…" : "Apply skill"}</Button>
       {!videos.length && <p>Add a video to the primary timeline to use this skill.</p>}
       {videos.length > 0 && needsSingleClip && clips.length !== 1 && <p>Choose this skill on a timeline with one video clip.</p>}

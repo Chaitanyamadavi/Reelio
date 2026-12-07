@@ -32,7 +32,10 @@ from reelio_core.motion import PRESETS, add_motion, make_preset
 from reelio_core.motion_models import Keyframe, MotionProperties, MotionText, Transform
 from reelio_core.resources import heavy_work
 from reelio_core.typography import caption_style, generate_captions
+from reelio_core.visual import copy_clip_visual, retain_visual
+from reelio_core.visual_models import ElementDepth, VisualMask
 from reelio_render.control import RenderControl
+from reelio_render.visual_analysis import sample_visuals
 from reelio_transcribe.jobs import TranscriptionStatus
 from reelio_transcribe.models import TranscriptionOptions
 
@@ -40,6 +43,14 @@ from .camera import PresetOptions, preset_timeline
 from .editing import RevisionRequest
 from .projects import Store
 from .typography import Jobs
+from .visual import (
+    DepthEdit,
+    PresetEdit,
+    edit_visual,
+    preset_settings,
+    settings_of,
+    visual_timeline,
+)
 
 router = APIRouter(prefix="/api/projects/{project_id}/skills", tags=["skills"])
 Skill = Literal[
@@ -72,9 +83,19 @@ class SkillCameraOptions(BaseModel):
     tracking: TrackingSettings | None = None
 
 
+class SkillVisualOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    intensity: Unit = 0.5
+    mask: VisualMask | None = None
+    background_blur: bool = False
+    behind: ElementDepth | None = None
+
+
 class SkillRequest(RevisionRequest):
     audio: SkillAudioOptions | None = None
     camera: SkillCameraOptions | None = None
+    visual: SkillVisualOptions | None = None
     asset_id: UUID | None = None
     image_id: UUID | None = None
     transcript_id: UUID | None = None
@@ -231,6 +252,13 @@ def clean_cut(project: Project, store: Store) -> Timeline:
         cleaned = Timeline.model_validate(
             {**dict(cleaned), "camera": (*cleaned.camera, *inherited)}
         )
+    if timeline.visual:
+        derived = tuple(item.id for item in cleaned.tracks[0].clips)
+        inherited = copy_clip_visual(timeline.visual, clip.id, derived)
+        settings = retain_visual(
+            timeline.model_copy(update={"visual": inherited}), cleaned.tracks[0].clips
+        )
+        cleaned = Timeline.model_validate({**dict(cleaned), "visual": settings})
     return cleaned
 
 
@@ -284,6 +312,96 @@ def skill_audio(
     ).timeline
 
 
+def skill_visual(project, timeline, skill, options, store, source_clip):
+    source = project.model_copy(update={"timeline": timeline})
+    clips = timeline.tracks[0].clips
+    if skill == "clean-cut":
+        analysis = sample_visuals(
+            store.media_path(project.id, source_clip.asset_id),
+            source_clip.source_start_us,
+            source_clip.source_end_us,
+            "eco",
+        )
+        from .visual import GradeEdit
+
+        controls = analysis.suggested.model_copy(
+            update={
+                field: getattr(analysis.suggested, field) * options.intensity
+                for field in type(analysis.suggested).model_fields
+                if field != "schema_version"
+            }
+        )
+        for clip in clips:
+            timeline = edit_visual(
+                source,
+                GradeEdit(operation="grade", clip_id=clip.id, controls=controls),
+                store,
+            )
+            source = source.model_copy(update={"timeline": timeline})
+        return timeline
+
+    visual = settings_of(source)
+    recipe = {
+        "caption-studio": "soft-documentary",
+        "podcast-polish": "cinematic-portrait",
+        "cinematic-intro": "film-look",
+        "product-showcase": "clean-product",
+    }[skill]
+    targets = tuple(clip for clip in clips if clip.asset_id == source_clip.asset_id)
+    if skill == "product-showcase":
+        assets = {item.id: item for item in project.assets}
+        targets = tuple(clip for clip in clips if assets[clip.asset_id].kind == "video")
+    if skill == "cinematic-intro":
+        targets = targets[:1]
+    if options.mask and options.mask.clip_id != source_clip.id:
+        raise InvalidEdit("The skill mask must target the selected source clip.")
+    for clip in targets:
+        mask = (
+            options.mask.model_copy(update={"clip_id": clip.id})
+            if options.mask
+            else None
+        )
+        visual = preset_settings(
+            source,
+            visual,
+            PresetEdit(
+                operation="preset",
+                preset=recipe,
+                clip_id=clip.id,
+                intensity=options.intensity,
+                mask=mask,
+                duration_us=3_000_000 if skill == "cinematic-intro" else None,
+            ),
+        )
+        if options.background_blur and any(
+            item.clip_id == clip.id for item in visual.masks
+        ):
+            visual = preset_settings(
+                source,
+                visual,
+                PresetEdit(
+                    operation="preset",
+                    preset="background-blur",
+                    clip_id=clip.id,
+                    intensity=options.intensity,
+                ),
+            )
+    if options.background_blur and not any(
+        item.clip_id in {clip.id for clip in targets} for item in visual.masks
+    ):
+        raise InvalidEdit(
+            "Configure a foreground mask on the selected clip for background blur."
+        )
+    timeline = visual_timeline(source, visual)
+    if options.behind:
+        timeline = edit_visual(
+            source.model_copy(update={"timeline": timeline}),
+            DepthEdit(operation="depth", element=options.behind),
+            store,
+        )
+    return timeline
+
+
 @router.post("/{skill}")
 def apply_skill(
     project_id: UUID, skill: Skill, body: SkillRequest, store: Store, jobs: Jobs
@@ -297,12 +415,14 @@ def apply_skill(
             "Add a video clip to the primary timeline before applying this skill."
         )
     first = min(video_clips, key=lambda clip: clip.timeline_start_us)
+    visual_target = first
     captions = skill in ("caption-studio", "podcast-polish")
     transcript = None
     if captions:
         asset_id = body.asset_id or first.asset_id
         if not any(clip.asset_id == asset_id for clip in video_clips):
             raise InvalidEdit("Choose a video asset that is on the primary timeline.")
+        visual_target = next(clip for clip in video_clips if clip.asset_id == asset_id)
         if skill == "podcast-polish" and (
             len(clips) != 1 or first.asset_id != asset_id
         ):
@@ -455,6 +575,15 @@ def apply_skill(
                 raise InvalidEdit(
                     "The skill camera settings exceed the project limits."
                 ) from error
+    if body.visual:
+        try:
+            timeline = skill_visual(
+                project, timeline, skill, body.visual, store, visual_target
+            )
+        except ValueError as error:
+            raise InvalidEdit(
+                "The skill visual options exceed the project limits."
+            ) from error
     state = store.edit_timeline(project_id, body.revision, lambda _project: timeline)
     return SkillResult(
         revision=state.revision,

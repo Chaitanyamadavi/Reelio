@@ -270,8 +270,30 @@ def render_motion(
         logger.debug("Could not retain reusable motion frames", exc_info=True)
 
 
+def render_depth_motion(
+    front: MotionManifest,
+    behind: MotionManifest,
+    work: Path,
+    deadline: float,
+    progress: ReportProgress,
+) -> None:
+    frames = sum(
+        window.end - window.start
+        for layer in (front, behind)
+        for window in layer.windows
+    )
+    if frames > MAX_FRAMES or frames * front.width * front.height > MAX_FRAME_PIXELS:
+        raise RenderFailed("The combined depth layers exceed the motion frame budget.")
+    _render_frames(front, work, deadline, progress, behind=behind)
+
+
 def _render_frames(
-    manifest: MotionManifest, work: Path, deadline: float, progress: ReportProgress
+    manifest: MotionManifest,
+    work: Path,
+    deadline: float,
+    progress: ReportProgress,
+    *,
+    behind: MotionManifest | None = None,
 ) -> None:
     node = shutil.which(os.environ.get("REELIO_NODE", "node"))
     if not node or not RENDER_ENTRY.is_file():
@@ -290,6 +312,10 @@ def _render_frames(
         raise RenderFailed("REELIO_MOTION_CONCURRENCY must be an integer from 1 to 4.")
     chrome = _chrome()
     (work / "motion.json").write_text(manifest.model_dump_json(), encoding="utf-8")
+    if behind:
+        (work / "behind" / "motion.json").write_text(
+            behind.model_dump_json(), encoding="utf-8"
+        )
     status_path = work / "motion-status.json"
     progress("Rendering motion graphics", 40)
     last_progress = 40
@@ -299,6 +325,8 @@ def _render_frames(
     ):
         try:
             command = [node, str(RENDER_ENTRY), str(work), chrome, str(concurrency)]
+            if behind:
+                command.append("depth")
             if control:
                 command = control.command(command)
             next_resource_check = 0.0

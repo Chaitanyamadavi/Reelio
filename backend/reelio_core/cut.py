@@ -17,6 +17,7 @@ from .models import (
     Timestamp,
     Track,
 )
+from .visual import copy_clip_visual, retain_visual
 
 HISTORY_LIMIT = 50
 MAX_BATCH_EDITS = 50
@@ -150,7 +151,15 @@ def _replace_tracks(timeline: Timeline, *changed: Track) -> Timeline:
         )
     camera = tuple(item for item in timeline.camera if item.clip_id in ids)
     return Timeline.model_validate(
-        {**dict(timeline), "tracks": tracks, "audio": mix, "camera": camera}
+        {
+            **dict(timeline),
+            "tracks": tracks,
+            "audio": mix,
+            "camera": camera,
+            "visual": retain_visual(
+                timeline, (clip for track in tracks for clip in track.clips)
+            ),
+        }
     )
 
 
@@ -249,6 +258,13 @@ def _split_clip(project: Project, operation: SplitClip) -> Timeline:
         inherited = effect.model_copy(update={"id": uuid4(), "clip_id": right.id})
         updated = Timeline.model_validate(
             {**dict(updated), "camera": (*updated.camera, inherited)}
+        )
+    if updated.visual:
+        updated = Timeline.model_validate(
+            {
+                **dict(updated),
+                "visual": copy_clip_visual(updated.visual, clip.id, (right.id,)),
+            }
         )
     return updated
 

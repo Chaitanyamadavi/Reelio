@@ -83,6 +83,7 @@ export type Timeline = {
   tracks: Track[]
   audio?: import("@/lib/audio").AudioMix
   camera?: import("@/lib/camera").CameraEffect[]
+  visual?: import("@/lib/visual").Visual
   output_aspect_ratio?: import("@/lib/camera").Aspect
   transitions?: { id: string }[]
   text?: { id: string; start_us: number; end_us: number; asset_id: string | null; text: string; style: import("@/lib/typography").TextStyle }[]

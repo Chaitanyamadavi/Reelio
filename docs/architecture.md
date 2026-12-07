@@ -323,6 +323,52 @@ filters them by a confidence threshold and minimum spacing, and emits ordinary
 editable keyframes. The optional camera algorithms avoid GPU and external
 inference dependencies.
 
+## Visual Engine
+
+`Timeline.visual` is an optional schema v1 extension. A revision can contain
+a project grade, per-clip grades, content-addressed 3D LUT references,
+ordered effects, one foreground mask per clip and depth assignments for
+text and motion elements. Effect bounds and keyframe offsets use integer
+source microseconds. Trims and moves preserve source clocks. Split and
+Clean Cut derive clip-local records. Clip and graphics deletion prune
+their assignments. Visual changes share the existing atomic revision
+and undo/redo machinery.
+
+FFmpeg normalizes each source segment to the output clock and applies
+camera framing. It then applies the global and clip grades. Each grade
+processes levels, exposure, contrast, saturation and gamma, colour
+balance, sharpening and the imported LUT in that order. Timed visual
+effects follow in layer order. Masked background blur and replacement
+preserve a copy of the graded subject. The final picture graph composites
+behind-subject Remotion and ASS artwork first, restores the masked
+foreground, overlays regular motion and transition artwork, then burns
+in the front ASS track. Motion depth uses separate active-window
+manifests with a shared Remotion bundle, browser and frame budget. Existing
+transition plates use the processed clip edges, and
+transition artwork remains in the front motion composition. The separate
+audio graph retains its sample clock through this ordering. Legacy jobs
+retain the ordinary picture and motion paths.
+
+Visual analysis samples up to 24 downscaled RGB frames and caches a
+compact project-independent summary by local source fingerprint and time
+range. Auto correction produces fixed values for the clip, avoiding
+framewise colour changes. LUT import validates finite values, size and
+sample counts, writes canonical text atomically and pins it by digest.
+
+Mask preparation shares the heavy-work slot with Camera, transcription
+and export. The optional MediaPipe model runs through a single LiteRT CPU
+interpreter. Raw source samples and mattes are processed from disk in
+bounded frames. The 256 MiB per-project cache keys masks by local source
+identity, timestamp range, mode dimensions, model checksum and mask
+settings. It stores sampled grayscale mattes. A temporary lossless
+FFmpeg mask stream samples the same frame grid and camera transforms as
+the picture. Cancelling analysis or export reclaims temporary files.
+Low-confidence samples hold the prior matte briefly. The explicit
+original-picture fallback keeps a full-opacity source mask until
+confidence recovers. The error fallback stops the job with a readable
+message. Person weights are provisioned only through an explicit opt-in
+command.
+
 ## Rendering and distribution
 
 At submission, the renderer validates an immutable timeline revision
