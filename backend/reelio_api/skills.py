@@ -31,6 +31,8 @@ from reelio_core.models import Colour, Project, Timeline
 from reelio_core.motion import PRESETS, add_motion, make_preset
 from reelio_core.motion_models import Keyframe, MotionProperties, MotionText, Transform
 from reelio_core.resources import heavy_work
+from reelio_core.scene import ApplyTemplate
+from reelio_core.scene_models import TemplateOptions
 from reelio_core.typography import caption_style, generate_captions
 from reelio_core.visual import copy_clip_visual, retain_visual
 from reelio_core.visual_models import ElementDepth, VisualMask
@@ -42,6 +44,7 @@ from reelio_transcribe.models import TranscriptionOptions
 from .camera import PresetOptions, preset_timeline
 from .editing import RevisionRequest
 from .projects import Store
+from .scene import SceneRequest, commit_scene_edit
 from .typography import Jobs
 from .visual import (
     DepthEdit,
@@ -100,6 +103,7 @@ class SkillRequest(RevisionRequest):
     image_id: UUID | None = None
     transcript_id: UUID | None = None
     allow_download: bool = False
+    scene: TemplateOptions | None = None
     title: MotionText = ""
     accent: Colour = "#8875F5"
 
@@ -410,6 +414,39 @@ def apply_skill(
     clips = project.timeline.tracks[0].clips if project.timeline.tracks else ()
     assets = {asset.id: asset for asset in project.assets}
     video_clips = tuple(clip for clip in clips if assets[clip.asset_id].kind == "video")
+    if body.scene is not None or (
+        not video_clips and skill in ("cinematic-intro", "product-showcase")
+    ):
+        if skill not in ("cinematic-intro", "product-showcase"):
+            raise InvalidEdit(
+                "This skill requires picture footage and does not accept scene options."
+            )
+        if body.camera or body.visual or body.audio:
+            raise InvalidEdit(
+                "Apply the optional clip treatments after constructing the scene. Use a scene audio layer for music."
+            )
+        options = body.scene or TemplateOptions(
+            title=body.title, assets=(body.image_id,) if body.image_id else ()
+        )
+        if skill == "product-showcase" and not options.assets:
+            raise InvalidEdit("Capture or import a screen for Product Showcase.")
+        if not options.title.strip():
+            raise InvalidEdit("Enter a title for this skill.")
+        state = commit_scene_edit(
+            project_id,
+            SceneRequest(
+                revision=body.revision,
+                edit=ApplyTemplate(
+                    operation="template",
+                    template="browser-walkthrough"
+                    if skill == "product-showcase"
+                    else "hero-introduction",
+                    options=options,
+                ),
+            ),
+            store,
+        )
+        return SkillResult(revision=state.revision, message="Editable scene created.")
     if not video_clips:
         raise InvalidEdit(
             "Add a video clip to the primary timeline before applying this skill."

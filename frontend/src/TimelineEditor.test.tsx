@@ -111,11 +111,38 @@ it("shows a timeline revision applied by another client on the next refresh", as
     render(<TimelineEditor project={project} />)
 
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    expect(screen.getByText("Add media to start the timeline.")).toBeTruthy()
+    expect(screen.getByText("Add media or create a scene")).toBeTruthy()
     await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
     expect(screen.getByRole("button", { name: /intro\.mp4 at 0 seconds/ })).toBeTruthy()
     expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(false)
   } finally {
     vi.useRealTimers()
   }
+})
+
+it("creates a canvas scene and enables export without source footage", async () => {
+  const empty = state(0, [], false)
+  const fetch = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === "/api/scenes") return Response.json({ templates: ["hero-introduction"], skills: [] })
+    if (url.endsWith("/scenes/edits")) {
+      const { revision, edit } = JSON.parse(String(options?.body))
+      expect(revision).toBe(0)
+      expect(edit.operation).toBe("create")
+      expect(edit.scene.start_us).toBe(0)
+      Object.assign(empty, { revision: 1, can_undo: true, timeline: {
+        tracks: [], scenes: [{ ...edit.scene, layers: [], duration_us: 3_000_000, content_offset_us: 0,
+          content_duration_us: null, background: { transparent: false, colour: null, gradient_to: null, angle: 135 } }],
+      } })
+      return Response.json({ revision: 1, scene_ids: [edit.scene.id], can_undo: true })
+    }
+    return Response.json(empty)
+  })
+  vi.stubGlobal("fetch", fetch)
+  render(<TimelineEditor project={{ ...project, assets: [] }} />)
+  fireEvent.click(await screen.findByRole("button", { name: "Add media or create a scene" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Add empty scene" }))
+  const sceneStrip = await screen.findByRole("button", { name: /^Scene 1$/ })
+  expect(sceneStrip).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: /^Export$/ }))
+  expect((screen.getByRole("button", { name: "Export MP4" }) as HTMLButtonElement).disabled).toBe(false)
 })

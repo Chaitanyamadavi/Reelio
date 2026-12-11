@@ -1,8 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { bundle } from "@remotion/bundler"
-import { openBrowser, renderFrames, selectComposition } from "@remotion/renderer"
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 
 const work = resolve(process.argv[2] ?? "")
 const browserExecutable = process.argv[3]
@@ -28,6 +28,13 @@ function verify(manifest) {
       !transitions.every((item) => safeImage(item.outgoing) && safeImage(item.incoming))) {
     throw new Error("Invalid renderer manifest assets or complexity.")
   }
+  const scenes = manifest.scenes ?? []
+  const videos = Object.values(manifest.videos ?? {})
+  if (!Array.isArray(scenes) || scenes.length > 60 ||
+      scenes.some((scene) => !Array.isArray(scene.layers) || scene.layers.length > 32) ||
+      !videos.every((video) => /^scene-[0-9a-f]{32}\.mp4$/.test(video.filename))) {
+    throw new Error("Invalid scene assets or complexity.")
+  }
   let position = 0
   let frameCount = 0
   for (const window of windows) {
@@ -45,6 +52,7 @@ function verify(manifest) {
 }
 
 async function renderLayer(layer, serveUrl, browser, total, completed) {
+  const { renderFrames, selectComposition } = await import("@remotion/renderer")
   const { manifest, folder, frameCount } = layer
   const inputProps = { manifest }
   const composition = await selectComposition({ serveUrl, id: "ReelioMotion", inputProps, puppeteerInstance: browser, logLevel: "error" })
@@ -61,7 +69,7 @@ async function renderLayer(layer, serveUrl, browser, total, completed) {
   await renderFrames({
     serveUrl, inputProps, composition, frames, concurrency, puppeteerInstance: browser,
     logLevel: "error", outputDir: null, imageFormat: "png", muted: true,
-    timeoutInMilliseconds: 30_000,
+    timeoutInMilliseconds: 30_000, offthreadVideoThreads: 1, offthreadVideoCacheSizeInBytes: 32 * 1024 * 1024,
     onStart: () => {},
     onFrameUpdate: (count) => {
       if (count % 8 === 0 || count === frameCount) {
@@ -76,6 +84,24 @@ async function renderLayer(layer, serveUrl, browser, total, completed) {
     },
   })
   await progress
+}
+
+const entry = fileURLToPath(import.meta.url)
+const bundleDir = join(work, "motion-bundle")
+
+async function buildBundle() {
+  const { bundle } = await import("@remotion/bundler")
+  await bundle({
+    entryPoint: fileURLToPath(new URL("./src/composition.tsx", import.meta.url)),
+    publicDir: join(work, "motion-assets"), outDir: bundleDir,
+    enableCaching: false, askAIEnabled: false, interactivityEnabled: false,
+    webpackOverride: (config) => ({ ...config, parallelism: Math.min(config.parallelism ?? 100, concurrency * 4) }),
+  })
+}
+
+if (process.argv[5] === "bundle") {
+  await buildBundle()
+  process.exit(0)
 }
 
 let browser
@@ -93,17 +119,17 @@ try {
   const pixels = layers.reduce((sum, layer) => sum + layer.frameCount * layer.manifest.width * layer.manifest.height, 0)
   if (total > 6000 || pixels > 8_000_000_000) throw new Error("Combined depth layers exceed the frame budget.")
   await status({ stage: "bundling", progress: 0 })
-  const serveUrl = await bundle({
-    entryPoint: fileURLToPath(new URL("./src/composition.tsx", import.meta.url)),
-    publicDir: join(work, "motion-assets"), outDir: join(work, "motion-bundle"),
-    enableCaching: false, askAIEnabled: false, interactivityEnabled: false,
-    // Limit simultaneous module builds on the same machine that is editing footage.
-    webpackOverride: (config) => ({ ...config, parallelism: Math.min(config.parallelism ?? 100, concurrency * 4) }),
-  })
+  // Let webpack exit before opening Chromium so their working sets do not overlap.
+  await promisify(execFile)(process.execPath, ["--max-old-space-size=384", entry, work, browserExecutable, String(concurrency), "bundle"])
+  const { openBrowser } = await import("@remotion/renderer")
+  const serveUrl = bundleDir
   stage = "browser"
   browser = await openBrowser("chrome", {
     browserExecutable, logLevel: "error", chromeMode: "chrome-for-testing",
-    chromiumOptions: { disableWebSecurity: false, enableMultiProcessOnLinux: true, flags: { "disable-gpu": true } },
+    chromiumOptions: {
+      disableWebSecurity: false, enableMultiProcessOnLinux: true,
+      flags: { "disable-gpu": true, "renderer-process-limit": String(concurrency + 1) },
+    },
   })
   stage = "frames"
   let completed = 0

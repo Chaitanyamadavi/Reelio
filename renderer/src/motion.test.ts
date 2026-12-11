@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { activeElements, ease, evaluate, frameTime, transitionFrame, type MotionElement, type Transition } from "./motion"
+import { activeElements, ease, evaluate, frameTime, interpolate, transitionFrame, type MotionElement, type Transition } from "./motion"
 
 const item: MotionElement = {
   id: "a", kind: "animated_text", start_us: 100_000, end_us: 1_100_000, layer: 0,
@@ -62,4 +62,14 @@ describe("exact timeline sampling", () => {
     expect(transitionFrame(transition, 1_000_000)).toEqual({ before: false, image: "outgoing.png", progress: .5 })
     expect(transitionFrame(transition, 1_200_000)).toBeNull()
   })
+})
+
+it("uses the layer-local content clock across a split and holds the last keyframe", () => {
+  const layer = {
+    transform: item.transform,
+    keyframes: [{ property: "x", offset_us: 800_000, value: 80, easing: "ease_in" }] as MotionElement["keyframes"],
+  }
+  const rightContentOffset = 400_000
+  expect(interpolate(layer, "x", rightContentOffset)).toBe(35)
+  expect(interpolate(layer, "x", rightContentOffset + 700_000)).toBe(80)
 })

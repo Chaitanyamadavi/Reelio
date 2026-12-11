@@ -19,6 +19,34 @@ from reelio_mcp.client import loopback_origin
 
 BACKEND = Path(__file__).resolve().parents[1]
 TOOL_NAMES = {
+    "list_scenes",
+    "get_scene",
+    "create_scene",
+    "edit_scene",
+    "delete_scene",
+    "duplicate_scene",
+    "reorder_scenes",
+    "add_scene_layer",
+    "edit_scene_layer",
+    "delete_scene_layer",
+    "edit_scene_batch",
+    "layout_scene_layers",
+    "list_scene_templates",
+    "apply_scene_template",
+    "set_brand_settings",
+    "get_scene_planning",
+    "create_device_mockup",
+    "create_storyboard",
+    "edit_storyboard",
+    "build_scenes_from_storyboard",
+    "apply_scene_skill",
+    "preview_scene",
+    "analyze_website_brand",
+    "capture_website",
+    "capture_website_element",
+    "record_browser_interactions",
+    "get_capture_status",
+    "cancel_website_capture",
     "analyze_visuals",
     "auto_color_correct",
     "list_color_presets",
@@ -776,5 +804,42 @@ def test_stdio_motion_preset_keyframes_and_shared_undo(local_api):
                 session, "get_timeline", project_id=identifier, include_motion=True
             )
             assert timeline["motion"][0]["keyframes"] == []
+
+    asyncio.run(exercise())
+
+
+def test_stdio_scene_operations_use_authoritative_revision(local_api):
+    async def exercise():
+        async with connect(local_api) as session:
+            project = await call(session, "create_project", name="Canvas from MCP")
+            project_id = project["id"]
+            catalog = await call(session, "list_scene_templates")
+            assert len(catalog["templates"]) == 12
+            result = await call(
+                session,
+                "apply_scene_template",
+                project_id=project_id,
+                revision=0,
+                template="hero-introduction",
+                options={"title": "MCP Canvas"},
+            )
+            assert result["revision"] == 1
+            scene = await call(
+                session,
+                "get_scene",
+                project_id=project_id,
+                scene_id=result["scene_ids"][0],
+            )
+            assert scene["layers"][-1]["text"] == "MCP Canvas"
+            await fails(
+                session,
+                "capture_website",
+                "Approve",
+                project_id=project_id,
+                approval_id=str(uuid4()),
+            )
+            await call(session, "undo", project_id=project_id, revision=1)
+            page = await call(session, "list_scenes", project_id=project_id, limit=5)
+            assert page["scenes"] == []
 
     asyncio.run(exercise())

@@ -18,6 +18,9 @@ from .editing import router as editing_router
 from .motion import catalog as motion_catalog
 from .motion import router as motion_router
 from .projects import handle_project_error, router
+from .scene import captures
+from .scene import catalog as scene_catalog
+from .scene import router as scene_router
 from .skills import router as skills_router
 from .typography import catalog as typography_catalog
 from .typography import router as typography_router
@@ -31,6 +34,7 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        await to_thread.run_sync(captures.shutdown)
         await to_thread.run_sync(tracker.shutdown)
         await to_thread.run_sync(segmenter.shutdown)
         await to_thread.run_sync(get_export_jobs().shutdown)
@@ -46,6 +50,8 @@ app.include_router(camera_catalog)
 app.include_router(visual_router)
 app.include_router(visual_catalog)
 app.include_router(skills_router)
+app.include_router(scene_router)
+app.include_router(scene_catalog)
 app.include_router(typography_router)
 app.include_router(typography_catalog)
 app.include_router(motion_router)

@@ -14,6 +14,7 @@ from pydantic import (
 from .audio_models import SOUND_LENGTHS, AudioMix
 from .camera_models import Aspect, CameraEffect
 from .motion_models import MotionElement, Transition
+from .scene_models import Brand, Scene, Storyboard
 from .schema import MAX_TIMESTAMP_US
 from .schema import Colour as Colour
 from .schema import Duration as Duration
@@ -210,6 +211,13 @@ class TextElement(TimedText):
 
 class Timeline(SchemaV1):
     tracks: tuple[Track, ...] = ()
+    scenes: tuple[Scene, ...] = Field(
+        default=(), max_length=60, exclude_if=lambda value: not value
+    )
+    brand: Brand | None = Field(default=None, exclude_if=lambda value: value is None)
+    storyboard: Storyboard | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     camera: tuple[CameraEffect, ...] = Field(
         default=(), max_length=200, exclude_if=lambda value: not value
     )
@@ -232,6 +240,16 @@ class Timeline(SchemaV1):
 
     @model_validator(mode="after")
     def validate_ids(self) -> "Timeline":
+        if len({item.id for item in self.scenes}) != len(self.scenes):
+            raise ValueError("Scene IDs must be unique.")
+        layers = [layer.id for scene in self.scenes for layer in scene.layers]
+        if len(set(layers)) != len(layers):
+            raise ValueError("Scene layer IDs must be unique across the timeline.")
+        for left, right in zip(self.scenes, self.scenes[1:]):
+            if left.end_us > right.start_us:
+                raise ValueError(
+                    "Scenes must be ordered and cannot overlap other scenes."
+                )
         track_ids = {track.id for track in self.tracks}
         if len(track_ids) != len(self.tracks):
             raise ValueError("track IDs must be unique")
@@ -340,6 +358,54 @@ class Project(ProjectSummary):
         assets = {asset.id: asset for asset in self.assets}
         if len(assets) != len(self.assets):
             raise ValueError("asset IDs must be unique")
+
+        def require(asset_id, kinds):
+            asset = assets.get(asset_id)
+            if asset is None or asset.kind not in kinds:
+                raise ValueError(
+                    "A scene references a missing or incompatible project asset."
+                )
+            return asset
+
+        brands = [self.timeline.brand, *(scene.brand for scene in self.timeline.scenes)]
+        board = self.timeline.storyboard
+        if board:
+            for shot in board.scenes:
+                brands.append(shot.options.brand)
+                for asset_id in shot.options.assets:
+                    require(asset_id, {"image", "video"})
+                if shot.audio_asset_id:
+                    require(shot.audio_asset_id, {"audio"})
+        for brand in brands:
+            if brand and brand.logo_asset_id:
+                require(brand.logo_asset_id, {"image"})
+        for scene in self.timeline.scenes:
+            for layer in scene.layers:
+                if layer.motion and layer.motion.properties.image_asset_id:
+                    require(layer.motion.properties.image_asset_id, {"image"})
+                if layer.asset_id:
+                    allowed = {
+                        "image": {"image"},
+                        "video": {"video"},
+                        "audio": {"audio"},
+                    }
+                    asset = require(
+                        layer.asset_id, allowed.get(layer.kind, {"video", "image"})
+                    )
+                    if asset.kind == "image":
+                        if layer.source_start_us or layer.source_end_us:
+                            raise ValueError("A still image has no source time range.")
+                    elif (
+                        not asset.duration_us
+                        or layer.source_start_us >= asset.duration_us
+                        or (
+                            layer.source_end_us is not None
+                            and layer.source_end_us > asset.duration_us
+                        )
+                    ):
+                        raise ValueError(
+                            "A scene source range exceeds the media duration."
+                        )
         for track in self.timeline.tracks:
             for clip in track.clips:
                 asset = assets.get(clip.asset_id)

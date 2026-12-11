@@ -19,6 +19,9 @@ camera = [
 visual = [
     "ai-edge-litert>=2,<3",
 ]
+capture = [
+    "playwright>=1.51,<2",
+]
 
 [dependency-groups]
 dev = [

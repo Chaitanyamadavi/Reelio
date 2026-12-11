@@ -82,7 +82,7 @@ and export workers will consume snapshots.
 | Audio | Arrange and mix sound, music, and narration. |
 | Camera | Reframe, pan, and zoom within shots. |
 | Visual | Apply looks, filters, effects, and other visual adjustments. |
-| Scene | Group and sequence shots and layers into scenes. |
+| Scene | Compose editable canvas scenes and sequence them with footage. |
 
 ## Cut operations and history
 
@@ -404,4 +404,99 @@ license of bundled FFmpeg builds and codecs separately.
 Linux is the initial development target. Tauri is planned for future
 desktop packaging. Reelio uses local services, stdio MCP, system
 FFprobe and FFmpeg, optional on-device speech inference, and a local
-Remotion browser renderer. The remaining editing engines are planned for later phases.
+Remotion browser renderer.
+
+## Scene Engine
+
+`Timeline.scenes`, `Timeline.brand` and `Timeline.storyboard` are optional
+additions to the existing manifest. Scene, layer, storyboard and brand
+records carry schema version 1. The store checks the caller's revision,
+validates project-owned asset references and writes scenes, brand, storyboard,
+and undo/redo history in one atomic replacement. A multi-command scene edit,
+storyboard build or scene skill advances the shared timeline by one revision.
+Captured media imports are persistent assets and do not advance the timeline
+revision. Undo rolls back scene placement and leaves the capture available
+in the asset library.
+
+A scene occupies a half-open interval of integer timeline microseconds.
+Scenes can overlap picture footage and other engines' absolute tracks.
+The scene strip is exclusive. Layer order is bottom to top and groups are
+named selections for layout. The layer anchor is the point used for alignment
+or even distribution. X, Y, dimensions and anchors are percentages of the
+scene canvas. Clipping insets are fractions of the layer bounds. The scene
+canvas is fitted proportionally to the selected output aspect. Layer
+keyframes interpolate on a content-relative microsecond clock using the
+Motion Engine's easing. Device mockups use original React/CSS frames,
+optional local screen media and bounded Y-axis rotation.
+
+Moving a scene preserves its authored local time. Splitting keeps the left
+scene ID and allocates new scene and layer IDs on the right, while both
+windows reference the original content clock. A resize keeps the start
+and authored content. Shortening hides the tail and lengthening exposes
+it again. Duplication appends a separate editable copy. Deletion leaves a
+gap. Explicit reordering packs scenes from the earliest existing scene
+start and leaves independent tracks as placed. An entrance transition
+ends within the receiving scene and does not change total duration.
+A touching previous scene supplies its held last appearance for a
+crossfade, wipe or slide. A gap exposes the underlying footage or black.
+
+The fixed-revision export still normalizes primary picture and sound first.
+Cut ranges, Camera framing, and existing Visual grades, effects and masks
+process primary footage. The existing depth pass composites behind-subject
+graphics and restores the foreground. The front Remotion composition draws
+picture transitions, then scene backgrounds and ordered scene layers, then
+global motion. FFmpeg overlays the Remotion output and burns front ASS captions
+last. Empty-canvas spans receive the existing black gap input under Remotion.
+A transparent scene can reveal underlying footage. A scene video uses a
+bounded source range staged locally by FFmpeg, and Remotion samples its staged,
+silent frames. A trimmed video layer holds its final picture after its source
+range. Scene audio layers translate into the existing Audio Engine graph with
+the same sample clock as footage. Layers can overlap on separate mix tracks.
+Standalone scene preview renders the chosen scene and its layer audio. Use
+the whole-project preview to include surrounding footage and global edits.
+
+Exports and previews share the existing queue, profiles, cancellation,
+resource checks and frame window budgets. The transparent frame cache keys the
+composition, frame clock, output size and local asset bytes. It can reuse a
+previous frame pass at the same dimensions; final encoding still runs. Render
+resolution changes only for previews or an explicit output setting. Project
+footage and captured source files are opened read-only for render.
+
+### Browser capture boundary
+
+FastAPI records a time-limited, one-use approval tied to the concrete URL,
+viewport, operation list and project. Captures claim the same heavyweight
+work slot as export, tracking and segmentation. Each capture starts a
+sandboxed installed Chromium and one ephemeral Playwright context. The
+browser is reused throughout that job. Cookies and browser state are dropped
+on close. Routes accept the typed interaction vocabulary only. Selector input
+is passed as data. Fixed internal scripts supply indicators and sample styles.
+Popup windows close, service workers and WebSockets are blocked, downloads
+are disabled, and the browser's network path uses a local restricted proxy.
+
+The proxy checks HTTP destinations and HTTPS tunnel authorities, resolves
+them once per connection, rejects nonpublic answers and connects to the
+validated numeric address. Chromium retains normal HTTPS verification.
+Redirects and resource connections pass through the same proxy policy.
+A configured development capture can reach only its exact HTTP loopback
+origin. The same restrictions apply to navigations requested by website
+content. The capture plan authorizes explicit clicks. The service provides
+no authenticated-session reuse, access-control bypass or script tool.
+Browser content and sampled styles are treated as data.
+
+Capture has a 65-second job deadline, up to six screenshot outputs and one
+recording per job, bounded geometry and a 128 MiB network budget. Full-page
+and element captures use a fixed clip within 2,400 pixels per edge and
+4 megapixels. Desktop/mobile presets use 1× capture scale. Custom viewport
+width and height are bounded at 1,920 × 1,200. The temporary recording frame
+budget is 96 MiB. Captures publish their probed media and project references
+as one import after collection finishes.
+
+Browser recording takes Chromium compositor snapshots during the approved
+actions. The recorder samples the most recent available image on a monotonic
+15/20/24 fps clock and holds frames when Chromium has produced no replacement.
+The MP4 begins at source time zero. A scene layer maps that source offset to
+its scene-relative position, and export samples it on Reelio's rational output
+frame grid. Browser event timing depends on host scheduling and live site
+behavior. Use screenshot and Reelio keyframes for exact output timing.
+Recorded browser sound and authenticated profiles are outside this workflow.

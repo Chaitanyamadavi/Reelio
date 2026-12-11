@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Sparkles } from "lucide-react"
 import { AgentSetup } from "@/Landing"
+import { brandDefaults } from "@/lib/scene"
 import { recipes } from "@/lib/skills"
 import { Button } from "@/components/ui/button"
 import { request, type Project, type TimelineState } from "@/lib/projects"
@@ -11,6 +12,7 @@ type SkillResponse = { revision: number; message: string; transcription: Transcr
 export default function SkillPanel({ project, state, onEdited }: {
   project: Project; state: TimelineState | null; onEdited: () => void
 }) {
+  const [compose, setCompose] = useState(false)
   const [enhanceCamera, setEnhanceCamera] = useState(false)
   const [enhanceVisual, setEnhanceVisual] = useState(false)
   const [enhanceAudio, setEnhanceAudio] = useState(false)
@@ -54,11 +56,14 @@ export default function SkillPanel({ project, state, onEdited }: {
   const clips = state?.timeline.tracks[0]?.clips ?? []
   const videos = project.assets.filter(({ id, kind }) => kind === "video" && clips.some(({ asset_id }) => asset_id === id))
   const images = project.assets.filter(({ kind }) => kind === "image")
-  const canEnhanceAudio = skillId !== "custom" && skillId !== "caption-studio"
-  const canAddMusic = canEnhanceAudio && skillId !== "clean-cut"
   const needsTranscript = skillId === "caption-studio" || skillId === "podcast-polish"
   const needsSingleClip = skillId === "clean-cut" || skillId === "podcast-polish"
   const needsTitle = skillId === "cinematic-intro" || skillId === "product-showcase"
+  const sceneMode = needsTitle && (compose || !videos.length)
+  const canEnhanceAudio = !sceneMode && skillId !== "custom" && skillId !== "caption-studio"
+  const canAddMusic = canEnhanceAudio && skillId !== "clean-cut"
+  const products = sceneMode ? project.assets.filter((asset) => asset.kind !== "audio") : images
+  const productSelected = products.some(({ id }) => id === image)
 
   async function run() {
     if (!state || operation.current) return
@@ -70,7 +75,11 @@ export default function SkillPanel({ project, state, onEdited }: {
     const path = `/${project.id}/skills/${skillId}`
     const audio = canEnhanceAudio && (enhanceAudio || (canAddMusic && music))
       ? { music_asset_id: canAddMusic && music ? music : undefined, sound_effects: enhanceAudio } : undefined
-    const body = { revision: state.revision, title, accent, asset_id: asset || undefined, image_id: image || undefined, allow_download: allowDownload, audio, camera: enhanceCamera ? {} : undefined, visual: enhanceVisual ? {} : undefined }
+    const scene = sceneMode ? { title, assets: productSelected ? [image] : [],
+      brand: { ...(state.timeline.brand ?? brandDefaults), accent } } : undefined
+    const body = { revision: state.revision, title, accent, asset_id: asset || undefined, image_id: productSelected ? image : undefined,
+      allow_download: allowDownload, audio, scene, camera: !sceneMode && enhanceCamera ? {} : undefined,
+      visual: !sceneMode && enhanceVisual ? {} : undefined }
     function apply(transcript_id?: string) {
       return request<SkillResponse>(path, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -145,9 +154,11 @@ ${text}`)
         <label>{needsTitle ? "Title" : "Opening title (optional)"}<input value={title} maxLength={280} disabled={running} onChange={(event) => setTitle(event.target.value)} /></label>
         <label>Accent<input type="color" value={accent} disabled={running} onChange={(event) => setAccent(event.target.value)} /></label>
       </>}
-      {skillId === "product-showcase" && <label>Product image<select value={image} disabled={running} onChange={(event) => setImage(event.target.value)}>
-        <option value="">Select an imported image</option>
-        {images.map(({ id, filename }) => <option key={id} value={id}>{filename}</option>)}
+      {needsTitle && !!videos.length && <label className="inline-option"><input type="checkbox" checked={compose} disabled={running}
+        onChange={(event) => setCompose(event.target.checked)} /> Create an editable scene</label>}
+      {skillId === "product-showcase" && <label>{sceneMode ? "Product screen or capture" : "Product image"}<select value={image} disabled={running} onChange={(event) => setImage(event.target.value)}>
+        <option value="">Select a project asset</option>
+        {products.map(({ id, filename }) => <option key={id} value={id}>{filename}</option>)}
       </select></label>}
       {canEnhanceAudio && <details>
         <summary className="text-sm">Audio options</summary>
@@ -159,12 +170,12 @@ ${text}`)
             <option key={asset.id} value={asset.id}>{asset.filename}</option>)}
         </select></label>}
       </details>}
-      <label className="inline-option"><input type="checkbox" checked={enhanceCamera} disabled={running}
+      {!sceneMode && <><label className="inline-option"><input type="checkbox" checked={enhanceCamera} disabled={running}
         onChange={(event) => setEnhanceCamera(event.target.checked)} /> {skillId === "clean-cut" || skillId === "caption-studio" ? "Keep camera framing stable" : "Add camera movement"}</label>
       <label className="inline-option"><input type="checkbox" checked={enhanceVisual} disabled={running}
-        onChange={(event) => setEnhanceVisual(event.target.checked)} /> {skillId === "clean-cut" ? "Auto colour correct" : "Apply visual treatment"}</label>
-      <Button onClick={() => void run()} disabled={!videos.length || running || (needsSingleClip && clips.length !== 1) || (needsTitle && !title.trim()) || (skillId === "product-showcase" && !image)}>{running ? "Applying skill…" : "Apply skill"}</Button>
-      {!videos.length && <p>Add a video to the primary timeline to use this skill.</p>}
+        onChange={(event) => setEnhanceVisual(event.target.checked)} /> {skillId === "clean-cut" ? "Auto colour correct" : "Apply visual treatment"}</label></>}
+      <Button onClick={() => void run()} disabled={(!videos.length && !sceneMode) || running || (needsSingleClip && clips.length !== 1) || (needsTitle && !title.trim()) || (skillId === "product-showcase" && !productSelected)}>{running ? "Applying skill…" : "Apply skill"}</Button>
+      {!videos.length && !sceneMode && <p>Add a video to the primary timeline to use this skill.</p>}
       {videos.length > 0 && needsSingleClip && clips.length !== 1 && <p>Choose this skill on a timeline with one video clip.</p>}
       {status && <p role="status">{status}</p>}
       {error && <p role="alert" className="text-destructive">{error}</p>}

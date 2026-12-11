@@ -1,3 +1,5 @@
+import type { SceneManifest } from "./scene"
+
 export type Easing = "linear" | "ease_in" | "ease_out" | "ease_in_out"
 export type Direction = "left" | "right" | "up" | "down"
 type Property = "x" | "y" | "scale" | "rotation" | "opacity"
@@ -30,7 +32,7 @@ export type Transition = {
   outgoing: string; incoming: string
 }
 
-export type Manifest = {
+export type Manifest = SceneManifest & {
   version: 1; width: number; height: number; frames: number
   numerator: number; denominator: number
   elements: MotionElement[]; transitions: Transition[]
@@ -56,7 +58,7 @@ export function ease(t: number, easing: Easing) {
   }
 }
 
-function interpolate(element: MotionElement, property: Property, time: number) {
+export function interpolate(element: Pick<MotionElement, "transform" | "keyframes">, property: Property, time: number) {
   let previous = { offset_us: 0, value: element.transform[property] }
   const keys = element.keyframes.filter((key) => key.property === property).sort((a, b) => a.offset_us - b.offset_us)
   for (const key of keys) {

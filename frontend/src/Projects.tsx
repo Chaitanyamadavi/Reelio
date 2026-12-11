@@ -280,7 +280,7 @@ export default function Projects({ connection, home }: { connection?: ReactNode;
         onChange={(event) => void handleImport(Array.from(event.currentTarget.files ?? []))} />
     </>} /> : <div className="editor-empty">
       <aside className="editor-library">{library}
-        <details className="new-project"><summary>Create a named project</summary>
+        <details className="new-project"><summary>Start with an empty canvas</summary>
           <form onSubmit={handleCreate} className="grid gap-2">
             <label htmlFor="project-name">Project name</label>
             <input id="project-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={120} className={inputClass} required />
@@ -288,7 +288,7 @@ export default function Projects({ connection, home }: { connection?: ReactNode;
           </form>
         </details>
       </aside>
-      <section className="editor-empty-stage"><PanelTop size={32}/><h2>Bring in your footage</h2><p>Reelio creates a project as soon as you import media.</p>
+      <section className="editor-empty-stage"><PanelTop size={32}/><h2>Start a video</h2><p>Import footage or create a project and add a scene.</p>
         <div className="flex flex-wrap justify-center gap-5"><span><FileVideo size={16}/>Video</span><span><AudioLines size={16}/>Audio</span><span><ImageIcon size={16}/>Images</span></div>
       </section>
     </div>}
