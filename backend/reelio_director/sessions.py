@@ -1169,7 +1169,7 @@ class Director:
             if not path.is_symlink()
         )
 
-    def analyze(self, store, project, request):
+    def analyze(self, store, project, request, *, cancelled=None):
         asset = next(
             (
                 item
@@ -1217,7 +1217,7 @@ class Director:
                     "Reelio is processing media. Retry after the active job finishes."
                 )
             status = Reference(id=identifier, request=request, notes=REFERENCE_NOTES)
-            cancelled = Event()
+            cancelled = cancelled if cancelled is not None else Event()
             worker = Thread(
                 target=self._reference_work,
                 args=(target, status, asset, path, transcript, cancelled),

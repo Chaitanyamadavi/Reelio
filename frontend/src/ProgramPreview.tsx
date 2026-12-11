@@ -26,8 +26,8 @@ function SceneVideo({ src, time, style }: {src: string; time: number; style: CSS
   return <video ref={video} src={src} style={style} muted playsInline preload="metadata" />
 }
 
-export default function ProgramPreview({ project, timeline, clips, time, span, setTime, playing, setPlaying, revision, mode }: {
-  project: Project; timeline?: TimelineState["timeline"]; clips: Clip[]; time: number; span: number; setTime: (time: number) => void; playing: boolean; setPlaying: (playing: boolean) => void; revision?: number; mode: RenderMode
+export default function ProgramPreview({ project, timeline, clips, time, span, setTime, playing, setPlaying, revision, mode, onReview }: {
+  project: Project; timeline?: TimelineState["timeline"]; clips: Clip[]; time: number; span: number; setTime: (time: number) => void; playing: boolean; setPlaying: (playing: boolean) => void; revision?: number; mode: RenderMode; onReview?: () => void
 }) {
   const screen = useRef<HTMLDivElement>(null)
   const picture = useRef<HTMLDivElement>(null)
@@ -161,6 +161,7 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
 
   return <section className="program" aria-label="Video preview">
     <div className="program-heading"><h2>Program monitor</h2><div className="program-options">
+      {onReview && <Button type="button" size="sm" variant="outline" onClick={onReview}>Edited preview</Button>}
       <span>{width} × {height}</span>
       {asset?.kind === "video" && <select aria-label="Preview quality" value={usingProxy ? "proxy" : "source"} disabled={startingProxy || activeProxy}
         onChange={(event) => { if (event.target.value === "source") setQuality("source"); else void prepareProxy() }}>

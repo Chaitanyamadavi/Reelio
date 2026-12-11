@@ -1,0 +1,23 @@
+# Browser-led editing
+
+`reelio` opens the homepage. Use **Start an edit** or **Use this style** to upload source footage and, optionally, a local reference. Select a signed-in agent, authorize it for the project, and start editing. Reelio creates the project and opens it in the editor. `reelio --editor` and `reelio --project UUID` open the workspace and a specific project respectively. Existing `#editor` links still work.
+
+The AI Director on the right shows planning progress and the edit proposal. **Approve edit** applies an undoable version and prepares a playable preview. **Request a change** creates a new proposed version without losing the preceding preview. **Approve and export** is a separate checkpoint. The media library, live preview, manual editing tools, and timeline remain available.
+
+## Connections and data
+
+The browser checks for installed clients and their sign-in status. Sign in to Codex or Claude Code in the respective client once. Reelio does not ask for a paid API key and does not change the client's configuration. Codex uses `exec --json` with structured output and Claude Code uses print mode with a JSON schema. Reelio runs the clients in isolated working directories with tools restricted and validates their output before building a Director plan. Existing external MCP onboarding is still available. [Codex non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode) · [Claude Code programmatic usage](https://code.claude.com/docs/en/headless)
+
+An authorized request sends the user's instruction, numerical details about the selected source videos, and measured traits from up to eight seconds of each analyzed reference. The agent does not receive filenames, paths, project identifiers, raw video or audio, transcripts, preview images, or editing tools. The agent can propose shot ranges, an opening title, title accent, aspect ratio, pacing and style. Reelio measures media locally and runs its existing cut, text, camera, color, sound and render operations. These inputs support pacing and general look transfer. They do not support semantic inspection of arbitrary frames or dialogue by the external agent.
+
+Reelio can build timed captions locally when the optional speech runtime and cached model are available. It reports when captions cannot be generated. Manual content and user approval requirements remain in effect. A failed or cancelled proposal does not edit the timeline. Saved plans and the project’s last agent session can be reopened. The provider quota applies to the existing account. Usage-limit failures appear in the Director and can be retried later or with the other client.
+
+## Design and media
+
+The interaction was informed by OrionEdits' public homepage, before/after skill demos, and editor and agent walkthroughs. The layout builds on Reelio’s existing homepage and editing workspace. [OrionEdits homepage](https://orionedits.com/) · [Editor walkthrough](https://orionedits.com/docs/tutorial/editor/) · [Agent walkthrough](https://orionedits.com/docs/tutorial/mcp/)
+
+The gallery uses Reelio’s original outputs and short excerpts from its licensed Phase 12 verification materials. The clean-cut comparison uses the same raw source for both versions. See [asset credits](../frontend/src/assets/NOTICE.md).
+
+## Verification
+
+The local npm package was installed outside the checkout on Ubuntu x64. The launcher opened the homepage, and its project option produced a working deep link. In the browser, authenticated Codex used an imported Earth clip and a local reference to propose two versions. The first plan paused at edit approval with revision zero. The workflow rendered a preview, applied the natural-language refinement, and waited for a separate export approval. The measured output contained 60 H.264 frames at 30 fps, 1920 × 1080 pixels, two seconds of video, and an AAC stream. Cancelling a third request during planning kept revision two and its export. Screenshots were captured with Chromium at desktop and mobile viewport sizes. Claude Code was unavailable on the verification host.

@@ -1,0 +1,303 @@
+import { useEffect, useRef, useState, type FormEvent } from "react"
+import { ArrowRight, Check, FileVideo, Sparkles } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { directorRequest, type Render, type Status } from "@/lib/director"
+import { createProject, importAsset, type Project } from "@/lib/projects"
+import { uploadLongRecording } from "@/lib/clipping"
+import { recipes, type Style } from "@/lib/skills"
+
+type Provider = "codex" | "claude"
+type Connections = Record<Provider, "missing" | "sign-in" | "ready">
+type Job = {
+  id: string; session: string; status: "working" | "ready" | "cancelled" | "failed"
+  stage: string; style: Style; summary: string; warning: string
+}
+const providerNames = { codex: "Codex", claude: "Claude Code" }
+const sessionKey = (project: string) => `reelio.director.${project}`
+const field = "brief-field"
+const errorText = (error: unknown) => error instanceof Error ? error.message : "Reelio could not complete the request."
+
+function readPreference(key: string) {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+function remember(key: string, value: string) {
+  try { localStorage.setItem(key, value) } catch { /* The editor still works without browser storage. */ }
+}
+function savedProvider(): Provider {
+  return readPreference("reelio.provider") === "claude" ? "claude" : "codex"
+}
+
+function AgentPicker({ provider, select, disabled, report }: {
+  provider: Provider; select: (next: Provider) => void; disabled: boolean; report: (ready: boolean) => void
+}) {
+  const [connections, setConnections] = useState<Connections>()
+  const [checking, setChecking] = useState(false)
+  const [error, setError] = useState("")
+  async function check() {
+    setChecking(true)
+    setError("")
+    try { setConnections(await directorRequest<Connections>("/editor/agents")) }
+    catch (error) { setError(errorText(error)) }
+    finally { setChecking(false) }
+  }
+  useEffect(() => {
+    let active = true
+    void directorRequest<Connections>("/editor/agents").then(value => { if (active) setConnections(value) })
+      .catch(error => { if (active) setError(errorText(error)) })
+    return () => { active = false }
+  }, [])
+  const connection = connections?.[provider]
+  useEffect(() => report(connection === "ready"), [connection, report])
+  function choose(next: Provider) {
+    remember("reelio.provider", next)
+    select(next)
+  }
+  return <div className="agent-picker">
+    <label>Editing agent<select className={field} value={provider} disabled={disabled} onChange={event => choose(event.target.value as Provider)}>
+      <option value="codex">Codex</option><option value="claude">Claude Code</option>
+    </select></label>
+    <div className="agent-connection">
+      {connection === "ready" ? <span className="connected"><Check size={14} /> Signed in</span> :
+        <span>{checking || !connections && !error ? "Checking your agents…" : connection === "missing" ? "Agent not installed" : "Sign in to connect"}</span>}
+      {connection !== "ready" && <Button variant="outline" size="sm" type="button" disabled={disabled || checking} onClick={() => void check()}>Check again</Button>}
+    </div>
+    {connections && connection !== "ready" && <p>Install and sign in to {providerNames[provider]}, then return here.
+      {" "}<a href={provider === "codex" ? "https://developers.openai.com/codex/cli" : "https://code.claude.com/docs/en/quickstart"} target="_blank" rel="noreferrer">Setup guide</a></p>}
+    {error && <p role="alert">{error}</p>}
+  </div>
+}
+
+function Authorization({ provider, checked, change, disabled }: {
+  provider: Provider; checked: boolean; change: (next: boolean) => void; disabled: boolean
+}) {
+  return <label className="project-authorization"><input type="checkbox" checked={checked} disabled={disabled}
+    onChange={event => change(event.target.checked)} />
+    <span>Allow {providerNames[provider]} to use this project’s instructions and measured editing traits. Video and audio stay on this device.</span>
+  </label>
+}
+
+function submitEdit(project: string, provider: Provider, style: Style, instruction: string, sources?: string[], references?: string[], session?: string) {
+  return directorRequest<Job>(`/projects/${project}/automation`, "POST", {
+    provider, style, instruction, sources, references, session, authorized: true,
+  })
+}
+
+export function NewEdit({ style, open, close }: { style: Style; open: (project: string) => void; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [instruction, setInstruction] = useState("")
+  const [provider, setProvider] = useState(savedProvider)
+  const [ready, setReady] = useState(false)
+  const [allowed, setAllowed] = useState(false)
+  const [files, setFiles] = useState<File[]>([])
+  const [reference, setReference] = useState<File>()
+  const [progress, setProgress] = useState("")
+  const [error, setError] = useState("")
+  const [stagedProjectId, setStagedProjectId] = useState<string>()
+  const staged = useRef<{ project: Project; ids: Map<File, string> }>(null)
+  const controller = useRef<AbortController | null>(null)
+  useEffect(() => {
+    dialog.current?.showModal()
+    return () => controller.current?.abort()
+  }, [])
+  function choose(next: Provider) { setProvider(next); setAllowed(false) }
+
+  async function begin(event: FormEvent) {
+    event.preventDefault()
+    if (controller.current || !ready || !allowed || !files.length || (!instruction.trim() && style === "custom")) return
+    const pending = new AbortController()
+    controller.current = pending
+    setError("")
+    try {
+      setProgress("Preparing your project…")
+      const name = files[0].name.replace(/\.[^.]+$/, "").trim().slice(0, 100) || "New edit"
+      const current = staged.current ?? { project: await createProject(name), ids: new Map<File, string>() }
+      staged.current = current
+      setStagedProjectId(current.project.id)
+      const add = async (file: File) => {
+        if (pending.signal.aborted) throw new DOMException("Import cancelled", "AbortError")
+        const existing = current.ids.get(file)
+        if (existing) return existing
+        setProgress(`Importing ${file.name}…`)
+        const asset = file.size >= 64 * 1024 * 1024
+          ? await uploadLongRecording(current.project.id, file, pending.signal, false,
+            fraction => setProgress(`Importing ${file.name} · ${Math.round(fraction * 100)}%`))
+          : await importAsset(current.project.id, file, pending.signal)
+        current.ids.set(file, asset.id)
+        return asset.id
+      }
+      const sources = []
+      for (const file of files) sources.push(await add(file))
+      const references = reference ? [await add(reference)] : []
+      setProgress("Starting your edit…")
+      const job = await submitEdit(current.project.id, provider, style, instruction, sources, references)
+      remember(sessionKey(current.project.id), job.session)
+      open(current.project.id)
+    } catch (error) {
+      if (!pending.signal.aborted) setError(errorText(error))
+      else setError("Import paused. Start again to resume your project.")
+    } finally { controller.current = null; setProgress("") }
+  }
+
+  const title = recipes.find(recipe => recipe.id === style)?.title
+  return <dialog ref={dialog} className="edit-dialog" onCancel={event => { event.preventDefault(); if (!progress) close() }}>
+    <form onSubmit={event => void begin(event)}>
+      <header><div><p className="product-label">New edit</p><h2>{style === "custom" ? "What are we making?" : title}</h2></div>
+        <Button type="button" variant="outline" size="sm" disabled={!!progress} onClick={close}>Close</Button></header>
+      <label>Describe your edit <textarea className={field} rows={3} maxLength={1400} value={instruction}
+        disabled={!!progress} placeholder="Make a punchy opener, keep the strongest moment, and finish on the product."
+        required={style === "custom"} onChange={event => setInstruction(event.target.value)} /></label>
+      <label className="upload-choice"><FileVideo size={18} /> Source footage
+        <input type="file" accept="video/*,.mkv,.m4v" multiple required disabled={!!progress}
+          onChange={event => setFiles(Array.from(event.target.files ?? []).slice(0, 12))} /></label>
+      <label className="upload-choice">Reference video <span>Optional</span>
+        <input type="file" accept="video/*,.mkv,.m4v" disabled={!!progress}
+          onChange={event => setReference(event.target.files?.[0])} /></label>
+      <AgentPicker provider={provider} select={choose} disabled={!!progress} report={setReady} />
+      <Authorization provider={provider} checked={allowed} change={setAllowed} disabled={!!progress} />
+      {progress && <p role="status">{progress}</p>}
+      {error && <p role="alert" className="brief-error">{error}</p>}
+      <div className="brief-actions">
+        <Button type="submit" disabled={!!progress || !ready || !allowed || !files.length}>Start editing <ArrowRight size={15} /></Button>
+        {progress && <Button type="button" variant="outline" onClick={() => controller.current?.abort()}>Pause import</Button>}
+        {error && stagedProjectId && <Button type="button" variant="ghost" onClick={() => open(stagedProjectId)}>Open project</Button>}
+      </div>
+    </form>
+  </dialog>
+}
+
+function renderUrl(root: string, render: Render) {
+  return `/api${root}/renders/${render.id}/content`
+}
+
+export default function AgentEdit({ project, onEdited, onPreview }: {
+  project: Project; onEdited: () => void; onPreview: (url: string) => void
+}) {
+  const [provider, setProvider] = useState(savedProvider)
+  const [connected, setConnected] = useState(false)
+  const [allowed, setAllowed] = useState(false)
+  const [preferredStyle, setStyle] = useState<Style>()
+  const [instruction, setInstruction] = useState("")
+  const [job, setJob] = useState<Job | null>(null)
+  const [session, setSession] = useState(() => readPreference(sessionKey(project.id)))
+  const [status, setStatus] = useState<Status>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const root = `/projects/${project.id}/director/sessions/${session}`
+  const style = preferredStyle ?? job?.style ?? "custom"
+
+  useEffect(() => {
+    let alive = true
+    let timer: number
+    async function refresh() {
+      try {
+        const next = await directorRequest<Job | null>(`/projects/${project.id}/automation`)
+        if (!alive) return
+        setJob(next)
+        if (next) { setSession(next.session); remember(sessionKey(project.id), next.session) }
+      } catch { /* Keep the current edit visible across temporary connection issues. */ }
+      finally { if (alive) timer = window.setTimeout(() => void refresh(), 1200) }
+    }
+    void refresh()
+    return () => { alive = false; window.clearTimeout(timer) }
+  }, [project.id])
+
+  useEffect(() => {
+    if (!session) return
+    let alive = true
+    let timer: number
+    async function refresh() {
+      try {
+        const next = await directorRequest<Status>(`${root}/status`)
+        if (alive) setStatus(next)
+      } catch { /* A legacy or removed session can be replaced with a new edit. */ }
+      finally { if (alive) timer = window.setTimeout(() => void refresh(), 950) }
+    }
+    void refresh()
+    return () => { alive = false; window.clearTimeout(timer) }
+  }, [root, session])
+
+  const pending = status?.status === "approval" ? status.receipts.find(item => item.status !== "succeeded") : undefined
+  const isExport = status?.receipts.at(-1)?.stage_id === pending?.stage_id
+  const preview = status?.renders.findLast(render => render.preview && render.status === "succeeded")
+  const final = status?.renders.findLast(render => !render.preview && render.status === "succeeded")
+  // Show the last completed preview during a refinement, including if the new run fails.
+  const previewUrl = preview ? renderUrl(root, preview) : ""
+  const announced = useRef("")
+  useEffect(() => {
+    if (previewUrl && previewUrl !== announced.current) {
+      announced.current = previewUrl
+      onPreview(previewUrl)
+      onEdited()
+    }
+  }, [previewUrl, onEdited, onPreview])
+  const working = job?.status === "working" || status?.status === "running" || status?.status === "queued"
+
+  async function run(operation: () => Promise<void>) {
+    if (busy) return
+    setBusy(true); setError("")
+    try { await operation() }
+    catch (error) { setError(errorText(error)) }
+    finally { setBusy(false) }
+  }
+
+  function send(event: FormEvent) {
+    event.preventDefault()
+    if (!allowed || !connected || working || !(style !== "custom" || instruction.trim())) return
+    void run(async () => {
+      const next = await submitEdit(project.id, provider, style, instruction, undefined, undefined, session ?? undefined)
+      remember(sessionKey(project.id), next.session)
+      setSession(next.session); setJob(next); setInstruction("")
+    })
+  }
+
+  function approve() {
+    if (!pending || !status?.plan_id) return
+    void run(async () => {
+      if (!pending.approved) {
+        const path = `${root}/stages/${pending.stage_id}`
+        const grant = await directorRequest<{ token: string }>(`${path}/grant`, "POST", undefined, true)
+        await directorRequest(`${path}/approve`, "POST", grant)
+      }
+      setStatus(await directorRequest<Status>(`${root}/resume`, "POST", { plan_id: status.plan_id }))
+      onEdited()
+    })
+  }
+
+  return <section className="agent-edit" aria-labelledby="agent-edit-heading">
+    <div className="director-heading"><span aria-hidden="true"><Sparkles size={17} /></span><h2 id="agent-edit-heading">AI Director</h2></div>
+    {job?.status === "working" && <p role="status">{job.stage}…</p>}
+    {status?.status === "running" && job?.status !== "working" && <p role="status">Preparing your video…</p>}
+    {job?.status === "failed" && <p role="alert" className="brief-error">{job.stage}</p>}
+    {job?.status === "cancelled" && <p role="status">Edit cancelled.</p>}
+    {job?.summary && job.status === "ready" && <p className="direction-summary">{job.summary}</p>}
+    {job?.warning && <p role="status">{job.warning}</p>}
+    {status?.status === "failed" && <p role="alert" className="brief-error">The video could not be prepared. Try again or request a revised edit.</p>}
+    {pending && job?.status !== "working" && <div className="review-step">
+      <strong>{isExport ? "Preview ready" : "Your edit is ready to apply"}</strong>
+      <p>{isExport ? "Watch the preview, request a change, or approve the final export." : "Approve the proposed changes to see your preview."}</p>
+      <Button type="button" disabled={busy} onClick={approve}>{isExport ? "Approve and export" : "Approve edit"}</Button>
+    </div>}
+    {final && <a className="download-result" href={renderUrl(root, final)} download="reelio-export.mp4">Download finished video <ArrowRight size={15} /></a>}
+    {(working || pending) && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void run(async () => {
+      if (job?.status === "working") await directorRequest(`/projects/${project.id}/automation/${job.id}/cancel`, "POST")
+      else setStatus(await directorRequest<Status>(`${root}/cancel`, "POST"))
+    })}>{working ? "Cancel current edit" : "Cancel this version"}</Button>}
+    <form className="edit-brief" onSubmit={send}>
+      <label>{session ? "Request a change" : "Describe your edit"}
+        <textarea className={field} rows={3} maxLength={1400} value={instruction} disabled={working || busy}
+          placeholder={session ? "Try a stronger opening or a warmer look." : "Make a crisp product video with a quick opening."}
+          onChange={event => setInstruction(event.target.value)} /></label>
+      <label>Style<select aria-label="Style" className={field} value={style} disabled={working || busy} onChange={event => setStyle(event.target.value as Style)}>
+        {recipes.map(recipe => <option key={recipe.id} value={recipe.id}>{recipe.title}</option>)}
+      </select></label>
+      <details open={!connected || undefined}><summary>Connected agent</summary>
+        <AgentPicker provider={provider} select={next => { setProvider(next); setAllowed(false) }} disabled={busy || !!working} report={setConnected} />
+      </details>
+      <Authorization provider={provider} checked={allowed} change={setAllowed} disabled={busy || !!working} />
+      <Button type="submit" disabled={busy || !!working || !connected || !allowed || !project.assets.length || !instruction.trim() && style === "custom"}>
+        {session ? "Send refinement" : "Start editing"} <ArrowRight size={15} />
+      </Button>
+    </form>
+    {error && <p role="alert" className="brief-error">{error}</p>}
+  </section>
+}

@@ -4,7 +4,7 @@ import { lstat, mkdtemp, open, readFile, readdir, rm, unlink, writeFile } from "
 import { createInterface } from "node:readline/promises"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { active, atomic, file, installed, installationId, json, locked, paths, run } from "./common.mjs"
+import { active, atomic, file, installed, installationId, json, locked, paths, run, uuid } from "./common.mjs"
 import { backendEnv, inspect, install, npmOptions, npmPath, pythonPath, supportedNode, verifyPackage } from "./runtime.mjs"
 import { backendHealthy, browser, service, start, stop } from "./supervisor.mjs"
 import { mcp } from "./mcp.mjs"
@@ -12,7 +12,8 @@ import { mcp } from "./mcp.mjs"
 const source = dirname(fileURLToPath(import.meta.url))
 const help = `Reelio runs locally in your browser.
 
-reelio [--no-browser]                    Set up and launch the editor
+reelio [--no-browser]                    Set up and open the homepage
+reelio --editor | --project UUID         Resume in the editor or open a project
 reelio setup [--approve-downloads]       Install locked runtime dependencies
 reelio setup --repair [--offline]       Rebuild the runtime in a new installation
 reelio doctor                            Check local requirements
@@ -43,7 +44,7 @@ MCP options:   --workspace PATH (Claude project scope), repeatable --project-id 
 const setupFlags = ["approve-downloads", "offline", "repair", "extended", "renderer", "accept-remotion",
   "python", "uv", "ffmpeg", "ffprobe", "chrome", "motion-cache-mib", "mask-cache-mib"]
 const commandFlags = {
-  launch: [...setupFlags, "no-browser", "port"], setup: setupFlags,
+  launch: [...setupFlags, "no-browser", "port", "editor", "project"], setup: setupFlags,
   doctor: ["python", "uv", "ffmpeg", "ffprobe", "chrome"],
   start: ["port"], stop: ["force"], status: [], logs: [], version: [],
   mcp: ["yes", "workspace", "project-id", "media-root", "director-only"],
@@ -51,7 +52,7 @@ const commandFlags = {
   cache: ["yes"], uninstall: ["yes"], help: [],
 }
 const switches = new Set(["json", "approve-downloads", "offline", "repair", "extended", "renderer", "accept-remotion",
-  "no-browser", "force", "yes", "director-only", "rollback", "check-registry"])
+  "no-browser", "editor", "force", "yes", "director-only", "rollback", "check-registry"])
 const integers = new Map([["port", [0, 65535]], ["motion-cache-mib", [0, 4096]], ["mask-cache-mib", [0, 4096]]])
 const camel = flag => flag.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()).replace(/CacheMib$/, "Cache")
 
@@ -96,6 +97,9 @@ export function parse(argv) {
     }
   } else if (command === "cache" ? verb !== "clean" || positionals.length !== 1 : positionals.length) {
     throw new Error(`Unexpected arguments for ${command}.`)
+  }
+  if (options.project !== undefined && (!uuid.test(options.project) || options.editor)) {
+    throw new Error("Use --project with one project UUID, or use --editor.")
   }
   const updateModes = [options.from, options.rollback, options.checkRegistry].filter(Boolean).length
   if (updateModes > 1 || Boolean(options.from) !== Boolean(options.sha512) ||
@@ -272,8 +276,9 @@ async function main(argv) {
     }
     if (!runtime) throw new Error("Run reelio setup first.")
     const running = await start(p, runtime, options.port)
-    show(`http://127.0.0.1:${running.port}/#editor`, options)
-    if (command === "launch" && !options.noBrowser) await browser(running.port)
+    const route = options.project ? `#editor/${options.project.toLowerCase()}` : options.editor || command === "start" ? "#editor" : ""
+    show(`http://127.0.0.1:${running.port}/${route}`, options)
+    if (command === "launch" && !options.noBrowser) await browser(running.port, route)
   })
 }
 

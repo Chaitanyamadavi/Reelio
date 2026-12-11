@@ -195,6 +195,17 @@ class TranscriptionJobs:
         if worker:
             worker.join(timeout=5)
 
+    def cancel_job(self, project_id: UUID, job_id: UUID) -> None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if (
+                job
+                and job.project_id == project_id
+                and self._active == job_id
+                and self._cancel
+            ):
+                self._cancel.set()
+
     def get(self, project_id: UUID, job_id: UUID | None = None) -> TranscriptionStatus:
         with self._lock:
             if job_id is None:

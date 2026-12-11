@@ -15,10 +15,10 @@ Use packages from your OS or the vendor. Reelio does not download Python, uv, FF
 
 ## Install a local tarball
 
-From a source checkout, maintainers can run `npm ci` and `npm run pack:cli`. The default output is `artifacts/cli-distribution/reelio-0.13.0.tgz`. The pack command takes an optional output directory and supports `REELIO_PACKAGE_NAME=@your-scope/reelio` and `REELIO_PACKAGE_VERSION=0.13.0`. The executable is always `reelio`. Obtain the tarball and its trusted checksum from your distributor.
+From a source checkout, maintainers can run `npm ci` and `npm run pack:cli`. The default output is `artifacts/cli-distribution/reelio-0.14.0.tgz`. The pack command takes an optional output directory and supports `REELIO_PACKAGE_NAME=@your-scope/reelio` and `REELIO_PACKAGE_VERSION=0.14.0`. The executable is always `reelio`. Obtain the tarball and its trusted checksum from your distributor.
 
 ```sh
-npm install --global --ignore-scripts ./reelio-0.13.0.tgz
+npm install --global --ignore-scripts ./reelio-0.14.0.tgz
 reelio doctor
 reelio setup --approve-downloads
 reelio
@@ -27,7 +27,7 @@ reelio
 Without a global installation:
 
 ```sh
-npm exec --ignore-scripts --package ./reelio-0.13.0.tgz -- reelio
+npm exec --ignore-scripts --package ./reelio-0.14.0.tgz -- reelio
 ```
 
 For a future published package, the proposed short form is `npx reelio`. Use `npx --package @your-scope/reelio reelio` for a scoped name. Use either registry form only after confirming the publisher and package. Reelio has not published or claimed these names.
@@ -57,13 +57,15 @@ Set `--motion-cache-mib` (default 512) and `--mask-cache-mib` (default 256) on `
 
 ## Launch, diagnose and stop
 
-`reelio` launches the editor. Use `reelio start --port 0` for a system-selected port without a browser, or set another loopback port. If a preferred port is busy, use an unused port. `reelio status` prints the current URL and health. `reelio logs` shows the end of the backend log. `reelio version` lists the selected runtime and component versions.
+`reelio` opens the homepage. `reelio --editor` opens the project workspace and `reelio --project UUID` opens a specific project. Use `reelio start --port 0` for a system-selected port without a browser, or set another loopback port. If a preferred port is busy, use an unused port. `reelio status` prints the current URL and health. `reelio logs` shows the end of the backend log. `reelio version` lists the selected runtime and component versions.
 
 Use `reelio stop` after editing and rendering have finished. `reelio stop --force` permits shutdown with work underway. A loopback supervisor owns shutdown and signals only its Python child. Browser origins, MCP approvals and the single-writer project lease are enforced by the backend. Run one server per project root.
 
 ## Connect an agent
 
-Choose a project UUID from the editor. Check the displayed configuration, then repeat with `--yes`.
+For browser-led editing, choose a style or start a new edit, import footage and an optional local reference, then select a signed-in Codex or Claude Code client. Confirm what the client can use and approve the edit and final export in Reelio.
+
+The advanced MCP setup below remains available for directing projects from an external agent. Check the displayed configuration, then repeat with `--yes`.
 
 ```sh
 reelio mcp setup codex --project-id YOUR_PROJECT_UUID
@@ -90,4 +92,4 @@ Uninstall removes the app runtimes and preserves projects, source media, runtime
 
 ## Licensing and public distribution
 
-The tarball uses the repository's Apache-2.0 license and includes notices for bundled frontend libraries and Geist. Its compiled editor contains no demonstration footage. Python wheels and Remotion are acquired separately from their locked registries. Linux FFmpeg, Chromium and model weights are separately provisioned. Remotion usage eligibility and reporting, browser and FFmpeg binary redistribution and notices, codec obligations, exact model weight terms, and full platform validation remain public-release gates. See the source repository’s Phase 12 dependency inventory and release-readiness report for those gates. Local package tests and performance measurements are recorded in the Phase 13 CLI verification report.
+The tarball uses the repository's Apache-2.0 license and includes notices for bundled frontend libraries and Geist. It includes the curated Reelio skill examples and their attribution. User media and other development footage stay outside the package. Python wheels and Remotion are acquired separately from their locked registries. Linux FFmpeg, Chromium and model weights are separately provisioned. Remotion usage eligibility and reporting, browser and FFmpeg binary redistribution and notices, codec obligations, exact model weight terms, and full platform validation remain public-release gates. See the source repository’s Phase 12 dependency inventory and release-readiness report for those gates. Local package tests and performance measurements are recorded in the Phase 13 CLI verification report.

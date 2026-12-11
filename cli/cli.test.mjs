@@ -26,6 +26,10 @@ test("default launch, repeated scopes, numbers and command-specific flags", () =
   assert.equal(parsed.options.home, "/test/a b")
   assert.equal(parsed.options.projects.length, 2)
   assert.equal(parse(["start", "--port", "0"]).options.port, 0)
+  assert.equal(parse(["--editor"]).options.editor, true)
+  assert.equal(parse(["--project", project]).options.project, project)
+  assert.throws(() => parse(["--project", "invalid"]), /project UUID/)
+  assert.throws(() => parse(["--editor", "--project", project]), /project UUID/)
   assert.equal(parse(["setup", "--motion-cache-mib", "0"]).options.motionCache, 0)
   for (const args of [["start", "--port", "65536"], ["stop", "--port", "8"], ["--port", "foo"],
     ["mcp", "setup"], ["setup", "--offline", "--approve-downloads"], ["update", "--from", "/test/a"],

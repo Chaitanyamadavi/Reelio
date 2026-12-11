@@ -5,10 +5,10 @@ transcribe speech, animate graphics, mix audio, and export a styled MP4 from the
 
 ## Local installation
 
-Use the npm CLI to run the compiled browser editor and backend from a single loopback address. The CLI uses an isolated Python environment and keeps projects outside npm caches. Codex and Claude Code are optional.
+Use the npm CLI to run the compiled browser editor and backend from a single loopback address. The CLI uses an isolated Python environment and keeps projects outside npm caches. Start from the homepage, choose a style or brief, and review an edit made with your installed Codex or Claude Code client. Manual editing is also available. [Browser-led editing guide](docs/automation-first.md)
 
 ```sh
-npm exec --ignore-scripts --package ./reelio-0.13.0.tgz -- reelio
+npm exec --ignore-scripts --package ./reelio-0.14.0.tgz -- reelio
 ```
 
 See the [installation guide](docs/install.md) for building or installing a local tarball, system requirements, optional engines, updates and MCP setup. The registry commands `npx reelio` and `npx --package @your-scope/reelio reelio` are proposed distribution forms. No package has been published. [Clean-install verification and benchmarks](docs/cli-verification.md)

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -69,7 +70,14 @@ def verify(cli: Path, home: Path, update: Path, project: str) -> dict:
         assert not any(
             set(name.split("/"))
             & {".venv", ".env", "node_modules", "tests", "__pycache__"}
-            or name.endswith((".mp4", ".webm", ".tflite", ".exe"))
+            or name.endswith((".webm", ".tflite", ".exe"))
+            or (
+                name.endswith(".mp4")
+                and not re.fullmatch(
+                    r"package/payload/web/assets/(?:reelio-demo|clean-cut(?:-before)?|caption-studio|podcast-polish|cinematic-intro|product-showcase|custom)-[A-Za-z0-9_-]+\.mp4",
+                    name,
+                )
+            )
             for name in names
         )
         assert all(member.isfile() or member.isdir() for member in tar.getmembers())

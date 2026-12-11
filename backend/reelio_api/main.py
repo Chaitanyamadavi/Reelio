@@ -12,6 +12,8 @@ from reelio_core.errors import ProjectError
 
 from .audio import catalog as audio_catalog
 from .audio import router as audio_router
+from .automation import automation
+from .automation import router as automation_router
 from .camera import catalog as camera_catalog
 from .camera import router as camera_router
 from .camera import tracker
@@ -50,6 +52,7 @@ async def lifespan(_app: FastAPI):
         try:
             yield
         finally:
+            await to_thread.run_sync(automation.shutdown)
             await to_thread.run_sync(director.shutdown)
             await to_thread.run_sync(analyses.shutdown)
             await to_thread.run_sync(batches.shutdown)
@@ -62,6 +65,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Reelio API", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.include_router(router)
+app.include_router(automation_router)
 app.include_router(diagnostics_router)
 app.include_router(editing_router)
 app.include_router(audio_router)

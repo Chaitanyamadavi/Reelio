@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react"
-import Projects from "@/Projects"
+import { lazy, Suspense, useEffect, useState } from "react"
 import Landing from "@/Landing"
+import { NewEdit } from "@/AgentEdit"
+import type { Style } from "@/lib/skills"
 import { Button } from "@/components/ui/button"
+
+const Projects = lazy(() => import("@/Projects"))
 
 const statusLabels = {
   checking: "Checking connection…",
@@ -17,11 +20,17 @@ const statusColors = {
 
 type HealthStatus = keyof typeof statusLabels
 
+function editorRoute() {
+  return window.location.hash.match(/^#editor(?:\/([0-9a-f-]{36}))?$/i)
+}
+
 export default function App() {
-  const [editor, setEditor] = useState(() => window.location.hash === "#editor")
+  const [route, setRoute] = useState(editorRoute)
+  const [style, setStyle] = useState<Style | null>(null)
+  const editor = !!route
 
   useEffect(() => {
-    const navigate = () => setEditor(window.location.hash === "#editor")
+    const navigate = () => setRoute(editorRoute())
     window.addEventListener("hashchange", navigate)
     return () => window.removeEventListener("hashchange", navigate)
   }, [])
@@ -51,9 +60,10 @@ export default function App() {
         <span aria-hidden="true" className={`size-2 rounded-full ${statusColors[status]}`} />
         {statusLabels[status]}
       </span>
-      {editor && status === "online" && <a className="text-xs underline underline-offset-4" href="/api/diagnostics?download=true">
-        Download diagnostics
-      </a>}
+      {editor && status === "online" && <details className="connection-details">
+        <summary aria-label="Local connection details">Details</summary>
+        <a href="/api/diagnostics?download=true">Download diagnostics</a>
+      </details>}
       {status === "offline" && <Button type="button" size="sm" variant="outline" onClick={() => {
         setStatus("checking")
         setAttempt((previous) => previous + 1)
@@ -61,16 +71,22 @@ export default function App() {
     </div>
   )
 
-  if (editor) return <Projects connection={connection} home={() => {
-    window.location.hash = ""
-    setEditor(false)
-  }} />
+  function openEditor(project?: string) {
+    setStyle(null)
+    window.location.hash = project ? `editor/${project}` : "editor"
+    setRoute(editorRoute())
+  }
+
+  if (editor) return <Suspense fallback={<p className="editor-loading" role="status">Opening editor…</p>}>
+    <Projects connection={connection} initialProject={route?.[1]} automation home={() => {
+      window.location.hash = ""
+      setRoute(null)
+    }} />
+  </Suspense>
 
   return <>
-    <Landing openEditor={() => {
-      window.location.hash = "editor"
-      setEditor(true)
-    }} />
+    <Landing openEditor={() => openEditor()} startEdit={setStyle} />
+    {style && <NewEdit key={style} style={style} open={openEditor} close={() => setStyle(null)} />}
     <div className="landing-connection">{connection}</div>
   </>
 }

@@ -96,7 +96,7 @@ export async function executable(names, explicit) {
 }
 
 export function cleanEnv() {
-  const keep = /^(?:path|home|userprofile|systemroot|systemdrive|windir|comspec|pathext|appdata|localappdata|programfiles(?:\(x86\))?|tmpdir|tmp|temp|lang|lc_[a-z_]+|xdg_[a-z_]+|display|wayland_display|xauthority|dbus_session_bus_address|https?_proxy|no_proxy|ssl_cert_file|ssl_cert_dir|cuda_visible_devices|nvidia_visible_devices)$/i
+  const keep = /^(?:path|home|userprofile|systemroot|systemdrive|windir|comspec|pathext|appdata|localappdata|programfiles(?:\(x86\))?|tmpdir|tmp|temp|lang|lc_[a-z_]+|xdg_[a-z_]+|display|wayland_display|xauthority|dbus_session_bus_address|codex_home|claude_config_dir|https?_proxy|no_proxy|ssl_cert_file|ssl_cert_dir|cuda_visible_devices|nvidia_visible_devices)$/i
   return Object.fromEntries(Object.entries(process.env).filter(([key]) => keep.test(key)))
 }
 

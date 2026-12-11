@@ -76,6 +76,7 @@ try {
     }
     if (!found) throw new Error(`Missing notice for ${name}`)
   }
+  notices.push(await readFile(join(root, "frontend/src/assets/NOTICE.md"), "utf8"))
   await writeFile(join(stage, "NOTICE"), notices.join("\n\n" + "-".repeat(60) + "\n\n"))
   await writeFile(join(stage, "package.json"), JSON.stringify(metadata, null, 2))
   for (const entry of await readdir(stage, { recursive: true, withFileTypes: true })) {
