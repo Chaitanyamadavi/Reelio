@@ -68,6 +68,7 @@ from reelio_transcribe.models import Device, Language, ModelName, TranscriptPage
 from .audio import register_audio_tools
 from .camera import register_camera_tools
 from .client import PROJECTS_PATH, ReelioClient, loopback_origin
+from .clipping import register_clipping_tools
 from .scene import register_scene_tools
 from .visual import register_visual_tools
 
@@ -987,4 +988,5 @@ def create_server(api_url: str, media_roots: tuple[Path, ...] = ()) -> FastMCP:
     register_camera_tools(server, _api)
     register_visual_tools(server, _api)
     register_scene_tools(server, _api)
+    register_clipping_tools(server, _api)
     return server

@@ -19,6 +19,34 @@ from reelio_mcp.client import loopback_origin
 
 BACKEND = Path(__file__).resolve().parents[1]
 TOOL_NAMES = {
+    "start_clipping_analysis",
+    "list_clipping_analyses",
+    "get_analysis_status",
+    "cancel_clipping_analysis",
+    "resume_clipping_analysis",
+    "attach_existing_transcript",
+    "get_transcript_segments",
+    "search_transcript",
+    "get_media_analysis_summary",
+    "generate_clip_candidates",
+    "list_clip_candidates",
+    "get_clip_candidate",
+    "rank_clip_candidates",
+    "update_clip_boundaries",
+    "create_custom_clip_candidate",
+    "select_clip_candidates",
+    "list_clipping_styles",
+    "save_clipping_style",
+    "apply_clipping_style",
+    "create_short_project",
+    "generate_shorts_batch",
+    "preview_short",
+    "list_generated_shorts",
+    "export_shorts_batch",
+    "get_batch_status",
+    "list_shorts_export_history",
+    "cancel_batch_job",
+    "retry_batch_job",
     "list_scenes",
     "get_scene",
     "create_scene",
@@ -841,5 +869,114 @@ def test_stdio_scene_operations_use_authoritative_revision(local_api):
             await call(session, "undo", project_id=project_id, revision=1)
             page = await call(session, "list_scenes", project_id=project_id, limit=5)
             assert page["scenes"] == []
+
+    asyncio.run(exercise())
+
+
+def test_stdio_clipping_reviews_candidates_and_creates_a_shared_short(
+    local_api, tmp_path, ffprobe
+):
+    media = tmp_path / "demo.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=160x90:r=10:d=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=440:d=10",
+            "-c:v",
+            "libx264",
+            "-threads",
+            "1",
+            "-preset",
+            "ultrafast",
+            "-c:a",
+            "aac",
+            str(media),
+        ],
+        check=True,
+        timeout=15,
+    )
+
+    async def exercise():
+        async with connect(local_api, tmp_path) as session:
+            project = await call(session, "create_project", name="MCP clipping source")
+            project_id = project["id"]
+            asset = await call(
+                session, "import_media", project_id=project_id, source_path=str(media)
+            )
+            async with httpx.AsyncClient(trust_env=False) as client:
+                source = await client.put(
+                    f"{local_api}/api/projects/{project_id}/clipping/inputs/transcript",
+                    json={
+                        "asset_id": asset["id"],
+                        "cues": [
+                            {
+                                "text": "Why use one variable?",
+                                "start_us": 0,
+                                "end_us": 4_000_000,
+                            }
+                        ],
+                    },
+                )
+                assert source.status_code == 200, source.text
+            status = await call(
+                session,
+                "start_clipping_analysis",
+                project_id=project_id,
+                analysis={"asset_ids": [asset["id"]], "speech": "provided"},
+            )
+            params = {"project_id": project_id, "analysis_id": status["id"]}
+            deadline = monotonic() + 15
+            while status["status"] in {"running", "queued"} and monotonic() < deadline:
+                await asyncio.sleep(0.1)
+                status = await call(session, "get_analysis_status", **params)
+            assert status["status"] == "succeeded", status
+            found = await call(
+                session,
+                "search_transcript",
+                **params,
+                query="variable",
+                start_us=100,
+                end_us=9_000_000,
+                limit=1,
+            )
+            assert found["items"][0]["cue"]["text"] == "Why use one variable?"
+            generated = await call(
+                session,
+                "generate_clip_candidates",
+                **params,
+                options={"revision": 0, "duration_us": 5_000_000, "limit": 2},
+            )
+            pick = generated["items"][0]
+            ranked = await call(
+                session,
+                "rank_clip_candidates",
+                **params,
+                recommendations={
+                    "revision": generated["revision"],
+                    "recommendations": [
+                        {
+                            "id": pick["id"],
+                            "recommendation": {"title": "Change one thing", "rank": 1},
+                        }
+                    ],
+                },
+            )
+            assert ranked["items"][0]["score"] == pick["score"]
+            result = await call(
+                session,
+                "create_short_project",
+                **params,
+                candidate_id=pick["id"],
+                plan={"revision": ranked["revision"], "output": {"width": 360}},
+            )
+            assert result["items"][0]["short"]["name"] == "Change one thing"
 
     asyncio.run(exercise())

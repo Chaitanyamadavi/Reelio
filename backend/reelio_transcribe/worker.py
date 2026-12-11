@@ -7,7 +7,7 @@ from uuid import UUID
 
 from reelio_core.models import MAX_TIMESTAMP_US, WordTiming
 
-from .models import Transcript, TranscriptSegment
+from .models import Transcript, TranscriptionOptions, TranscriptSegment
 
 
 def seconds_us(seconds: float) -> int:
@@ -46,6 +46,58 @@ def parse_segments(segments, duration_us: int) -> tuple[TranscriptSegment, ...]:
     return tuple(sorted(parsed, key=lambda segment: segment.start_us))
 
 
+def load_model(cache: Path, options):
+    try:
+        from faster_whisper import WhisperModel
+        from faster_whisper.utils import download_model
+    except ImportError as error:
+        raise RuntimeError(
+            "Install transcription support with uv sync --project backend --extra transcription --locked."
+        ) from error
+
+    try:
+        model_path = download_model(
+            options.model,
+            cache_dir=str(cache),
+            local_files_only=not options.allow_download,
+        )
+    except Exception as error:
+        message = (
+            "The model download failed. Check the connection and available disk space."
+            if options.allow_download
+            else "This model is not cached. Approve its download or select a cached model."
+        )
+        raise RuntimeError(message) from error
+
+    return WhisperModel(
+        model_path,
+        device=options.device,
+        compute_type="int8" if options.device == "cpu" else "int8_float16",
+        cpu_threads=2,
+        local_files_only=True,
+    )
+
+
+def transcribe_audio(model, path: Path, duration_us: int, language: str | None):
+    import numpy as np
+
+    with wave.open(str(path), "rb") as wav:
+        if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (
+            1,
+            2,
+            16000,
+        ):
+            raise ValueError("Expected mono 16 kHz PCM audio.")
+        audio = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype(
+            np.float32
+        )
+        audio /= 32768
+    if not audio.size:
+        return (), language or "en"
+    segments, info = model.transcribe(audio, language=language, word_timestamps=True)
+    return parse_segments(segments, duration_us), info.language
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("audio", type=Path)
@@ -59,59 +111,27 @@ def main() -> None:
     parser.add_argument("--device", choices=["cpu", "cuda"], required=True)
     parser.add_argument("--allow-download", action="store_true")
     args = parser.parse_args()
+    options = TranscriptionOptions(
+        model=args.model,
+        language=args.language,
+        device=args.device,
+        allow_download=args.allow_download,
+    )
     try:
-        import numpy as np
-        from faster_whisper import WhisperModel
-        from faster_whisper.utils import download_model
-    except ImportError:
-        sys.exit(
-            "Install transcription support with uv sync --project backend --extra transcription --locked."
-        )
-
+        model = load_model(args.cache, options)
+    except RuntimeError as error:
+        sys.exit(str(error))
     try:
-        model_path = download_model(
-            args.model,
-            cache_dir=str(args.cache),
-            local_files_only=not args.allow_download,
-        )
-    except Exception:
-        if not args.allow_download:
-            sys.exit(
-                "This model is not cached. Approve its download or select a cached model."
-            )
-        sys.exit(
-            "The model download failed. Check the connection and available disk space."
-        )
-
-    try:
-        model = WhisperModel(
-            model_path,
-            device=args.device,
-            compute_type="int8" if args.device == "cpu" else "int8_float16",
-            cpu_threads=2,
-            local_files_only=True,
-        )
-        with wave.open(str(args.audio), "rb") as wav:
-            if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (
-                1,
-                2,
-                16000,
-            ):
-                raise ValueError("Expected mono 16 kHz PCM audio.")
-            audio = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype(
-                np.float32
-            )
-            audio /= 32768
-        segments, info = model.transcribe(
-            audio, language=args.language, word_timestamps=True
+        segments, language = transcribe_audio(
+            model, args.audio, args.duration_us, options.language
         )
         result = Transcript(
             id=args.transcript_id,
             asset_id=args.asset_id,
             model=args.model,
-            language=info.language,
+            language=language,
             duration_us=args.duration_us,
-            segments=parse_segments(segments, args.duration_us),
+            segments=segments,
         )
         args.output.write_text(result.model_dump_json(), encoding="utf-8")
     except Exception:

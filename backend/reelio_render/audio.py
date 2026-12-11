@@ -321,6 +321,7 @@ def mix_graph(
     combined = "".join(f"[{name}]" for name in names.values())
     filters.append(
         f"{combined}amix=inputs={len(names)}:normalize=0:duration=first,"
-        "alimiter=limit=0.87:level=0:latency=1[audiomix]"
+        f"alimiter=limit=0.87:level=0:latency=1,apad=whole_len={length},"
+        f"atrim=end_sample={length},asetpts=N/SR/TB[audiomix]"
     )
     return inputs, filters
