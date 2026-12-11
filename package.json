@@ -15,8 +15,10 @@
     "dev:web": "npm run dev --workspace @reelio/frontend",
     "build": "npm run build --workspace @reelio/frontend && npm run build --workspace @reelio/renderer",
     "lint": "npm run lint --workspace @reelio/frontend && npm run lint --workspace @reelio/renderer && uv run --directory backend --locked ruff check . && uv run --directory backend --locked ruff format --check .",
-    "test": "npm run test --workspace @reelio/frontend && npm run test --workspace @reelio/renderer && uv run --directory backend --locked python -m pytest",
-    "demo:motion": "uv run --directory backend --locked python -m reelio_render.demo"
+    "test": "npm run test:cli && npm run test --workspace @reelio/frontend && npm run test --workspace @reelio/renderer && uv run --directory backend --locked python -m pytest",
+    "demo:motion": "uv run --directory backend --locked python -m reelio_render.demo",
+    "pack:cli": "node scripts/pack-cli.mjs",
+    "test:cli": "node cli/cli.test.mjs"
   },
   "devDependencies": {
     "concurrently": "^10.0.7"

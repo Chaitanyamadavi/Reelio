@@ -215,21 +215,27 @@ class ProjectStore:
 
     @contextmanager
     def lease(self):
-        """Serialize API processes using the same root on the verified Linux host."""
+        """Serialize backend processes using the same root."""
         self.root.mkdir(parents=True, exist_ok=True)
-        if os.name != "posix":
-            yield
-            return
-        import fcntl
-
+        path = self.root / ".reelio-writer.lock"
+        if path.is_symlink():
+            raise StorageError("The project lease must be a local file.")
         flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(self.root / ".reelio-writer.lock", flags, 0o600)
+        fd = os.open(path, flags, 0o600)
         try:
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as error:
+                if os.name == "nt":
+                    import msvcrt
+
+                    # Windows supports locking a byte past the end of a file.
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as error:
                 raise StorageError(
-                    "Another Reelio backend already owns this project directory."
+                    "Another Reelio backend already owns this project directory, or the lease is unavailable."
                 ) from error
             yield
         finally:

@@ -1,0 +1,11 @@
+{
+  "name": "reelio",
+  "version": "0.13.0",
+  "description": "Local-first video editor and optional Reelio MCP server",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": { "node": "^22.13.0 || ^24.0.0 || >=26.0.0" },
+  "bin": { "reelio": "./bin.mjs" },
+  "files": ["*.mjs", "manifest.json", "payload", "LICENSE", "NOTICE", "README.md"],
+  "publishConfig": { "access": "restricted" }
+}
