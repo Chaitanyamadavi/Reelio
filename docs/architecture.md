@@ -500,3 +500,66 @@ its scene-relative position, and export samples it on Reelio's rational output
 frame grid. Browser event timing depends on host scheduling and live site
 behavior. Use screenshot and Reelio keyframes for exact output timing.
 Recorded browser sound and authenticated profiles are outside this workflow.
+
+## Intelligent clipping
+
+Clipping uses the authoritative FastAPI process and the existing heavyweight
+job slot. Source media is streamed to an owned file. Large editor imports
+use resumable 8 MiB writes with explicit offsets. The final import probes
+the existing staged file and moves it into project media. Each generated
+short has its own UUID, settings, manifest and history, with immutable media
+hard-linked from the source project on the same filesystem. Project
+creation publishes a staged directory atomically. A retry of the same
+candidate and editing plan returns the existing short. A changed source
+fingerprint invalidates generation and analysis resume. Existing projects
+require no manifest migration.
+
+A project-local SQLite workspace stores input attachments, requests,
+completed chunks, transcript cues, candidate revisions, custom styles,
+short receipts and batch export states. An analysis snapshots its input
+attachments when it is created. A worker processes each selected recording
+in 60-second source-time intervals. It decodes audio in bounded PCM chunks
+and samples one low-resolution grayscale frame per second. Audio activity,
+peaks and transients reuse the Audio Engine calculations. Frame-difference
+events estimate visible changes. Optional OpenCV face samples provide
+normalized centers for a conservative camera trajectory. The Camera Engine
+renders that trajectory, with centered framing when samples are missing.
+
+The existing Whisper worker logic provides local word timestamps. Clipping
+keeps one model process resident for a job and supplies one bounded WAV at
+a time. Cancellation stops the FFmpeg or speech process between committed
+checkpoints. Signals and silence are saved before transcription. Cue
+insertion, chunk completion and job progress commit together. After a
+restart, a previous owner's incomplete job is shown as interrupted.
+Resume rechecks the source fingerprint and skips complete work. A source
+range never crosses an unfinished analysis gap. Transcription is optional
+and sample timing near Whisper chunk edges can lose context.
+
+Feature extraction is deterministic and lexical. It estimates sentence,
+paragraph, question/answer and topic boundaries from timestamped words,
+punctuation and pauses. Candidate windows combine speech cues, regular
+coverage, high-activity points, optional chat spikes, and user marks.
+Boundaries snap near complete cues where available. Candidates with
+insufficient activity are omitted. Ranges sharing at least 60% of the
+shorter interval are deduplicated per recording. Weight-adjusted component
+scores are stored apart from editorial recommendations. MCP can query a page
+or a time slice of transcript data and send an editorial rank, title,
+description, hook or style without rewriting the measurements.
+
+Short production plans through Cut and projects source-aligned words through
+Typography. Conservative pacing keeps the boundaries inspectable. Motion
+generates optional headlines and transition layers. Audio mixes source and
+imported music, applies dialogue processing, and can duck music or add an
+accent. Camera applies portrait framing. Visual applies optional looks and
+background treatments; opt-in person masks use the existing segmentation
+implementation. Scene adds bookends and artwork, including a visual canvas
+for audio-only recordings. All resulting records are ordinary shared
+timeline edits. Export validates the complete short at the selected frame
+rate and portrait resolution.
+
+The batch worker delegates every item to the existing fixed-revision export
+queue. It persists each result independently. Batch cancellation can target
+one item. A failed or interrupted item can be retried without rebuilding
+successful outputs. Completed MP4 playback uses the persisted export ID, so
+a service restart does not lose batch history. Optional thumbnails are
+extracted from the rendered MP4 and respect the shared heavy-work slot.

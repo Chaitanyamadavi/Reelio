@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { AudioLines, FileVideo, ImageIcon, Upload, PanelTop } from "lucide-react"
 import { Brand } from "@/Landing"
+import ClippingWorkspace from "@/ClippingWorkspace"
+import { uploadLongRecording } from "@/lib/clipping"
 import TimelineEditor from "@/TimelineEditor"
 import { Button } from "@/components/ui/button"
 import {
@@ -54,6 +56,7 @@ function MediaMetadata({ asset, projectId }: { asset: MediaAsset; projectId: str
 }
 
 export default function Projects({ connection, home }: { connection?: ReactNode; home?: () => void }) {
+  const [clipping, setClipping] = useState(false)
   const [search, setSearch] = useState("")
   const [kind, setKind] = useState("all")
   const [uploadLabel, setUploadLabel] = useState("")
@@ -182,7 +185,10 @@ export default function Projects({ connection, home }: { connection?: ReactNode;
         if (controller.signal.aborted) break
         setUploadLabel(`Importing ${index + 1} of ${files.length} · ${file.name}`)
         try {
-          const asset = await importAsset(target.id, file, controller.signal, initialize)
+          const asset = file.size >= 64 * 1024 * 1024
+            ? await uploadLongRecording(target.id, file, controller.signal, initialize,
+                (progress) => setUploadLabel(`Importing ${file.name} · ${Math.floor(progress * 100)}%`))
+            : await importAsset(target.id, file, controller.signal, initialize)
           if (initialize && asset.kind === "video" && asset.duration_us !== null) {
             initialize = false
             try {
@@ -200,7 +206,7 @@ export default function Projects({ connection, home }: { connection?: ReactNode;
           if (!controller.signal.aborted) errors.push(describeError(error))
         }
       }
-      if (controller.signal.aborted) setUploadLabel("Import cancelled")
+      if (controller.signal.aborted) setUploadLabel("Import paused. Choose the same large file to resume.")
     } catch (error) {
       errors.push(describeError(error))
     } finally {
@@ -267,18 +273,22 @@ export default function Projects({ connection, home }: { connection?: ReactNode;
           {projects.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
         </select>
       </div>
+      {project && <Button type="button" size="sm" variant="secondary" onClick={() => setClipping((previous) => !previous)}>
+        {clipping ? "Back to editor" : "Intelligent clipping"}
+      </Button>}
       <div id="editor-actions" />
       {connection}
     </header>
     {(listError || (!project && busy === "open")) && <div className="editor-notice">
       {listError ? <><span role="alert">{listError}</span><Button variant="secondary" onClick={() => setListAttempt((previous) => previous + 1)}>Reload projects</Button></> : "Opening project…"}
     </div>}
-    {project ? <TimelineEditor key={project.id} project={project} library={library} importAudio={<>
+    {project ? (clipping ? <ClippingWorkspace key={project.id} project={project} library={library}
+      openProject={(id) => {setClipping(false); void handleOpen(id)}} /> : <TimelineEditor key={project.id} project={project} library={library} importAudio={<>
       <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => audioInput.current?.click()}>Import audio or music</Button>
       <input ref={audioInput} aria-label="Audio files" type="file" multiple className="sr-only" tabIndex={-1}
         accept="audio/*,.flac,.ogg,.wav,.mp3,.m4a,.opus" disabled={busy !== null}
         onChange={(event) => void handleImport(Array.from(event.currentTarget.files ?? []))} />
-    </>} /> : <div className="editor-empty">
+    </>} />) : <div className="editor-empty">
       <aside className="editor-library">{library}
         <details className="new-project"><summary>Start with an empty canvas</summary>
           <form onSubmit={handleCreate} className="grid gap-2">

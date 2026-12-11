@@ -1,0 +1,708 @@
+import json
+from uuid import UUID, uuid5
+
+from pydantic import ValidationError
+
+from reelio_core.audio_models import (
+    AudioClip,
+    AudioMix,
+    AudioTrack,
+    Ducking,
+    Enhancement,
+)
+from reelio_core.camera_models import CameraEffect, CameraKeyframe
+from reelio_core.camera_models import Transform as CameraTransform
+from reelio_core.cut import AddClip, apply_cut
+from reelio_core.errors import (
+    ExportNotFound,
+    InvalidEdit,
+    ProjectError,
+)
+from reelio_core.models import (
+    FrameRate,
+    Project,
+    ProjectSettings,
+    Resolution,
+    TextElement,
+    Timeline,
+    word_spans,
+)
+from reelio_core.motion import make_preset
+from reelio_core.motion_models import MotionProperties, Transform, Transition
+from reelio_core.scene import make_scene
+from reelio_core.scene_models import Brand, Layer, Scene, TemplateOptions
+from reelio_core.typography import caption_style, resolve_text
+from reelio_core.visual import VISUAL_PRESETS, color_preset
+from reelio_core.visual_models import (
+    ElementDepth,
+    Grade,
+    SegmentationSettings,
+    VisualEffect,
+    VisualMask,
+    VisualSettings,
+)
+from reelio_render.ffmpeg import build_plan
+from reelio_render.segmentation import model_available
+
+from .analysis import FILLER, SIGNALS
+from .models import Produce, Production, ProductionItem, Short, Style
+from .repository import Repository
+
+STYLES = {
+    "clean-podcast": Style(name="Clean Podcast"),
+    "dynamic-podcast": Style(
+        name="Dynamic Podcast",
+        captions="keyword_highlight",
+        cut="pauses",
+        camera="face",
+        camera_intensity=0.32,
+        motion_intensity=0.33,
+    ),
+    "gaming-highlights": Style(
+        name="Gaming Highlights",
+        target_duration_us=15_000_000,
+        captions="bold",
+        cut="off",
+        camera="fit",
+        normalize=False,
+        sound_effects=True,
+        motion_intensity=0.45,
+        grade="high-contrast",
+    ),
+    "educational-short": Style(
+        name="Educational Short",
+        target_duration_us=60_000_000,
+        captions="bold",
+        camera="fit",
+        cut="pauses",
+        opening=True,
+        motion_intensity=0.12,
+    ),
+    "interview-highlights": Style(
+        name="Interview Highlights",
+        captions="podcast",
+        camera="face",
+        camera_intensity=0.08,
+        denoise=True,
+        motion_intensity=0.12,
+    ),
+    "cinematic-story": Style(
+        name="Cinematic Story",
+        target_duration_us=60_000_000,
+        captions="cinematic",
+        visual_preset="cinematic-portrait",
+        camera_intensity=0.2,
+        opening=True,
+        closing=True,
+    ),
+    "minimal-talking-head": Style(
+        name="Minimal Talking Head",
+        captions="minimal",
+        motion_intensity=0,
+        camera_intensity=0,
+        camera="face",
+    ),
+    "product-highlights": Style(
+        name="Product Highlights",
+        captions="minimal",
+        camera="fit",
+        visual_preset="clean-product",
+        closing=True,
+        motion_intensity=0.2,
+    ),
+}
+
+
+def get_style(repo, identifier) -> Style:
+    if isinstance(identifier, str):
+        return STYLES[identifier]
+    with repo.connect() as db:
+        row = db.execute(
+            "SELECT value FROM styles WHERE id=?", (str(identifier),)
+        ).fetchone()
+    if not row:
+        raise ExportNotFound("Custom clipping style not found.")
+    return Style.model_validate_json(row[0])
+
+
+def _subtract(start, end, removals, minimum=400_000):
+    # Merge overlapping proposed removals, and retain comprehensible pockets of speech.
+    keep = []
+    cursor = start
+    for left, right in sorted(removals)[:90]:
+        if right <= cursor or left >= end:
+            continue
+        if left - cursor >= minimum:
+            keep.append((cursor, left))
+        cursor = max(cursor, right)
+    if end - cursor >= minimum:
+        keep.append((cursor, end))
+    return keep or [(start, end)]
+
+
+def cut_ranges(candidate, silence, cues, style):
+    start, end = candidate.start_us, candidate.end_us
+    if style.cut == "off":
+        return [(start, end)]
+    overlapping_cues = [(cue.cue.start_us, cue.cue.end_us) for cue in cues]
+    for left, right in silence:
+        if left <= start < right and right - start < 2_000_000:
+            first = min((a for a, _ in overlapping_cues if a >= start), default=end)
+            start = max(start, min(right - 110_000, first - 90_000))
+        if left < end <= right and end - left < 2_000_000:
+            last = max((b for _, b in overlapping_cues if b <= end), default=start)
+            end = min(end, max(left + 130_000, last + 100_000))
+    if end - start < 2_500_000:
+        start, end = candidate.start_us, candidate.end_us
+    removals = []
+    if style.cut in {"pauses", "fillers"}:
+        removals.extend(
+            (max(start + 400_000, left + 140_000), min(end - 400_000, right - 145_000))
+            for left, right in silence
+            if right - left >= 850_000
+            and left > start
+            and right < end
+            and not any(
+                a < right - 145_000 and b > left + 140_000 for a, b in overlapping_cues
+            )
+        )
+    if style.cut == "fillers":
+        for item in cues:
+            words = item.cue.words
+            for index, word in enumerate(words[1:-1], 1):
+                token = word.text.lower().strip(".,!?")
+                if (
+                    token in FILLER
+                    and 110_000 <= word.end_us - word.start_us <= 550_000
+                    and words[index - 1].end_us + 70_000 <= word.start_us
+                    and word.end_us + 70_000 <= words[index + 1].start_us
+                    and start + 500_000 < word.start_us < word.end_us < end - 500_000
+                ):
+                    removals.append((word.start_us - 20_000, word.end_us + 20_000))
+    return _subtract(start, end, sorted(removals)[:24])
+
+
+def _caption_cues(cues, style, source_id):
+    for item in cues:
+        cue = item.cue
+        # Use bounded caption lines for vertical reading. Word timestamps remain source-relative.
+        if not cue.words:
+            # Imported untimed lines retain their supplied timestamps.
+            yield TextElement(
+                asset_id=source_id,
+                text=cue.text,
+                start_us=cue.start_us,
+                end_us=cue.end_us,
+                style=style
+                if style.effect == "none"
+                else style.model_copy(update={"effect": "none"}),
+            )
+            continue
+        spans = word_spans(cue.text, cue.words)
+        cursor = 0
+        while cursor < len(cue.words):
+            stop = cursor + 1
+            while (
+                stop < len(cue.words)
+                and stop - cursor < 8
+                and spans[stop][1] - spans[cursor][0] <= 42
+                and cue.words[stop].end_us - cue.words[cursor].start_us <= 3_000_000
+            ):
+                stop += 1
+            visible = cue.words[cursor:stop]
+            yield TextElement(
+                asset_id=source_id,
+                text=cue.text[spans[cursor][0] : spans[stop - 1][1]],
+                start_us=visible[0].start_us,
+                end_us=max(word.end_us for word in visible),
+                words=visible,
+                style=style,
+            )
+            cursor = stop
+
+
+def _camera(clip, style, signals):
+    duration = clip.source_end_us - clip.source_start_us
+    base = CameraTransform()
+    tracked = []
+    matching = [
+        item
+        for item in signals
+        if clip.source_start_us <= item.start_us < clip.source_end_us
+        and item.face_x is not None
+        and item.face_y is not None
+    ]
+    if style.camera == "face" and len(matching) >= 2:
+        x, y = matching[0].face_x, matching[0].face_y
+        base = CameraTransform(x=x, y=y)
+        for item in matching[1::2][:88]:
+            if abs(item.face_x - x) > 0.23 or abs(item.face_y - y) > 0.23:
+                continue
+            x = 0.75 * x + 0.25 * item.face_x
+            y = 0.75 * y + 0.25 * item.face_y
+            tracked.append(
+                CameraKeyframe(
+                    offset_us=item.start_us - clip.source_start_us,
+                    x=x,
+                    y=y,
+                    zoom=1 + style.camera_intensity * 0.12,
+                )
+            )
+    elif style.camera_intensity and duration >= 900_000:
+        tracked = [
+            CameraKeyframe(offset_us=duration // 3, zoom=1),
+            CameraKeyframe(
+                offset_us=duration // 3 * 2, zoom=1 + style.camera_intensity * 0.27
+            ),
+        ]
+    return CameraEffect(
+        clip_id=clip.id,
+        start_us=clip.source_start_us,
+        end_us=clip.source_end_us,
+        framing="center" if style.camera == "face" and not matching else style.camera,
+        transform=base,
+        keyframes=tuple(tracked),
+    )
+
+
+def _picture_visual(clips, style, motion, enabled_person):
+    grade, effects = (
+        VISUAL_PRESETS[style.visual_preset] if style.visual_preset else (None, ())
+    )
+    grade = style.grade or grade
+    blur = style.background_blur or "background-blur" in effects
+    depth = style.behind_subject or style.visual_preset == "behind-subject-typography"
+    if depth and not enabled_person:
+        raise InvalidEdit(
+            "Provision the optional person model before enabling behind-subject typography."
+        )
+    if depth and not motion:
+        raise InvalidEdit(
+            "Add an opening hook and enable headline motion for behind-subject typography."
+        )
+    if not (grade or effects or blur or depth):
+        return None
+    types = tuple(dict.fromkeys((*effects, *(("background-blur",) if blur else ()))))
+    return VisualSettings(
+        grades=tuple(
+            Grade(clip_id=clip.id, controls=color_preset(grade, 0.42)) for clip in clips
+        )
+        if grade
+        else (),
+        effects=tuple(
+            VisualEffect(
+                clip_id=clip.id,
+                kind=kind,
+                start_us=clip.source_start_us,
+                end_us=clip.source_end_us,
+                intensity=0.28,
+                layer=index,
+            )
+            for clip in clips
+            for index, kind in enumerate(types)
+        ),
+        masks=tuple(
+            VisualMask(
+                clip_id=clip.id,
+                kind="person" if depth else "ellipse",
+                segmentation=SegmentationSettings(fallback="original"),
+            )
+            for clip in clips
+        )
+        if (blur or depth)
+        else (),
+        behind=(ElementDepth(kind="motion", element_id=motion[0].id),) if depth else (),
+    )
+
+
+def _audio(asset, ranges, placements, project, request, style, content_end):
+    tracks = []
+    if asset.kind == "audio":
+        tracks.append(
+            AudioTrack(
+                name="Recording",
+                role="dialogue",
+                clips=tuple(
+                    AudioClip(
+                        asset_id=asset.id,
+                        timeline_start_us=time,
+                        source_start_us=left,
+                        source_end_us=right,
+                        enhancement=Enhancement(
+                            normalize=style.normalize, denoise=style.denoise
+                        ),
+                    )
+                    for (left, right), time in zip(ranges, placements, strict=True)
+                ),
+            )
+        )
+    ducking = None
+    if request.music_id:
+        music = next(
+            (item for item in project.assets if item.id == request.music_id), None
+        )
+        if music is None or not music.has_audio or not music.duration_us:
+            raise InvalidEdit("Choose imported music with a known duration.")
+        duration = min(music.duration_us, content_end)
+        track = AudioTrack(
+            name="Music",
+            role="music",
+            gain_db=-24,
+            clips=(
+                AudioClip(
+                    asset_id=music.id,
+                    source_end_us=duration,
+                    duration_us=content_end
+                    if 50_000 <= duration < content_end
+                    else None,
+                    fade_in_us=min(250_000, duration // 4),
+                    fade_out_us=min(350_000, duration // 4),
+                ),
+            ),
+        )
+        ducking = (
+            Ducking(
+                music_track_id=track.id,
+                dialogue_track_id=tracks[0].id if tracks else None,
+            )
+            if asset.has_audio
+            else None
+        )
+        tracks.append(track)
+    if style.sound_effects:
+        tracks.append(
+            AudioTrack(
+                name="Short accents",
+                role="effects",
+                gain_db=-16,
+                clips=(AudioClip(sound="whoosh", source_end_us=350_000),),
+            )
+        )
+    return AudioMix(
+        tracks=tuple(tracks),
+        ducking=ducking,
+        source_enhancement=Enhancement(
+            normalize=style.normalize, denoise=style.denoise
+        ),
+        source_cut_fade_us=9_000 if len(ranges) > 1 else 0,
+    )
+
+
+def build_short(
+    project: Project,
+    asset,
+    candidate,
+    cues,
+    silence,
+    signals,
+    request,
+    style,
+    enabled_person,
+) -> Timeline:
+    recommendation = candidate.recommendation
+    hook = request.hook or (recommendation.hook if recommendation else "")
+    brand = request.brand or Brand()
+    opening = 1_000_000 if style.opening else 0
+    closing = 1_250_000 if style.closing else 0
+    ranges = cut_ranges(candidate, silence, cues, style)
+    if not ranges:
+        raise InvalidEdit("There is no usable source in the selected range.")
+    sizes = project.settings.resolution
+    timeline = project.timeline.model_copy(
+        update={"output_aspect_ratio": "9:16", "brand": brand}
+    )
+    clips = []
+    placements = []
+    position = opening
+    for left, right in ranges:
+        edit = AddClip(
+            asset_id=asset.id,
+            source_start_us=left,
+            source_end_us=right,
+            timeline_start_us=position,
+        )
+        timeline = apply_cut(project.model_copy(update={"timeline": timeline}), edit)
+        clip = timeline.tracks[0].clips[-1]
+        clips.append(clip)
+        placements.append(position)
+        position += right - left
+    source_end = position
+    title = (
+        request.title
+        or (recommendation.title if recommendation else "")
+        or (candidate.excerpt[:75].strip() or project.name)
+    )
+    subtitle = request.closing or "Thanks for watching"
+    scenes = []
+    if opening:
+        scenes.append(
+            make_scene(
+                project,
+                "hero-introduction",
+                TemplateOptions(
+                    title=hook or title,
+                    duration_us=opening,
+                    intensity=style.motion_intensity,
+                ),
+                0,
+            )
+        )
+    if asset.kind == "audio" or request.image_id:
+        layers = [
+            Layer(
+                kind="text",
+                name="Short title",
+                text=title,
+                font_size=52,
+                transform=Transform(y=26, width=90, height=23),
+            )
+        ]
+        if request.image_id:
+            layers.append(
+                Layer(
+                    kind="image",
+                    name="Supporting image",
+                    asset_id=request.image_id,
+                    transform=Transform(y=48, width=85, height=38),
+                )
+            )
+        scenes.append(
+            Scene(
+                name="Recording artwork"
+                if asset.kind == "audio"
+                else "Supporting artwork",
+                start_us=opening,
+                duration_us=source_end - opening,
+                width=sizes.width,
+                height=sizes.height,
+                layers=tuple(layers if asset.kind == "audio" else layers[1:]),
+                **(
+                    {}
+                    if asset.kind == "audio"
+                    else {"background": {"transparent": True}}
+                ),
+            )
+        )
+    if closing:
+        scenes.append(
+            make_scene(
+                project,
+                "call-to-action",
+                TemplateOptions(
+                    title=subtitle,
+                    duration_us=closing,
+                    intensity=style.motion_intensity,
+                ),
+                source_end,
+            )
+        )
+    if request.keywords and style.captions:
+        keywords = request.keywords
+    else:
+        keywords = ()
+    text = ()
+    if style.captions:
+        caption = caption_style(
+            style.captions, font_size=34, keywords=keywords, accent=brand.accent
+        ).model_copy(
+            update={
+                "y": style.caption_y,
+                "font_family": brand.font_family,
+                "colour": brand.text,
+            }
+        )
+        text = tuple(_caption_cues(cues, caption, asset.id))
+    if asset.kind == "audio":
+        text = tuple(
+            TextElement(
+                text=item.text,
+                start_us=item.start_us,
+                end_us=item.end_us,
+                words=item.words,
+                style=item.style,
+            )
+            for item in resolve_text(timeline.model_copy(update={"text": text}))
+            if item.end_us - item.start_us >= 20_000
+        )
+        timeline = timeline.model_copy(update={"tracks": ()})
+    motion = ()
+    if hook and style.motion_intensity and not opening:
+        end = min(source_end, 1_800_000)
+        motion = (
+            make_preset(
+                "cinematic_title",
+                0,
+                end,
+                properties=MotionProperties(
+                    text=hook[:180],
+                    colour=brand.text,
+                    accent=brand.accent,
+                    font_family=brand.font_family,
+                    font_size=52,
+                ),
+                transform=Transform(x=50, y=24, width=84, height=22),
+                animation_duration_us=min(
+                    end, round(150_000 + style.motion_intensity * 400_000)
+                ),
+            ),
+        )
+    picture = tuple(clips) if asset.kind == "video" else ()
+    transitions = ()
+    if style.transitions and len(picture) > 1:
+        transitions = tuple(
+            Transition(
+                from_clip_id=left.id,
+                to_clip_id=right.id,
+                kind="crossfade",
+                duration_us=180_000,
+            )
+            for left, right in list(zip(picture, picture[1:]))[:20]
+            if min(
+                left.source_end_us - left.source_start_us,
+                right.source_end_us - right.source_start_us,
+            )
+            >= 400_000
+        )
+    return Timeline.model_validate(
+        {
+            **dict(timeline),
+            "scenes": tuple(scenes),
+            "text": text,
+            "motion": motion,
+            "transitions": transitions,
+            "audio": _audio(
+                asset, ranges, placements, project, request, style, source_end + closing
+            ),
+            "camera": tuple(_camera(clip, style, signals) for clip in picture),
+            "visual": _picture_visual(picture, style, motion, enabled_person)
+            if picture
+            else None,
+        }
+    )
+
+
+def _one(store, repo, job, candidate, project, asset, request, settings, checks):
+    recommendation = candidate.recommendation
+    style = request.style or get_style(
+        repo,
+        recommendation.style
+        if recommendation and recommendation.style and request.use_recommendation_style
+        else request.style_id,
+    )
+    name = request.clip_name or (
+        request.title
+        or (recommendation.title if recommendation else "")
+        or candidate.excerpt[:76].strip()
+        or f"{asset.filename.rsplit('.', 1)[0]} at {candidate.start_us // 1_000_000}s"
+    )
+    name = name[:120].strip()
+    request = request.model_copy(
+        update={"brand": request.brand or project.timeline.brand}
+    )
+    identifier = uuid5(
+        candidate.id,
+        json.dumps(
+            [
+                candidate.model_dump(mode="json", exclude={"selected"}),
+                request.model_dump(mode="json", exclude={"candidate_ids", "revision"}),
+                style.model_dump(mode="json"),
+            ],
+            sort_keys=True,
+        ),
+    )
+    asset_ids = {
+        asset.id,
+        request.music_id,
+        request.image_id,
+        (request.brand or project.timeline.brand or Brand()).logo_asset_id,
+    } - {None}
+    assets = {item.id: item for item in project.assets}
+    if not asset_ids.issubset(assets):
+        raise InvalidEdit("A selected support asset does not exist in this project.")
+    if request.image_id and assets[request.image_id].kind != "image":
+        raise InvalidEdit("The supporting artwork must be an imported image.")
+    with repo.connect() as db:
+        cue_rows = db.execute(
+            "SELECT cue FROM transcript WHERE job=? AND asset=? AND start<? AND end>? ORDER BY start LIMIT 800",
+            (str(job), str(asset.id), candidate.end_us, candidate.start_us),
+        ).fetchall()
+        rows = db.execute(
+            "SELECT signals,silence FROM chunk WHERE job=? AND asset=? AND start<? AND end>? ORDER BY start",
+            (str(job), str(asset.id), candidate.end_us, candidate.start_us),
+        ).fetchall()
+    from .models import Segment
+
+    cues = [Segment.model_validate_json(row[0]) for row in cue_rows]
+    silence = [item for row in rows for item in json.loads(row["silence"])]
+    signals = [
+        item
+        for row in rows
+        for item in SIGNALS.validate_json(row["signals"])
+        if candidate.start_us <= item.start_us < candidate.end_us
+    ]
+    person = model_available()
+
+    def build(child):
+        timeline = build_short(
+            child, asset, candidate, cues, silence, signals, request, style, person
+        )
+        build_plan(child.model_copy(update={"timeline": timeline}))
+        return timeline
+
+    snapshot = store.create_short(
+        project.id, identifier, name, settings, tuple(asset_ids), checks, build
+    )
+    return Short(
+        project_id=identifier,
+        candidate_id=candidate.id,
+        name=snapshot.project.name,
+        revision=snapshot.revision,
+        title=request.title or (recommendation.title if recommendation else ""),
+        description=recommendation.description if recommendation else "",
+        output=request.output,
+    )
+
+
+def produce(store, repo: Repository, job: UUID, request: Produce) -> Production:
+    project = store.load(repo.project_id)
+    assets = {item.id: item for item in project.assets}
+    with repo.connect() as db:
+        page = repo.check_revision(job, request.revision, db)
+        raw = repo.analysis(job, db)["fingerprints"]
+    indexes = {item.id: item for item in page.items}
+    wanted = request.candidate_ids or tuple(
+        item.id for item in page.items if item.selected
+    )
+    if not wanted or len(wanted) > 40 or set(wanted) - set(indexes):
+        raise InvalidEdit("Select up to 40 existing clip candidates.")
+    if len(set(wanted)) != len(wanted):
+        raise InvalidEdit("Select each candidate once.")
+    settings = ProjectSettings(
+        resolution=Resolution(width=request.output.width, height=request.output.height),
+        frame_rate=FrameRate(numerator=request.output.fps, denominator=1),
+    )
+    checks = {UUID(key): tuple(value) for key, value in json.loads(raw).items()}
+    results = []
+    for identifier in wanted:
+        candidate = indexes[identifier]
+        asset = assets.get(candidate.asset_id)
+        try:
+            if asset is None:
+                raise InvalidEdit("Source media is missing.")
+            item = _one(
+                store, repo, job, candidate, project, asset, request, settings, checks
+            )
+            with repo.connect(write=True) as db:
+                db.execute(
+                    "INSERT OR REPLACE INTO shorts VALUES (?,?)",
+                    (str(item.project_id), item.model_dump_json()),
+                )
+            results.append(ProductionItem(candidate_id=identifier, short=item))
+        except (ProjectError, ValidationError) as error:
+            message = (
+                error.errors()[0]["msg"]
+                if isinstance(error, ValidationError)
+                else str(error)
+            )
+            results.append(ProductionItem(candidate_id=identifier, error=message))
+    return Production(items=tuple(results))

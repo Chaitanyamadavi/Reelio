@@ -73,7 +73,9 @@ def open_authorized_media(source: str, roots: tuple[Path, ...]) -> BinaryIO:
         ):
             raise ToolError("The media path changed while being opened.")
         if not 0 < actual.st_size <= MAX_MEDIA_BYTES:
-            raise ToolError("The media file must be nonempty and at most 1 GiB.")
+            raise ToolError(
+                "The media file must be nonempty and within the Reelio media limit."
+            )
         stream = os.fdopen(descriptor, "rb")
         descriptor = None
         return stream
@@ -136,7 +138,9 @@ class ReelioClient:
                 while chunk := await anyio.to_thread.run_sync(stream.read, 256 * 1024):
                     size += len(chunk)
                     if size > MAX_MEDIA_BYTES:
-                        raise ToolError("The media file exceeded 1 GiB during import.")
+                        raise ToolError(
+                            "The media file exceeded the media size limit during import."
+                        )
                     yield chunk
 
             try:

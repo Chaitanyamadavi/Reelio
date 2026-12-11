@@ -13,6 +13,10 @@ from .audio import router as audio_router
 from .camera import catalog as camera_catalog
 from .camera import router as camera_router
 from .camera import tracker
+from .clipping import analyses, batches
+from .clipping import catalog as clipping_catalog
+from .clipping import router as clipping_router
+from .clipping_uploads import router as clipping_uploads
 from .editing import get_export_jobs
 from .editing import router as editing_router
 from .motion import catalog as motion_catalog
@@ -34,6 +38,8 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        await to_thread.run_sync(analyses.shutdown)
+        await to_thread.run_sync(batches.shutdown)
         await to_thread.run_sync(captures.shutdown)
         await to_thread.run_sync(tracker.shutdown)
         await to_thread.run_sync(segmenter.shutdown)
@@ -50,6 +56,9 @@ app.include_router(camera_catalog)
 app.include_router(visual_router)
 app.include_router(visual_catalog)
 app.include_router(skills_router)
+app.include_router(clipping_router)
+app.include_router(clipping_catalog)
+app.include_router(clipping_uploads)
 app.include_router(scene_router)
 app.include_router(scene_catalog)
 app.include_router(typography_router)

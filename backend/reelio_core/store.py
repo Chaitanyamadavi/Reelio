@@ -31,11 +31,13 @@ from .models import (
     ProjectSettings,
     ProjectSummary,
     Resolution,
+    Timeline,
     Timestamp,
 )
 from .probe import probe_media
 
-MAX_MEDIA_BYTES = 1024**3
+MAX_MEDIA_BYTES = 16 * 1024**3
+MEDIA_DISK_RESERVE = 512 * 1024**2
 
 
 class ProjectSnapshot(BaseModel):
@@ -192,7 +194,7 @@ class ProjectStore:
     def _owned_directory(
         self,
         project_id: UUID,
-        name: Literal["media", "exports", "transcripts", "visual"],
+        name: Literal["media", "exports", "transcripts", "visual", "clipping"],
     ) -> Path:
         directory = self._project_directory(project_id) / name
         if (
@@ -210,6 +212,9 @@ class ProjectStore:
         if path.is_symlink() or not path.is_file():
             raise InvalidMedia("An imported source file is missing or unavailable.")
         return path
+
+    def clipping_directory(self, project_id: UUID) -> Path:
+        return self._owned_directory(project_id, "clipping")
 
     def visual_directory(self, project_id: UUID) -> Path:
         return self._owned_directory(project_id, "visual")
@@ -256,13 +261,20 @@ class ProjectStore:
             directory.mkdir(exist_ok=True)
 
             size = 0
+            disk_budget = max(0, shutil.disk_usage(directory).free - MEDIA_DISK_RESERVE)
             with TemporaryDirectory(dir=directory, prefix=".import-") as staging:
                 staged = Path(staging) / "source"
                 async with await anyio.open_file(staged, "xb") as output:
                     async for chunk in chunks:
                         size += len(chunk)
                         if size > MAX_MEDIA_BYTES:
-                            raise MediaTooLarge("Media files must be 1 GiB or smaller.")
+                            raise MediaTooLarge(
+                                "The file exceeds Reelio’s media size limit."
+                            )
+                        if size > disk_budget:
+                            raise StorageError(
+                                "Free enough disk space for the media and a 512 MiB reserve."
+                            )
                         await output.write(chunk)
                     if size == 0:
                         raise InvalidMedia("The media file is empty.")
@@ -278,18 +290,54 @@ class ProjectStore:
         except OSError as error:
             raise StorageError("Could not store the media file.") from error
 
+    def finish_resumable_media(
+        self,
+        project_id: UUID,
+        upload_id: UUID,
+        filename: str,
+        staged: Path,
+        initialize_timeline: bool,
+    ) -> MediaAsset:
+        self._owned_directory(project_id, "media").mkdir(exist_ok=True)
+        return self._finish_import(
+            project_id, filename, staged, initialize_timeline, asset_id=upload_id
+        )
+
+    def recover_resumable_media(
+        self, project_id: UUID, upload_id: UUID, staged: Path
+    ) -> None:
+        with self._write_lock:
+            document = self._load_document(project_id)
+            if staged.exists() or any(
+                asset.id == upload_id for asset in document.assets
+            ):
+                return
+            destination = self._owned_directory(project_id, "media") / str(upload_id)
+            if destination.is_file() and not destination.is_symlink():
+                destination.rename(staged)
+
     def _finish_import(
         self,
         project_id: UUID,
         filename: str,
         staged: Path,
         initialize_timeline: bool = False,
+        asset_id: UUID | None = None,
     ) -> MediaAsset:
         asset = probe_media(staged, filename, self.ffprobe)
+        if asset_id is not None:
+            asset = asset.model_copy(update={"id": asset_id})
         with self._write_lock:
             current = self._load_document(project_id)
             directory = self._project_directory(project_id)
             destination = self._owned_directory(project_id, "media") / str(asset.id)
+            existing = next(
+                (item for item in current.assets if item.id == asset.id), None
+            )
+            if existing:
+                if asset_id is None:
+                    raise StorageError("A generated media identifier already exists.")
+                return existing
             updated = self._updated(current, assets=(*current.assets, asset))
             if (
                 initialize_timeline
@@ -323,7 +371,10 @@ class ProjectStore:
             try:
                 self._write(updated, directory)
             except OSError:
-                destination.unlink()
+                if asset_id is None:
+                    destination.unlink()
+                else:
+                    destination.rename(staged)
                 raise
         return asset
 
@@ -356,9 +407,78 @@ class ProjectStore:
                 raise
         return assets
 
+    def create_short(
+        self,
+        source_id: UUID,
+        short_id: UUID,
+        name: str,
+        settings: ProjectSettings,
+        asset_ids: tuple[UUID, ...],
+        checks: dict[UUID, tuple[int, ...]],
+        build: Callable[[Project], Timeline],
+    ) -> ProjectSnapshot:
+        with self._write_lock:
+            source = self.load(source_id)
+            target = self._project_directory(short_id)
+            if target.exists():
+                return self.project_snapshot(short_id)
+            selected = tuple(asset for asset in source.assets if asset.id in asset_ids)
+            if len(selected) != len(set(asset_ids)):
+                raise InvalidMedia("A selected project source has been removed.")
+            now = datetime.now(UTC)
+            base = Project(
+                id=short_id,
+                name=name,
+                created_at=now,
+                updated_at=now,
+                settings=settings,
+                assets=selected,
+            )
+            timeline, history = change_timeline(base, TimelineHistory(), build)
+            document = StoredProject.model_validate(
+                {**dict(base), "timeline": timeline, "timeline_history": history}
+            )
+            with TemporaryDirectory(prefix=".short-", dir=self.root) as directory:
+                staged = Path(directory)
+                media = staged / "media"
+                media.mkdir()
+                try:
+                    for asset in selected:
+                        path = self.media_path(source_id, asset.id)
+                        if (
+                            asset.id in checks
+                            and media_fingerprint(path) != checks[asset.id]
+                        ):
+                            raise EditConflict(
+                                "Source media changed. Run clipping analysis again."
+                            )
+                        linked = media / str(asset.id)
+                        os.link(path, linked, follow_symlinks=False)
+                        if linked.is_symlink() or (
+                            asset.id in checks
+                            and media_fingerprint(linked) != checks[asset.id]
+                        ):
+                            raise EditConflict(
+                                "Source media changed while preparing this short."
+                            )
+                    self._write(document, staged)
+                    staged.rename(target)
+                except OSError as error:
+                    raise StorageError(
+                        "Could not share the project-owned media with the short."
+                    ) from error
+            return ProjectSnapshot(
+                project=_project_view(document), revision=history.revision
+            )
+
     @staticmethod
     def _write(project: Project, directory: Path) -> None:
         write_document(project, directory / "project.json")
+
+
+def media_fingerprint(path: Path) -> tuple[int, ...]:
+    info = path.stat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
 def write_document(document: BaseModel, destination: Path) -> None:

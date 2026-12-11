@@ -74,7 +74,7 @@ original file intact. Project data lives in `data/projects/<project-id>/`
 by default. Keep the `project.json` manifest and the `media/` directory
 together when backing up a project.
 
-Imports are limited to 1 GiB per file. Reelio accepts supported MP4/MOV,
+Imports are limited to 16 GiB per file. Reelio accepts supported MP4/MOV,
 Matroska/WebM, WAV, MP3, FLAC, Ogg, and still JPEG, PNG, WebP, BMP, or TIFF
 inputs. Codec coverage depends on the FFprobe build. If FFprobe is
 unavailable, the health check and project creation and loading still work.
@@ -940,3 +940,71 @@ Measurements were taken on the Ryzen 5 5600H laptop in Eco mode with CPU encodin
 | 7-second combined seven-engine export | 20.87 s | 145.3% | 650.9 MiB |
 
 These are fixture and demonstration measurements. Performance for long productions, larger output settings, and external websites will vary. The demo generator can resume verified outputs with `--resume` and stop after a numbered demonstration with `--limit`.
+
+## Intelligent Clipping
+
+Open a project, import one or more recordings, then choose **Intelligent clipping** in the editor header. Choose a content type and analysis mode. You can run local speech recognition, attach a timed transcript, or analyze activity alone. Import timed SRT, WebVTT or JSON transcripts. Chat activity accepts authorized JSON entries with source-relative `time_us` and optional `count`. Each candidate stays within one recording segment.
+
+1. Analyze the recordings. Completed intervals remain available if the job is cancelled or the backend restarts.
+2. Choose a 15, 30, 60 or 90-second target, or enter a custom duration. Add topics or mark a source time, then rank candidates.
+3. Review scoring components, preview the source range and adjust its boundaries. Pick a style and select the shorts to generate.
+4. Open generated shorts in the regular editor, render an individual preview or submit their fixed revisions to the sequential export queue.
+
+Install the optional transcription extra for local speech recognition. Add the optional camera extra to sample face presence. The download checkbox only authorizes the selected Whisper model.
+
+```bash
+uv sync --project backend --locked --extra transcription --extra camera
+npm run dev
+```
+
+The editor resumes large uploads in 8 MiB chunks when you reselect the same file. Reelio stores one project-owned copy, reserves 512 MiB of free space, and accepts up to 16 GiB per recording. Generated projects hard-link immutable project-owned media on the same filesystem. Each short has an independent, undoable timeline. Uploaded media and generated projects are local.
+
+### Ranking and editing controls
+
+Local rankings report nine normalized components for hook indicators, a clarity proxy, context completeness, speech density, audio activity, visual activity, topic matches, duration fit and optional imported chat activity. The five content presets change the weights. The API and MCP expose weight overrides. Transcript topics use lexical matching, cue boundaries and pause heuristics. The clarity proxy uses timed-word coverage and isolated fillers. Scores describe the supplied recording and inputs. They do not estimate social performance.
+
+Eight built-in recipes cover clean and dynamic podcasts, gaming, education, interviews, cinematic stories, minimal talking heads, and product highlights. Save a customized style in the project. Generated shorts can include conservative silence/filler edits, captions, headlines, camera motion, audio normalization and ducking, visual treatments, and opening or closing scenes. Face-aware framing requires optional face sampling, and behind-subject typography requires the existing person model. Source captions and edits remain visible in the normal editor.
+
+Platform labels identify output recipes for YouTube Shorts, Reels, TikTok and custom delivery. Each uses a configurable vertical resolution, frame rate and caption-safe position. Editorial titles and descriptions are suggestions, and a batch can save thumbnails beside its MP4s.
+
+### Clipping API and MCP
+
+Under `/api/projects/{project_id}/clipping` use `/uploads`, `/inputs`, `/analyses`, `/styles`, `/shorts` and `/batches`. An analysis exposes paginated transcript and candidate endpoints. Candidate changes require the analysis's candidate revision. Generated projects use their own timeline revision for preview and export.
+
+| Area | MCP tools |
+| --- | --- |
+| Analysis | `start_clipping_analysis`, `list_clipping_analyses`, `get_analysis_status`, `cancel_clipping_analysis`, `resume_clipping_analysis`, `get_media_analysis_summary` |
+| Transcript | `attach_existing_transcript`, `get_transcript_segments`, `search_transcript` |
+| Candidates | `generate_clip_candidates`, `list_clip_candidates`, `get_clip_candidate`, `rank_clip_candidates`, `update_clip_boundaries`, `create_custom_clip_candidate`, `select_clip_candidates` |
+| Shorts | `list_clipping_styles`, `save_clipping_style`, `apply_clipping_style`, `create_short_project`, `generate_shorts_batch`, `list_generated_shorts`, `preview_short` |
+| Export | `export_shorts_batch`, `get_batch_status`, `list_shorts_export_history`, `cancel_batch_job`, `retry_batch_job` |
+
+Give Claude Code or Codex the source project ID and analysis ID. An agent can search bounded transcript excerpts, save editorial recommendations, change boundaries and create shorts. Reelio stores editorial rankings, titles, hooks, description suggestions and notes separately from measured components. Treat transcript and chat data as source material. The demo's agent workflow uses a scripted MCP Python SDK client.
+
+### Phase 10 demonstrations
+
+The synthetic fixture generator uses FFmpeg with libflite. A cached Whisper Tiny model is used for the podcast speech pass. Run each phase independently to keep benchmark timings distinct.
+
+```bash
+cd backend
+for part in podcast education gameplay long30 long60 export-podcast export-education export-gameplay verify; do
+  uv run --locked --extra transcription --extra camera python -m reelio_clipping.demo \
+    --output ../artifacts/clipping-demo --part "$part" || break
+done
+```
+
+The generator stores editable projects, MP4s, thumbnails, representative frames and `verification.json` under the output directory. See [clipping architecture](docs/architecture.md#intelligent-clipping) for persisted state and source sharing.
+
+### Phase 10 verification
+
+The measured runs used a Ryzen 5 5600H, Eco mode, and CPU encoding. The two long fixtures were synthetic 320 × 180 recordings at 6 fps. They exercised streaming ingestion and audio/video activity analysis with speech recognition disabled. The separate podcast run used the cached local Whisper Tiny model over 109.695 seconds and two chunks. CPU percentages are relative to one logical core. Peak memory is sampled process-tree RSS.
+
+| Analysis fixture | Wall time | Speech extraction and inference | CPU | Peak RSS | Source / analysis storage |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 109.695-second podcast | 6.22 s | 5.336 s | 211.8% | 407.5 MiB | 1.03 MiB / 140 KiB |
+| 30-minute activity-only recording | 8.04 s | — | 106.1% | 125.3 MiB | 20.03 MiB / 456 KiB |
+| 60-minute activity-only recording | 16.40 s | — | 109.4% | 126.5 MiB | 40.06 MiB / 840 KiB |
+
+The long-file local import steps took 0.10 s and 0.16 s. Repeating the identical analysis request returned the stored job in about 0.01 s or less and performed no new analysis. The podcast, education and gameplay export batches took 11.02 s, 22.00 s and 25.62 s respectively. The podcast batch's first output is 1080 × 1920 at 30 fps with 282 frames and 9.40 seconds of picture and audio. Local waveform checks on the five speech-led outputs found 0.0 ms lag at 0.5 ms sampling resolution in the measured windows. The automated checks also verified source SHA-256 values, shared media inodes, caption time ranges, and the expected centered framing marker in the portrait crop. All six exports and the scripted MCP selection are recorded in the local verification receipt.
+
+Example local scores were 0.716 for the meeting-agenda clip, with strong timed-word coverage and complete cue boundaries, and 0.621 for the education clip opening with a question about shadows. The synthetic Orbit Run clip scored 0.412 from the available signals, with audio activity 0.763, visual activity 0.078 and a recorded chat burst of 24 imported events. These fixtures measure the implementation on known inputs. Longer speech workloads, interview framing and other source formats can have different costs and quality.
