@@ -35,6 +35,7 @@ class ExportStatus(BaseModel):
     visual_baseline: bool = False
     mode: Mode = "eco"
     source_asset_id: UUID | None = None
+    scene_id: UUID | None = None
 
 
 class ExportJobs:
@@ -58,6 +59,7 @@ class ExportJobs:
         visual_baseline: bool = False,
         mode: Mode = "eco",
         source_asset_id: UUID | None = None,
+        scene_id: UUID | None = None,
     ) -> ExportStatus:
         snapshot = store.export_snapshot(project_id, revision)
         size = output_resolution(
@@ -94,6 +96,18 @@ class ExportJobs:
                     ),
                 }
             )
+        if scene_id is not None:
+            scene = next(
+                (item for item in snapshot.timeline.scenes if item.id == scene_id), None
+            )
+            if scene is None:
+                raise InvalidEdit("The selected scene does not exist.")
+            timeline = Timeline(
+                scenes=(scene.model_copy(update={"start_us": 0}),),
+                brand=snapshot.timeline.brand,
+                output_aspect_ratio=snapshot.timeline.output_aspect_ratio,
+            )
+            snapshot = snapshot.model_copy(update={"timeline": timeline})
         if audio_preview:
             preview = True
             timeline = snapshot.timeline.model_copy(
@@ -123,7 +137,9 @@ class ExportJobs:
                 width=max(2, int(size.width * scale) // 2 * 2),
                 height=max(2, int(size.height * scale) // 2 * 2),
             )
-        plan = build_plan(snapshot, resolution=preview_resolution)
+        plan = build_plan(
+            snapshot, resolution=preview_resolution, audio_only=audio_preview
+        )
         with self._lock:
             if self._active is not None:
                 raise EditConflict(
@@ -139,6 +155,7 @@ class ExportJobs:
                         and cached.mode == mode
                         and cached.status == "succeeded"
                         and cached.source_asset_id == source_asset_id
+                        and cached.scene_id == scene_id
                         and (source_asset_id is not None or cached.revision == revision)
                     ):
                         file = store.exports_directory(project_id) / f"{cached.id}.mp4"
@@ -157,6 +174,7 @@ class ExportJobs:
                 visual_baseline=visual_baseline,
                 mode=mode,
                 source_asset_id=source_asset_id,
+                scene_id=scene_id,
             )
             self._jobs[job.id] = job
             self._active = job.id

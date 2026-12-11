@@ -19,9 +19,11 @@ from pydantic import BaseModel
 from reelio_core.errors import UnsupportedExport
 from reelio_core.models import Project
 from reelio_core.motion_models import Direction, MotionElement, TransitionKind
+from reelio_core.scene_models import Brand, Scene
 
 from .control import PROFILES, render_control
 from .errors import RenderFailed
+from .scene import SceneVideo, render_brand, scene_images, scene_videos
 
 logger = logging.getLogger(__name__)
 RENDER_ENTRY = Path(__file__).resolve().parents[2] / "renderer" / "render.mjs"
@@ -57,6 +59,9 @@ class MotionManifest(BaseModel):
     transitions: tuple[RenderTransition, ...]
     images: dict[UUID, str]
     windows: tuple[FrameWindow, ...]
+    scenes: tuple[Scene, ...] = ()
+    brand: Brand | None = None
+    videos: dict[UUID, SceneVideo] = {}
 
 
 def _first_frame(time: int, rate: Fraction) -> int:
@@ -75,7 +80,8 @@ def plan_motion(
     duration_us: int,
     clip_starts: dict[UUID, int],
 ) -> MotionManifest | None:
-    if not (project.timeline.motion or project.timeline.transitions):
+    scenes = project.timeline.scenes
+    if not (scenes or project.timeline.motion or project.timeline.transitions):
         return None
     windows = []
 
@@ -88,6 +94,8 @@ def plan_motion(
             )
         windows.append((first, last))
 
+    for scene in scenes:
+        add_window(scene.start_us, scene.end_us)
     for element in project.timeline.motion:
         if element.end_us > duration_us:
             raise UnsupportedExport(
@@ -143,15 +151,29 @@ def plan_motion(
         transitions=tuple(transitions),
         images={
             asset_id: f"asset-{asset_id.hex}.png"
-            for item in project.timeline.motion
-            if (asset_id := item.properties.image_asset_id) is not None
+            for asset_id in sorted(
+                {
+                    item.properties.image_asset_id
+                    for item in project.timeline.motion
+                    if item.properties.image_asset_id is not None
+                }
+                | scene_images(
+                    scenes,
+                    {asset.id for asset in project.assets if asset.kind == "image"},
+                )
+            )
         },
         windows=tuple(merged),
+        scenes=scenes,
+        brand=render_brand(project) if scenes else None,
+        videos=scene_videos(project) if scenes else {},
     )
 
 
-def _chrome() -> str:
-    configured = os.environ.get("REELIO_CHROME")
+def _chrome(*, renderer: bool = False) -> str:
+    configured = (
+        os.environ.get("REELIO_RENDER_CHROME") if renderer else None
+    ) or os.environ.get("REELIO_CHROME")
     candidates = (
         (configured,)
         if configured
@@ -210,7 +232,7 @@ _frame_key: str | None = None
 
 def _frame_signature(manifest: MotionManifest, work: Path) -> str:
     digest = hashlib.sha256(manifest.model_dump_json().encode())
-    for asset in sorted((work / "motion-assets").glob("*.png")):
+    for asset in sorted((work / "motion-assets").iterdir()):
         digest.update(asset.name.encode())
         with asset.open("rb") as source:
             digest.update(hashlib.file_digest(source, "sha256").digest())
@@ -310,7 +332,7 @@ def _render_frames(
         ) from error
     if not 1 <= concurrency <= 4:
         raise RenderFailed("REELIO_MOTION_CONCURRENCY must be an integer from 1 to 4.")
-    chrome = _chrome()
+    chrome = _chrome(renderer=True)
     (work / "motion.json").write_text(manifest.model_dump_json(), encoding="utf-8")
     if behind:
         (work / "behind" / "motion.json").write_text(
@@ -346,7 +368,14 @@ def _render_frames(
                             now = monotonic()
                             if now >= next_resource_check:
                                 control.check(work)
-                                control.check_memory()
+                                # An active single-worker scene already owns its
+                                # bounded PNG/video working set. Keep the larger
+                                # startup reserve for new jobs and parallel renders.
+                                control.check_memory(
+                                    floor_mib=192
+                                    if manifest.scenes and concurrency == 1
+                                    else 384
+                                )
                                 next_resource_check = now + 1
                         except RenderFailed:
                             _stop_renderer(process)

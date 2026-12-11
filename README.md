@@ -857,3 +857,86 @@ an imported 3D LUT, the full picture effect set and still-image replacement.
 The complete suite passed with 94 backend, 14 frontend and 5 Remotion
 tests. ESLint, Ruff, both TypeScript checks and both production builds
 passed.
+
+## Scene Engine
+
+Create a named project with **Start with an empty canvas**, then open **Scenes**. Start with a blank scene, one of 12 templates, or an editable storyboard. The scene strip follows the same playhead and revision history as footage. Select a scene to change its timing, reorder it, or work with its layer hierarchy. The Program monitor shows the scene as you edit. Use **Render scene preview** to review a selected scene with its scene audio, or render the full project preview for surrounding footage, captions and the final audio mix.
+
+| Workflow | Scene recipe |
+| --- | --- |
+| Open or close a video | Hero Introduction, Logo Reveal, Call to Action, Outro |
+| Demonstrate a product | Product Reveal, Feature Highlight, Browser Walkthrough, Before and After, Device Showcase |
+| Present evidence or pricing | Testimonial, Statistics Showcase, Pricing Introduction |
+| Generate a storyboard and its scenes together | Website Showcase, SaaS Product Launch, Animated Explainer |
+
+Storyboards hold the objective, target length, output aspect, ordered shot durations, required assets, narration notes, on-screen copy, animation settings, transitions and audio cues. The individual durations determine the constructed timeline. Import a voiceover and select it in a shot to put the audio on the timeline with that shot. Cinematic Intro can create an editable opening on an empty canvas. Product Showcase can also use a capture or imported video in scene mode.
+
+### Website to video
+
+1. Enable the optional capture dependency and launch Reelio using a local, sandbox-capable Chromium or Chrome installation.
+
+   ```bash
+   uv sync --project backend --locked --extra capture
+   npm run dev
+   ```
+
+2. Open **Scenes → Website capture**, enter a URL you are authorized to capture and choose a desktop, mobile or custom viewport. Choose a screenshot, element, recording or brand analysis. Review the explicit steps and select **Approve and capture**.
+3. Use the captured asset in **Website Showcase** for a default introduction, product walkthrough and call to action. Optionally apply sampled colours in Brand Settings. Edit the storyboard or the resulting scenes and export the revision.
+
+**Approve for agent** issues a single-use approval ID tied to that project and its exact capture plan. It expires after three minutes. Give the ID to your MCP client to start the selected operation. Later calls use explicit capture job IDs. Captures use isolated browser contexts and project-owned media, with no live external requests during preview rendering or export.
+
+The advanced capture form accepts declarative JSON. For a recording, the form wraps these steps in the timed recording window. For a screenshot, it runs the steps before capture.
+
+```json
+[
+  {"operation": "cursor", "x": 420, "y": 310},
+  {"operation": "highlight", "selector": "#feature"},
+  {"operation": "hover", "selector": "#feature"},
+  {"operation": "click", "selector": "#open-workspace"},
+  {"operation": "scroll", "pixels": 500, "ms": 650},
+  {"operation": "wait", "ms": 300}
+]
+```
+
+Capture also supports explicit HTTP(S) navigation and viewport changes. Exact loopback HTTP development origins can be set in `REELIO_CAPTURE_DEV_ORIGINS`. Use numeric loopback addresses with an explicit port above 1023. A development capture is isolated to that one configured origin. Use a dedicated fixture endpoint. Keep the API and editor ports outside the allowlist. Public capture blocks private destinations, local files and nonstandard ports. The recorder captures silent viewport video at 15, 20 or 24 fps, according to the selected resource mode. For predictable product animation, animate a local screenshot using scene transforms and keyframes.
+
+Playwright Python is Apache 2.0. Retain the applicable license and notices if distributing it. Reelio discovers the installed browser via `REELIO_CHROME` and requires a working browser sandbox for capture. Optionally set `REELIO_RENDER_CHROME` to use an existing compatible headless shell for deterministic rendering. Browser redistribution is governed by the chosen browser's license and terms. Use installed or separately licensed fonts and media. Reelio samples candidate CSS colours and font family names and saves authorized captures as project assets. It does not fetch font packages for distribution. Review the applicable Remotion terms and your FFmpeg build's license before packaging. [Playwright license](https://github.com/microsoft/playwright-python/blob/main/LICENSE) · [Remotion licensing](https://www.remotion.dev/docs/license) · [FFmpeg licensing](https://ffmpeg.org/legal.html)
+
+### Scene API and MCP
+
+The FastAPI scene catalog is at `/api/scenes`. Under `/api/projects/{project_id}/scenes`, list scenes, read `/{scene_id}`, read `/planning`, submit revisioned `/edits`, render `/preview`, or start and manage `/capture` jobs. Timeline history also covers scenes, storyboards and brand settings. The approval route requires the local editor's explicit capture-consent header. MCP can consume an approval ID.
+
+| Area | MCP tools |
+| --- | --- |
+| Scenes | `create_scene`, `get_scene`, `list_scenes`, `edit_scene`, `delete_scene`, `duplicate_scene`, `reorder_scenes`, `edit_scene_batch`, `preview_scene` |
+| Layers | `add_scene_layer`, `edit_scene_layer`, `delete_scene_layer`, `layout_scene_layers`, `create_device_mockup` |
+| Planning | `list_scene_templates`, `apply_scene_template`, `set_brand_settings`, `get_scene_planning`, `create_storyboard`, `edit_storyboard`, `build_scenes_from_storyboard`, `apply_scene_skill` |
+| Website capture | `capture_website`, `capture_website_element`, `record_browser_interactions`, `analyze_website_brand`, `get_capture_status`, `cancel_website_capture` |
+
+### Scene demonstrations
+
+```bash
+cd backend
+uv run --locked --extra capture python -m reelio_render.scene_demo --output ../artifacts/scene-demo
+```
+
+This generates five editable projects, their MP4s, representative PNG frames, and `verification.json` with fixed revisions, media checks and measurements. The original Fieldnotes fixture serves only on loopback during capture. The 10-second empty-canvas sample includes typography, a shape, animated statistics and imported audio. The remaining samples cover a browser walkthrough, five device frames, an 18-second storyboard launch, and a mixed-footage export using all seven engines. See [scene architecture](docs/architecture.md#scene-engine) for render order and capture timing.
+
+### Phase 9 verification
+
+The demonstration projects export at their selected 480 × 270 resolution and 12 fps. The five videos have 120, 108, 72, 216 and 84 frames respectively. The verification receipt records the accepted revision, audio and picture durations, and each source SHA-256. The render test samples pixel colours to verify layer order and the scene transition. The combined demo checks the Audio Engine placement against decoded output samples.
+
+Measurements were taken on the Ryzen 5 5600H laptop in Eco mode with CPU encoding, one render worker, system Chrome for capture and the existing Chromium headless shell for Remotion. Each row measures a local job in isolation. The browser rows include launch and local asset import. Export rows include preparation, final encoding and muxing. Cold and warm refer to the transparent frame cache. CPU is averaged relative to one logical core. Peak RSS is sampled across the process tree, so shared memory can appear in more than one process's total.
+
+| Job | Wall time | CPU | Peak tree RSS |
+| --- | ---: | ---: | ---: |
+| Full-page fixture screenshot | 1.20 s | 106.5% | 1,049.2 MiB |
+| 2.4-second browser interaction recording | 3.45 s | 52.1% | 1,233.8 MiB |
+| 10-second empty canvas, cold | 31.97 s | 130.8% | 646.8 MiB |
+| Same revision, warm frame cache | 1.05 s | 97.8% | 122.0 MiB |
+| 9-second walkthrough with local browser video | 23.72 s | 145.9% | 772.3 MiB |
+| 6-second device showcase | 20.42 s | 153.1% | 666.2 MiB |
+| 18-second storyboard launch | 31.37 s | 117.8% | 658.9 MiB |
+| 7-second combined seven-engine export | 20.87 s | 145.3% | 650.9 MiB |
+
+These are fixture and demonstration measurements. Performance for long productions, larger output settings, and external websites will vary. The demo generator can resume verified outputs with `--resume` and stop after a numbered demonstration with `--limit`.

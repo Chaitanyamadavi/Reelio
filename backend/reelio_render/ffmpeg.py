@@ -33,6 +33,7 @@ from .motion import (
     render_depth_motion,
     render_motion,
 )
+from .scene import scene_mix
 from .subtitles import ass_tick, build_ass
 from .visual import clip_visual_filters, render_clip_mask, restore_subject
 
@@ -76,19 +77,24 @@ def _seconds(microseconds: int) -> str:
     return f"{microseconds // 1_000_000}.{microseconds % 1_000_000:06d}"
 
 
-def build_plan(project: Project, *, resolution: Resolution | None = None) -> RenderPlan:
+def build_plan(
+    project: Project, *, resolution: Resolution | None = None, audio_only: bool = False
+) -> RenderPlan:
     tracks = project.timeline.tracks
-    mix = project.timeline.audio
+    mix = scene_mix(project)
+    scene_end = max((scene.end_us for scene in project.timeline.scenes), default=0)
     audio_end = (
         max((clip.end for track in mix.tracks for clip in track.clips), default=0)
         if mix
         else 0
     )
-    if audio_end > MAX_DURATION_US:
-        raise UnsupportedExport("Audio extends beyond the two-hour export limit.")
-    if not audio_end and (not tracks or not tracks[0].clips):
+    if max(audio_end, scene_end) > MAX_DURATION_US:
         raise UnsupportedExport(
-            "Add video clips to the primary track before exporting."
+            "Scenes or audio extend beyond the two-hour export limit."
+        )
+    if not (audio_end or scene_end) and (not tracks or not tracks[0].clips):
+        raise UnsupportedExport(
+            "Add a scene, a clip to the primary track, or an audio clip before exporting."
         )
     if any(track.clips for track in tracks[1:]):
         raise UnsupportedExport("Export supports clips on the primary track only.")
@@ -164,13 +170,14 @@ def build_plan(project: Project, *, resolution: Resolution | None = None) -> Ren
         )
         clip_starts[clip.id] = start
         cursor = end
-    end_frame = max(cursor, _round(audio_end * rate / 1_000_000))
+    duration = max(picture_end, audio_end, scene_end)
+    end_frame = max(cursor, _round(duration * rate / 1_000_000))
     if end_frame > cursor:
         segments.append(Segment(cursor, end_frame))
     if not segments:
         raise UnsupportedExport("The timeline is shorter than one frame.")
     if any(
-        item.asset_id is None and item.end_us > max(picture_end, audio_end)
+        item.asset_id is None and item.end_us > duration
         for item in project.timeline.text
     ):
         raise UnsupportedExport("A text element extends beyond the exported timeline.")
@@ -198,12 +205,13 @@ def build_plan(project: Project, *, resolution: Resolution | None = None) -> Ren
                                 if item.id in motion_ids
                             ),
                             "transitions": (),
+                            "scenes": (),
                         }
                     )
                 }
             )
             behind_motion = plan_motion(
-                background, rate, end_frame, max(picture_end, audio_end), clip_starts
+                background, rate, end_frame, duration, clip_starts
             )
             project = project.model_copy(
                 update={
@@ -218,8 +226,10 @@ def build_plan(project: Project, *, resolution: Resolution | None = None) -> Ren
                     )
                 }
             )
-    motion = plan_motion(
-        project, rate, end_frame, max(picture_end, audio_end), clip_starts
+    motion = (
+        None
+        if audio_only
+        else plan_motion(project, rate, end_frame, duration, clip_starts)
     )
     return RenderPlan(
         resolution,
@@ -561,6 +571,47 @@ def _motion_assets(
                 ],
                 deadline,
                 source,
+            )
+    for video in motion.videos.values():
+        destination = assets / video.filename
+        # Stage a bounded, local media range for Remotion's frame extractor.
+        fps = max(1, _round(plan.rate))
+        with media_path(video.asset_id).open("rb") as source:
+            _run(
+                executable,
+                [
+                    "-protocol_whitelist",
+                    "fd",
+                    "-format_whitelist",
+                    "mov,matroska,ogg",
+                    "-threads",
+                    _threads(),
+                    "-ss",
+                    _seconds(video.start_us),
+                    "-i",
+                    "fd:",
+                    "-map",
+                    "0:V:0",
+                    "-an",
+                    "-t",
+                    _seconds(max(video.duration_us, 1_000_000 // fps + 1)),
+                    "-vf",
+                    f"scale={motion.width}:{motion.height}:force_original_aspect_ratio=decrease:force_divisible_by=2,fps={fps},tpad=stop_mode=clone:stop_duration=0.1",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-threads",
+                    _threads(),
+                    "-movflags",
+                    "+faststart",
+                    str(destination),
+                ],
+                deadline,
+                source,
+                watch=work,
             )
     snapshots = {
         name

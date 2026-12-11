@@ -1,5 +1,6 @@
 import os
-from collections.abc import AsyncIterable
+import shutil
+from collections.abc import AsyncIterable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -325,6 +326,35 @@ class ProjectStore:
                 destination.unlink()
                 raise
         return asset
+
+    def import_generated(
+        self, project_id: UUID, files: list[Path], check: Callable[[], None]
+    ) -> tuple[MediaAsset, ...]:
+        """Publish generated media and their manifest entries together."""
+        if not files:
+            return ()
+        assets = tuple(probe_media(path, path.name, self.ffprobe) for path in files)
+        published = []
+        with self._write_lock:
+            current = self._load_document(project_id)
+            directory = self._owned_directory(project_id, "media")
+            updated = self._updated(current, assets=(*current.assets, *assets))
+            try:
+                directory.mkdir(exist_ok=True)
+                for path, asset in zip(files, assets, strict=True):
+                    destination = directory / str(asset.id)
+                    with path.open("rb") as source, destination.open("xb") as output:
+                        published.append(destination)
+                        shutil.copyfileobj(source, output)
+                        output.flush()
+                        os.fsync(output.fileno())
+                check()
+                self._write(updated, self._project_directory(project_id))
+            except BaseException:
+                for path in published:
+                    path.unlink(missing_ok=True)
+                raise
+        return assets
 
     @staticmethod
     def _write(project: Project, directory: Path) -> None:

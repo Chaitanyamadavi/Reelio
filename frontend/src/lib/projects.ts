@@ -81,6 +81,9 @@ export type Clip = {
 type Track = { id: string; name: string; clips: Clip[] }
 export type Timeline = {
   tracks: Track[]
+  scenes?: import("@/lib/scene").Scene[]
+  brand?: import("@/lib/scene").Brand
+  storyboard?: import("@/lib/scene").Storyboard
   audio?: import("@/lib/audio").AudioMix
   camera?: import("@/lib/camera").CameraEffect[]
   visual?: import("@/lib/visual").Visual

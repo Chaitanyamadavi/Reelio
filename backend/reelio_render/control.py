@@ -63,7 +63,7 @@ class RenderControl:
         nice = shutil.which("nice") if priority else None
         return [nice, "-n", str(priority), *args] if nice else args
 
-    def check_memory(self) -> None:
+    def check_memory(self, *, floor_mib: int = 384) -> None:
         if os.name != "posix":
             return
         try:
@@ -78,7 +78,7 @@ class RenderControl:
                 )
         except OSError:
             return
-        if available is not None and available < 384 * 1024:
+        if available is not None and available < floor_mib * 1024:
             raise RenderFailed(
                 "Available RAM is low. Close other applications and retry."
             )

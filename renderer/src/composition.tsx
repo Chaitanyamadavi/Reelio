@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react"
 import { Graphic } from "./graphic"
-import { AbsoluteFill, Composition, Img, registerRoot, staticFile, useCurrentFrame } from "remotion"
+import { SceneComposition } from "./scene"
+import { AbsoluteFill, Composition, Freeze, Img, OffthreadVideo, registerRoot, staticFile, useCurrentFrame } from "remotion"
 import {
   activeElements, frameTime, revealInset, transitionFrame, vector,
   type Manifest, type Transition,
@@ -27,6 +28,20 @@ function Scene({ manifest }: { manifest: Manifest }) {
   const time = frameTime(useCurrentFrame(), manifest.numerator, manifest.denominator)
   return <AbsoluteFill style={{ overflow: "hidden" }}>
     {manifest.transitions.map((item) => <CutTransition key={item.cut_us} item={item} time={time} />)}
+    <SceneComposition manifest={manifest} time={time} renderMedia={(id, layer, scene, local, style) => {
+      const video = manifest.videos?.[layer.id]
+      if (video) {
+        const fps = Math.max(1, Math.round(manifest.numerator / manifest.denominator))
+        const elapsed = local + layer.start_us - Math.max(layer.start_us, scene.content_offset_us)
+        const frame = Math.min(
+          Math.max(0, Math.round(video.duration_us * fps / 1_000_000) - 1),
+          Math.max(0, Math.round(elapsed * fps / 1_000_000)),
+        )
+        return <Freeze frame={frame}><OffthreadVideo src={staticFile(video.filename)} style={style} muted /></Freeze>
+      }
+      const image = manifest.images[id]
+      return image ? <Img src={staticFile(image)} style={style} /> : null
+    }} />
     {activeElements(manifest.elements, time).map((element) => <Graphic key={element.id} element={element} time={time} fontSize={element.properties.font_size * manifest.height / 720} renderImage={(assetId) => {
       const image = assetId && manifest.images[assetId]
       if (!image) throw new Error("An imported motion image is missing.")

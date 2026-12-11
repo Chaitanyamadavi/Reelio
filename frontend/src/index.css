@@ -227,3 +227,19 @@ input[type="range"] { accent-color: var(--primary); }
 .audio-wave i { min-width: 1px; flex: 1; background: #74dfc0; opacity: .85; }
 .track-camera { background: #3c435f; }
 .track-visual { background: #394269; color: #e9eeff; border-color: #6979b8; }
+
+.scene-editor { display: grid; gap: .8rem; padding: .65rem 0; font-size: .8rem; }
+.scene-section, .scene-card { display: grid; gap: .55rem; border: 1px solid var(--border); border-radius: .55rem; padding: .65rem; }
+.scene-section > summary, .scene-card > summary { cursor: pointer; font-weight: 600; }
+.scene-section[open] > summary, .scene-card[open] > summary { margin-bottom: .6rem; }
+.scene-section > :not(summary) + :not(summary), .scene-card > :not(summary) + :not(summary) { margin-top: .5rem; }
+.scene-buttons { display: flex; flex-wrap: wrap; align-items: end; gap: .35rem; }
+.scene-list { display: grid; gap: .25rem; }
+.scene-list button { width: 100%; display: flex; justify-content: space-between; text-align: left; gap: .4rem; padding: .4rem .55rem; border-radius: .35rem; }
+.scene-list button[aria-pressed="true"] { background: var(--secondary); }
+.scene-list small { color: var(--muted-foreground); white-space: nowrap; }
+.track-scene { background: #3b506f; }
+
+.capture-dialog { color: var(--foreground); background: var(--card); border: 1px solid var(--border); border-radius: .8rem; width: min(30rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); margin: auto; padding: 1rem; }
+.capture-dialog[open] { display: grid; gap: .75rem; }
+.capture-dialog::backdrop { background: rgb(0 0 0 / .65); }

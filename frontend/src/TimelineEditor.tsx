@@ -1,3 +1,4 @@
+import SceneEditor from "@/SceneEditor"
 import VisualEditor from "@/VisualEditor"
 import { nameOf } from "@/lib/visual"
 import { useEffect, useState, type FormEvent, type ReactNode } from "react"
@@ -72,6 +73,7 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
   const [state, setState] = useState<TimelineState | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [selectedId, setSelectedId] = useState("")
+  const [sceneId, setSceneId] = useState("")
   const [selectedOverlay, setSelectedOverlay] = useState<{ id: string; type: "caption" | "motion" } | null>(null)
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
@@ -79,9 +81,11 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [zoom, setZoom] = useState(1)
-  const [panel, setPanel] = useState<"director" | "inspector">("director")
+  const [panel, setPanel] = useState<"director" | "inspector" | "scenes">("director")
   const [showExport, setShowExport] = useState(false)
   const [mode, setMode] = useState<"eco" | "balanced" | "performance">("eco")
+  const [scenesOpened, setScenesOpened] = useState(false)
+  function openScenes() { setScenesOpened(true); setPanel("scenes") }
   const [cameraOpen, setCameraOpen] = useState(false)
   const [visualOpen, setVisualOpen] = useState(false)
   const [visualEffect, setVisualEffect] = useState<string>()
@@ -150,7 +154,9 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
   const selected = clips.find((clip) => clip.id === selectedId)
   const audioTracks = state?.timeline.audio?.tracks ?? []
   const audioSpan = audioTracks.reduce((length, track) => track.clips.reduce((end, clip) => Math.max(end, clip.timeline_start_us + audioLength(clip)), length), 0)
-  const span = clips.reduce((maximum, clip) => Math.max(maximum, endTime(clip)), 0)
+  const scenes = state?.timeline.scenes ?? []
+  const sceneSpan = scenes.reduce((end, scene) => Math.max(end, scene.start_us + scene.duration_us), 0)
+  const span = clips.reduce((maximum, clip) => Math.max(maximum, endTime(clip)), sceneSpan)
   const filename = (assetId: string) => assets.find(({ id }) => id === assetId)?.filename ?? "Imported clip"
 
   const addMedia = state && assets.length > 0 && (
@@ -235,6 +241,7 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
     {library && <aside className="editor-library">
       <nav className="library-shortcuts" aria-label="Editing tools">
         <Button variant="ghost" size="sm" onClick={() => setPanel("director")}>Skills</Button>
+        <Button variant="ghost" size="sm" onClick={openScenes}>Scenes</Button>
         <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setTypographyOpen(true) }}>Captions</Button>
         <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setMotionOpen(true) }}>Motion</Button>
         <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setAudioOpen(true) }}>Audio</Button>
@@ -247,13 +254,17 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
     <aside className="editor-inspector">
       <div className="inspector-tabs">
         <Button size="sm" variant={panel === "director" ? "secondary" : "ghost"} onClick={() => setPanel("director")}>AI Director</Button>
+        <Button size="sm" variant={panel === "scenes" ? "secondary" : "ghost"} onClick={openScenes}>Scenes</Button>
         <Button size="sm" variant={panel === "inspector" ? "secondary" : "ghost"} onClick={() => setPanel("inspector")}>Inspector</Button>
       </div>
       <div hidden={!showExport} className="export-controls">
-        <ExportPanel projectId={id} revision={state?.revision ?? 0} enabled={!!state && (clips.length > 0 || audioSpan > 0) && !busy} mode={library ? mode : undefined} />
-        <ExportPanel projectId={id} revision={state?.revision ?? 0} enabled={!!state && (clips.length > 0 || audioSpan > 0) && !busy} mode={library ? mode : undefined} preview />
+        <ExportPanel projectId={id} revision={state?.revision ?? 0} enabled={!!state && (clips.length > 0 || audioSpan > 0 || sceneSpan > 0) && !busy} mode={library ? mode : undefined} />
+        <ExportPanel projectId={id} revision={state?.revision ?? 0} enabled={!!state && (clips.length > 0 || audioSpan > 0 || sceneSpan > 0) && !busy} mode={library ? mode : undefined} preview />
       </div>
       <div hidden={panel !== "director"}><SkillPanel project={project} state={state} onEdited={() => setAttempt((current) => current + 1)} /></div>
+      <div hidden={panel !== "scenes"}>{state && scenesOpened && <SceneEditor project={project} state={state} mode={mode} selectedId={sceneId}
+        select={(id) => { setSceneId(id); const scene = scenes.find((item) => item.id === id); if (scene) { setPlaying(false); setTime(scene.start_us) } }}
+        onEdited={() => setAttempt((current) => current + 1)} />}</div>
       <div hidden={panel !== "inspector"} className="inspector-content">
         {selected && state && <ClipControls key={`${selected.id}:${state.revision}`} clip={selected} busy={busy} submit={(action) => void submit(action)} />}
       <details className="space-y-4 border-t pt-4" open={cameraOpen} onToggle={(event) => setCameraOpen(event.currentTarget.open)}>
@@ -298,7 +309,13 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
             {[0, 1, 2, 3, 4].map((tick) => <span key={tick}>{seconds(Math.round(timelineSpan * tick / 4))} s</span>)}
             <input aria-label="Timeline playhead" type="range" min={0} max={timelineSpan} value={Math.min(time, timelineSpan)} onChange={(event) => { setPlaying(false); setTime(Number(event.target.value)) }} />
           </div></div>
-          {tracks.length === 0 && <div className="timeline-row"><span>Video</span><p>Add media to start the timeline.</p></div>}
+          {tracks.length === 0 && !scenes.length && <div className="timeline-row"><span>Video</span><button type="button" className="text-left px-2" onClick={openScenes}>Add media or create a scene</button></div>}
+          {!!scenes.length && <div className="timeline-row"><span>Scenes</span><div className="track-blocks">
+            {scenes.map((scene) => <button type="button" className="overlay-block track-scene" key={scene.id} aria-pressed={sceneId === scene.id}
+              style={{ left: 100 * scene.start_us / timelineSpan + "%", width: 100 * scene.duration_us / timelineSpan + "%" }}
+              onClick={() => { setPlaying(false); setTime(scene.start_us); setSceneId(scene.id); openScenes() }}>{scene.name}</button>)}
+            <i className="track-playhead" style={{ left: Math.min(time / timelineSpan, 1) * 100 + "%" }} />
+          </div></div>}
           {tracks.map((track) => <div className="timeline-row" key={track.id}>
             <span>{track.name}</span>
             <div className="track-blocks" onDragOver={(event) => {

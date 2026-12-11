@@ -1,16 +1,45 @@
+import { SceneComposition, type Layer, type Scene } from "../../renderer/src/scene"
+import { brandDefaults } from "@/lib/scene"
 import { Graphic } from "../../renderer/src/graphic"
 import { activeElements } from "../../renderer/src/motion"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type CSSProperties } from "react"
 import { Maximize, Pause, Play, Video } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { assetUrl, createSourceProxy, cancelExport, exportStatus, exportVideoUrl, type RenderMode, type ExportStatus, type Clip, type Project, type TimelineState } from "@/lib/projects"
 import { cameraPicture, outputSize } from "@/lib/camera"
 import { seconds } from "@/lib/time"
 
+function SceneVideo({ src, time, style }: {src: string; time: number; style: CSSProperties}) {
+  const video = useRef<HTMLVideoElement>(null)
+  useEffect(() => {
+    const node = video.current
+    if (!node) return
+    function sync() {
+      if (!node) return
+      const target = Math.min(time / 1e6, Math.max(0, node.duration - 0.04))
+      if (Number.isFinite(target) && Math.abs(node.currentTime - target) > 0.03) node.currentTime = target
+    }
+    sync()
+    node.addEventListener("loadedmetadata", sync, { once: true })
+    return () => node.removeEventListener("loadedmetadata", sync)
+  }, [src, time])
+  return <video ref={video} src={src} style={style} muted playsInline preload="metadata" />
+}
+
 export default function ProgramPreview({ project, timeline, clips, time, span, setTime, playing, setPlaying, revision, mode }: {
   project: Project; timeline?: TimelineState["timeline"]; clips: Clip[]; time: number; span: number; setTime: (time: number) => void; playing: boolean; setPlaying: (playing: boolean) => void; revision?: number; mode: RenderMode
 }) {
   const screen = useRef<HTMLDivElement>(null)
+  const picture = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState({ width: 1, height: 1 })
+  useEffect(() => {
+    if (!picture.current || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(([entry]) => {
+      setSize({ width: entry.contentRect.width, height: entry.contentRect.height })
+    })
+    observer.observe(picture.current)
+    return () => observer.disconnect()
+  }, [])
   const video = useRef<HTMLMediaElement>(null)
   const at = useRef(time)
   const [quality, setQuality] = useState("source")
@@ -115,6 +144,16 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
     if (video.current) video.current.volume = Math.min(1, 10 ** ((mix?.source_gain_db ?? 0) / 20))
   }, [source, mix?.source_gain_db])
 
+  const scenes = timeline?.scenes ?? []
+  const visibleScene = scenes.some((scene) => scene.start_us <= pictureTime && pictureTime < scene.start_us + scene.duration_us)
+  function previewMedia(id: string, layer: Layer, _scene: Scene, local: number, style: CSSProperties) {
+    const file = project.assets.find((asset) => asset.id === id)
+    if (!file) return null
+    const src = assetUrl(project.id, id)
+    return file.kind === "video" ? <SceneVideo src={src} style={style}
+      time={Math.max(0, Math.min((layer.source_end_us ?? file.duration_us ?? Infinity) - 1, layer.source_start_us + local))} />
+      : <img src={src} alt="" style={style} />
+  }
   const captions = (timeline?.text ?? []).filter((text) => {
     const clock = text.asset_id ? sourceTime : pictureTime
     return (!text.asset_id || text.asset_id === asset?.id) && clock >= text.start_us && clock < text.end_us
@@ -130,13 +169,17 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
       </select>}
     </div></div>
     <div className="program-stage" ref={screen}>
-      <div className={`program-picture zoom-${zoom}`} style={{ "--aspect": width / height } as React.CSSProperties}>
+      <div ref={picture} className={`program-picture zoom-${zoom}`} style={{ "--aspect": width / height } as React.CSSProperties}>
         {asset?.kind === "video" && <video ref={(node) => { video.current = node }} key={source} src={source} style={pictureStyle} muted={muteScreen} playsInline preload="auto" onLoadedMetadata={(event) => {
           if (event.currentTarget.videoWidth === 0) setError({ source, message: "This source video codec requires a preview proxy. Choose one under Preview quality." })
         }} onError={() => setError({ source, message: "This source video codec requires a preview proxy. Choose one under Preview quality." })} />}
         {asset?.kind === "image" && <img src={source} alt={asset.filename} />}
         {asset?.kind === "audio" && <audio ref={(node) => { video.current = node }} key={source} src={source} muted={muteScreen} preload="metadata" />}
-        {(!asset || asset.kind === "audio") && <div className="program-placeholder"><Video size={25}/><span>{asset?.filename || (span ? "Timeline gap" : "Add media to the timeline")}</span></div>}
+        {!visibleScene && (!asset || asset.kind === "audio") && <div className="program-placeholder"><Video size={25}/><span>{asset?.filename || (span ? "Timeline gap" : "Add media to the timeline")}</span></div>}
+        {visibleScene && <SceneComposition time={pictureTime} renderMedia={previewMedia} manifest={{
+          ...size, version: 1, frames: 1, numerator: project.settings.frame_rate.numerator, denominator: project.settings.frame_rate.denominator,
+          scenes, brand: timeline?.brand ?? brandDefaults, elements: [], transitions: [], images: {}, windows: [],
+        }} />}
         {activeElements(timeline?.motion ?? [], pictureTime).map((element) => <Graphic key={element.id} element={element}
           time={pictureTime} fontSize={`${element.properties.font_size * height / width / 7.2}cqw`}
           renderImage={(id) => id && <img src={assetUrl(project.id, id)} alt="" style={{ width: "100%", height: "100%", objectFit: "contain" }} />}

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fieldnotes Studio</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #161629; color: #f8f8ff; font: 16px "DejaVu Sans", sans-serif; }
+header { padding: 22px max(20px, 8vw); color: #91f1cc; font-weight: bold; letter-spacing: .15em; border-bottom: 1px solid #383654; }
+main { margin: auto; padding: 30px max(20px, 8vw); max-width: 1200px; }
+h1 { font-size: clamp(30px, 5vw, 68px); margin: .3em 0; }
+p { color: #d3d2e5; }
+#feature { background: #6549cd; border-radius: 18px; padding: 24px; margin: 28px 0; min-height: 160px; }
+button { padding: 12px 18px; background: #91f1cc; color: #161629; border: 0; border-radius: 9px; cursor: pointer; font-weight: bold; }
+button:hover { background: #fff; }
+ul { line-height: 2; padding: 0 0 20px 22px; }
+</style>
+</head>
+<body>
+<header>FIELDNOTES / STUDIO</header>
+<main>
+<h1>Make space for ideas.</h1>
+<p>A fictional planning studio for the work you want to remember.</p>
+<section id="feature"><h2>Every idea in reach</h2><p id="status">The workspace is ready.</p><button id="toggle" type="button">Open workspace</button></section>
+<h2>From first note to a shared plan</h2>
+<ul><li>Collect your drafts.</li><li>Organize your next steps.</li><li>Share the result.</li></ul>
+</main>
+<script>document.querySelector('#toggle').addEventListener('click', () => { document.querySelector('#status').textContent = 'Workspace opened · 3 ideas'; });</script>
+</body>
+</html>
