@@ -15,7 +15,7 @@ from pydantic import TypeAdapter, ValidationError
 from reelio_core.errors import EditConflict, InvalidEdit, ProjectError
 from reelio_core.models import MediaAsset, TimedText
 from reelio_core.probe import PROBE_FORMATS
-from reelio_core.resources import heavy_work
+from reelio_core.resources import heavy_work, log_job_result
 from reelio_core.store import ProjectStore, media_fingerprint
 from reelio_render.analysis import analyze_pcm
 from reelio_render.control import RenderCancelled, RenderControl, render_control
@@ -258,20 +258,30 @@ class SpeechWorker:
             finally:
                 child.close()
             self._receive(480)
-        self.pipe.send((path, length, asset))
-        return tuple(TimedText.model_validate(item) for item in self._receive(240))
+        try:
+            self.control.check()
+            self.pipe.send((path, length, asset))
+            return tuple(TimedText.model_validate(item) for item in self._receive(240))
+        except (RenderFailed, OSError):
+            # The caller owns the chunk directory and may remove it on return.
+            self.close(force=True)
+            raise
 
-    def close(self):
-        if self.pipe:
-            self.pipe.close()
-        if self.process and self.process.pid is not None:
-            self.process.join(timeout=0.5)
-            if self.process.is_alive():
-                self.process.terminate()
-                self.process.join(timeout=2)
-            if self.process.is_alive():
-                self.process.kill()
-                self.process.join()
+    def close(self, *, force=False):
+        pipe, process = self.pipe, self.process
+        self.pipe = self.process = None
+        if pipe:
+            pipe.close()
+        if process and process.pid is not None:
+            if not force:
+                process.join(timeout=0.5)
+            if process.is_alive():
+                process.terminate()
+            process.join(timeout=2)
+            if process.is_alive():
+                process.kill()
+                process.join()
+            process.close()
 
 
 def extract(ffmpeg, path, start, length, args, target):
@@ -654,6 +664,9 @@ class AnalysisJobs:
                     )
                     self.active = None
                     heavy_work.release()
+                log_job_result(
+                    "clipping-analysis", job.id, final["status"], monotonic() - start
+                )
             except Exception:
                 logger.exception("Clipping analysis cleanup failed")
                 with self.lock:

@@ -919,13 +919,13 @@ The advanced capture form accepts declarative JSON. For a recording, the form wr
 ]
 ```
 
-Capture also supports explicit HTTP(S) navigation and viewport changes. Exact loopback HTTP development origins can be set in `REELIO_CAPTURE_DEV_ORIGINS`. Use numeric loopback addresses with an explicit port above 1023. A development capture is isolated to that one configured origin. Use a dedicated fixture endpoint. Keep the API and editor ports outside the allowlist. Public capture blocks private destinations, local files and nonstandard ports. The recorder captures silent viewport video at 15, 20 or 24 fps, according to the selected resource mode. For predictable product animation, animate a local screenshot using scene transforms and keyframes.
+Capture also supports explicit HTTP(S) navigation and viewport changes. Exact loopback HTTP development origins can be set in `REELIO_CAPTURE_DEV_ORIGINS`. Use numeric loopback addresses with an explicit port above 1023. A development capture is isolated to that one configured origin. Use a dedicated fixture endpoint. Keep the API and editor ports outside the allowlist. Public capture blocks private destinations, local files, nonstandard ports and origins outside the approved navigation plan. The recorder captures silent viewport video at 15, 20 or 24 fps, according to the selected resource mode. For predictable product animation, animate a local screenshot using scene transforms and keyframes.
 
 Playwright Python is Apache 2.0. Retain the applicable license and notices if distributing it. Reelio discovers the installed browser via `REELIO_CHROME` and requires a working browser sandbox for capture. Optionally set `REELIO_RENDER_CHROME` to use an existing compatible headless shell for deterministic rendering. Browser redistribution is governed by the chosen browser's license and terms. Use installed or separately licensed fonts and media. Reelio samples candidate CSS colours and font family names and saves authorized captures as project assets. It does not fetch font packages for distribution. Review the applicable Remotion terms and your FFmpeg build's license before packaging. [Playwright license](https://github.com/microsoft/playwright-python/blob/main/LICENSE) · [Remotion licensing](https://www.remotion.dev/docs/license) · [FFmpeg licensing](https://ffmpeg.org/legal.html)
 
 ### Scene API and MCP
 
-The FastAPI scene catalog is at `/api/scenes`. Under `/api/projects/{project_id}/scenes`, list scenes, read `/{scene_id}`, read `/planning`, submit revisioned `/edits`, render `/preview`, or start and manage `/capture` jobs. Timeline history also covers scenes, storyboards and brand settings. The approval route requires the local editor's explicit capture-consent header. MCP can consume an approval ID.
+The FastAPI scene catalog is at `/api/scenes`. Under `/api/projects/{project_id}/scenes`, list scenes, read `/{scene_id}`, read `/planning`, submit revisioned `/edits`, render `/preview`, or start and manage `/capture` jobs. Timeline history also covers scenes, storyboards and brand settings. The local editor grants capture approval from its own browser origin. MCP can consume the expiring, project-bound approval ID.
 
 | Area | MCP tools |
 | --- | --- |
@@ -1029,3 +1029,16 @@ The measured runs used a Ryzen 5 5600H, Eco mode, and CPU encoding. The two long
 The long-file local import steps took 0.10 s and 0.16 s. Repeating the identical analysis request returned the stored job in about 0.01 s or less and performed no new analysis. The podcast, education and gameplay export batches took 11.02 s, 22.00 s and 25.62 s respectively. The podcast batch's first output is 1080 × 1920 at 30 fps with 282 frames and 9.40 seconds of picture and audio. Local waveform checks on the five speech-led outputs found 0.0 ms lag at 0.5 ms sampling resolution in the measured windows. The automated checks also verified source SHA-256 values, shared media inodes, caption time ranges, and the expected centered framing marker in the portrait crop. All six exports and the scripted MCP selection are recorded in the local verification receipt.
 
 Example local scores were 0.716 for the meeting-agenda clip, with strong timed-word coverage and complete cue boundaries, and 0.621 for the education clip opening with a question about shadows. The synthetic Orbit Run clip scored 0.412 from the available signals, with audio activity 0.763, visual activity 0.078 and a recorded chat burst of 24 imported events. These fixtures measure the implementation on known inputs. Longer speech workloads, interview framing and other source formats can have different costs and quality.
+
+
+## Production hardening and recovery
+
+Reelio is verified as a local Linux workstation application. Review the [release-readiness report](docs/release-readiness.md), [prioritized audit](docs/production-audit.md) and [dependency and asset inventory](docs/dependency-inventory.md) before distributing it.
+
+Use **Download diagnostics** from the connected editor to save a redacted dependency and resource summary. Check a project with `GET /api/projects/{id}/integrity`. A legacy asset may lack a recorded import identity. A missing or modified asset needs operator review before rendering. Preserve the project directory and restore backups with the backend stopped.
+
+Use `GET /api/projects/{id}/clipping/uploads` to find resumable drafts. Resume with the saved offset or explicitly discard the draft. A restart keeps durable Director receipts and clipping checkpoints. Recover those from their saved session or job IDs. Standalone transcription and ordinary rendering jobs may need to restart after a crash.
+
+For a delegated external agent, append `--project-id PROJECT_UUID --director-only` to the stdio server arguments. Import the media in Reelio first. Read the [agent trust and setup guide](docs/agent-onboarding.md).
+
+Set `REELIO_MOTION_CACHE_MIB` or `REELIO_MASK_CACHE_MIB` to adjust the capacity of generated caches. Set a budget to zero to skip retaining new entries. Startup cleanup covers aged generated staging directories and leaves project manifests, resumable recordings, imported sources and completed exports.

@@ -21,6 +21,7 @@ from reelio_core.capture import (
     Target,
     Wait,
     capture_origin,
+    request_origins,
     validate_plan,
 )
 from reelio_render.control import PROFILES
@@ -192,8 +193,7 @@ async def record(
     path: Path,
     request: CaptureRequest,
     development,
-    ffmpeg: str,
-):
+) -> tuple[int, int, int]:
     size = page.viewport_size
     width, height = (max(2, size[key] // 2 * 2) for key in ("width", "height"))
     fps = {"eco": 15, "balanced": 20, "performance": 24}[request.mode]
@@ -204,9 +204,9 @@ async def record(
 
     async def on_frame(event):
         nonlocal latest
-        await cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
         if len(event["data"]) < 2_000_000:
             latest = event["data"]
+        await cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
 
     cdp.on("Page.screencastFrame", on_frame)
     await cdp.send(
@@ -270,6 +270,11 @@ async def record(
                 await cdp.detach()
     if previous is None:
         raise RenderFailed("Chromium did not return recording frames.")
+    return width, height, fps
+
+
+async def encode_recording(path: Path, dimensions, mode, ffmpeg: str):
+    width, height, fps = dimensions
     process = await asyncio.create_subprocess_exec(
         ffmpeg,
         "-nostdin",
@@ -292,7 +297,7 @@ async def record(
         "-pix_fmt",
         "yuv420p",
         "-threads",
-        str(PROFILES[request.mode].threads),
+        str(PROFILES[mode].threads),
         "-movflags",
         "+faststart",
         str(path),
@@ -318,8 +323,9 @@ async def run_capture(
             "Enable the optional Playwright capture dependency before capturing websites."
         ) from error
     development = validate_plan(request)
-    proxy = CaptureProxy(development)
+    proxy = CaptureProxy(development, request_origins(request, development))
     paths = []
+    encoding = None
     try:
         async with (
             asyncio.timeout(DEADLINE_SECONDS),
@@ -348,13 +354,16 @@ async def run_capture(
                     has_touch=request.viewport.preset == "mobile",
                     is_mobile=request.viewport.preset == "mobile",
                     service_workers="block",
+                    permissions=[],
                     accept_downloads=False,
                 )
                 try:
 
                     async def allow(route):
                         try:
-                            capture_origin(route.request.url, development)
+                            if route.request.method not in {"GET", "HEAD"}:
+                                raise ValueError("Capture only reads approved pages.")
+                            proxy.target(route.request.url)
                         except ValueError:
                             await route.abort()
                         else:
@@ -389,7 +398,10 @@ async def run_capture(
                             paths.append(path)
                         elif isinstance(step, Recording):
                             path = work / f"browser-{index + 1}.mp4"
-                            await record(page, step, path, request, development, ffmpeg)
+                            dimensions = await record(
+                                page, step, path, request, development
+                            )
+                            encoding = path, dimensions
                             paths.append(path)
                         else:
                             await perform(page, step, development)
@@ -401,6 +413,9 @@ async def run_capture(
                     await context.close()
             finally:
                 await browser.close()
+            if encoding:
+                report("Encoding browser recording", 85)
+                await encode_recording(*encoding, request.mode, ffmpeg)
     except TimeoutError as error:
         raise RenderFailed("Website capture exceeded its time limit.") from error
     except (Error, ValueError) as error:

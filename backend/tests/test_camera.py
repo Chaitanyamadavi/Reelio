@@ -399,7 +399,7 @@ def test_camera_revision_history_and_tracking_cancellation(
     clip = store.load(project.id).timeline.tracks[0].clips[0]
     monkeypatch.setitem(app.dependency_overrides, get_project_store, lambda: store)
     root = f"/api/projects/{project.id}"
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.post(
             root + "/camera/edits",
             json={

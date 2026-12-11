@@ -20,6 +20,7 @@ from reelio_core.scene import timeline_end
 from reelio_core.schema import SchemaV1
 from reelio_core.store import write_document
 from reelio_render.control import RenderCancelled, RenderControl, render_control
+from reelio_render.jobs import output_identity, render_input_key
 
 from .models import (
     CreativeBrief,
@@ -731,6 +732,9 @@ class Director:
             and record.status == "succeeded"
             and path.is_file()
             and not path.is_symlink()
+            and (
+                record.output_key is None or output_identity(path) == record.output_key
+            )
             and (record.report or not action.inspect)
         ):
             return
@@ -749,6 +753,11 @@ class Director:
                 if shot_lengths
                 else None,
                 id=key,
+                input_key=render_input_key(
+                    store,
+                    snapshot.model_copy(update={"settings": settings}),
+                    self.ffmpeg,
+                ),
                 project_id=project,
                 revision=revision,
                 preview=action.kind == "preview",
@@ -778,6 +787,9 @@ class Director:
                         and item.revision == revision
                         and item.mode == record.mode
                         and item.expected == record.expected
+                        and record.input_key is not None
+                        and item.input_key == record.input_key
+                        and item.output_key is not None
                     ),
                     None,
                 )
@@ -818,7 +830,16 @@ class Director:
                 )
                 if job.status != "succeeded":
                     raise InvalidEdit(job.error or "The video could not be rendered.")
-            record = record.model_copy(update={"status": "succeeded", "error": None})
+            identity = output_identity(path)
+            if identity is None or (
+                record.output_key and record.output_key != identity
+            ):
+                raise InvalidEdit(
+                    "The saved render was modified. Render this revision again in a new plan."
+                )
+            record = record.model_copy(
+                update={"status": "succeeded", "error": None, "output_key": identity}
+            )
             if action.inspect:
                 checkpoint(
                     detail="Inspecting rendered streams and samples", progress=95
@@ -866,7 +887,14 @@ class Director:
     @staticmethod
     def output(store, record):
         path = store.exports_directory(record.project_id) / f"{record.id}.mp4"
-        if path.is_symlink() or not path.is_file() or record.status != "succeeded":
+        if (
+            record.status != "succeeded"
+            or output_identity(path) is None
+            or (
+                record.output_key is not None
+                and output_identity(path) != record.output_key
+            )
+        ):
             raise ExportNotFound("The rendered video is unavailable.")
         return path
 

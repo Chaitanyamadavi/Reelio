@@ -41,6 +41,7 @@ from reelio_render.jobs import ExportStatus
 
 from .editing import ExportRequest, Jobs
 from .projects import Store, repository_root
+from .security import editor_request
 from .typography import transcriptions
 
 router = APIRouter(prefix="/api/projects/{project_id}/clipping", tags=["clipping"])
@@ -178,8 +179,10 @@ def save_style(
 
 @router.post("/analyses", status_code=202)
 def start_analysis(
-    project_id: UUID, body: AnalysisRequest, projects: Store
+    project_id: UUID, body: AnalysisRequest, projects: Store, request: Request
 ) -> AnalysisStatus:
+    if body.transcription.allow_download and not editor_request(request):
+        raise InvalidEdit("Approve model installation from the Reelio editor.")
     return analyses.start(projects, project_id, body)
 
 

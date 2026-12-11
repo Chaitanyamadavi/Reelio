@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { link, mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { execFile } from "node:child_process"
@@ -51,18 +51,31 @@ function verify(manifest) {
   return frameCount
 }
 
+function staticArtwork(manifest) {
+  const scene = manifest.scenes?.[0]
+  return manifest.scenes?.length === 1 && manifest.windows.length === 1 &&
+    !manifest.elements.length && !manifest.transitions.length && !Object.keys(manifest.videos ?? {}).length &&
+    !scene.transition && scene.layers.every((layer) =>
+      !layer.start_us && layer.end_us == null && !layer.keyframes.length && !layer.motion &&
+      ["text", "shape", "gradient", "image", "device", "browser", "audio"].includes(layer.kind)
+    )
+}
+
 async function renderLayer(layer, serveUrl, browser, total, completed) {
   const { renderFrames, selectComposition } = await import("@remotion/renderer")
   const { manifest, folder, frameCount } = layer
   const inputProps = { manifest }
   const composition = await selectComposition({ serveUrl, id: "ReelioMotion", inputProps, puppeteerInstance: browser, logLevel: "error" })
   const frames = []
+  const still = staticArtwork(manifest)
   const windowForFrame = new Map()
   for (const [index, window] of manifest.windows.entries()) {
     await mkdir(join(folder, "motion-frames-" + index))
     for (let frame = window.start; frame < window.end; frame++) {
-      frames.push(frame)
-      windowForFrame.set(frame, index)
+      if (!still || frame === window.start) {
+        frames.push(frame)
+        windowForFrame.set(frame, index)
+      }
     }
   }
   let progress = Promise.resolve()
@@ -84,6 +97,14 @@ async function renderLayer(layer, serveUrl, browser, total, completed) {
     },
   })
   await progress
+  if (still) {
+    const folderName = join(folder, "motion-frames-0")
+    const first = join(folderName, "frame-000000.png")
+    for (let frame = 1; frame < frameCount; frame++) {
+      await link(first, join(folderName, "frame-" + String(frame).padStart(6, "0") + ".png"))
+    }
+    await status({ stage: "frames", progress: (completed + frameCount) / total })
+  }
 }
 
 const entry = fileURLToPath(import.meta.url)

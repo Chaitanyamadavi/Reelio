@@ -2,7 +2,7 @@ import os
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Header, Query, Request
 from pydantic import BaseModel, Field, ValidationError
 
 from reelio_capture.jobs import CaptureJobs
@@ -17,6 +17,7 @@ from reelio_render.jobs import ExportStatus
 
 from .editing import ExportRequest, Jobs, RevisionRequest
 from .projects import Store
+from .security import editor_request
 
 router = APIRouter(prefix="/api/projects/{project_id}/scenes", tags=["scenes"])
 catalog = APIRouter(prefix="/api/scenes", tags=["scenes"])
@@ -160,9 +161,10 @@ def approve_capture(
     project_id: UUID,
     body: CaptureRequest,
     projects: Store,
+    request: Request,
     x_reelio_capture_consent: Annotated[str | None, Header()] = None,
 ) -> Approval:
-    if x_reelio_capture_consent != "approved":
+    if x_reelio_capture_consent != "approved" or not editor_request(request):
         raise InvalidEdit(
             "Website capture requires explicit confirmation in the local editor."
         )

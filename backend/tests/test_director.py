@@ -331,7 +331,7 @@ def test_reference_cache_style_roles_and_context_pagination(project, video):
     saved = director.create(store, pid, malicious)
     app.dependency_overrides[get_project_store] = lambda: store
     try:
-        with TestClient(app) as client:
+        with TestClient(app, base_url="http://127.0.0.1") as client:
             url = f"/api/projects/{pid}/director/sessions/{saved.id}/context"
             first = client.get(url, params={"limit": 1}).json()
             second = client.get(

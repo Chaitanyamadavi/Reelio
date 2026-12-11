@@ -155,7 +155,7 @@ def test_visual_mutations_are_revisioned_and_survive_split(project_video, monkey
     store, project, _asset, clip, _ffmpeg = project_video
     root = f"/api/projects/{project.id}/visual"
     monkeypatch.setitem(app.dependency_overrides, get_project_store, lambda: store)
-    with TestClient(app) as api:
+    with TestClient(app, base_url="http://127.0.0.1") as api:
         revision = store.timeline_state(project.id).revision
         lut = api.post(root + "/luts", content=IDENTITY)
         assert lut.status_code == 201

@@ -51,6 +51,9 @@ export default function App() {
         <span aria-hidden="true" className={`size-2 rounded-full ${statusColors[status]}`} />
         {statusLabels[status]}
       </span>
+      {editor && status === "online" && <a className="text-xs underline underline-offset-4" href="/api/diagnostics?download=true">
+        Download diagnostics
+      </a>}
       {status === "offline" && <Button type="button" size="sm" variant="outline" onClick={() => {
         setStatus("checking")
         setAttempt((previous) => previous + 1)

@@ -1,4 +1,6 @@
 import json
+import os
+import stat
 import subprocess
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from fractions import Fraction
@@ -17,6 +19,14 @@ def probe_media(path: Path, filename: str, executable: str = "ffprobe") -> Media
         executable,
         "-v",
         "error",
+        "-max_alloc",
+        "67108864",
+        "-probesize",
+        "8388608",
+        "-analyzeduration",
+        "5000000",
+        "-max_streams",
+        "32",
         "-protocol_whitelist",
         "fd",
         "-format_whitelist",
@@ -31,7 +41,15 @@ def probe_media(path: Path, filename: str, executable: str = "ffprobe") -> Media
         "fd:",
     ]
     try:
-        with path.open("rb") as source:
+        flags = (
+            os.O_RDONLY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_BINARY", 0)
+        )
+        with os.fdopen(os.open(path, flags), "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise InvalidMedia("Only regular media files can be imported.")
             result = subprocess.run(
                 command, stdin=source, capture_output=True, timeout=20, check=False
             )
@@ -84,6 +102,13 @@ def _extract_metadata(probe: dict, filename: str) -> MediaAsset:
     rate = None
     if video is not None:
         resolution = Resolution(width=video["width"], height=video["height"])
+        if (
+            max(resolution.width, resolution.height) > 8192
+            or resolution.width * resolution.height > 36_000_000
+        ):
+            raise InvalidMedia(
+                "Media exceeds the supported 8192-pixel or 36-megapixel source bounds."
+            )
         if not is_image:
             rate = _frame_rate(video.get("avg_frame_rate")) or _frame_rate(
                 video.get("r_frame_rate")
@@ -111,6 +136,7 @@ def _extract_metadata(probe: dict, filename: str) -> MediaAsset:
         video_codec=video.get("codec_name") if video else None,
         audio_codec=audio.get("codec_name") if audio else None,
         has_audio=audio is not None,
+        container=container["format_name"],
     )
 
 
@@ -135,3 +161,48 @@ def _frame_rate(value: str | None) -> FrameRate | None:
         return FrameRate(numerator=rate.numerator, denominator=rate.denominator)
     except (ValueError, ZeroDivisionError):
         return None
+
+
+def media_content_type(asset: MediaAsset) -> str:
+    # Older manifests may have codec metadata without the probed container.
+    if asset.kind == "image":
+        return {
+            "mjpeg": "image/jpeg",
+            "png": "image/png",
+            "webp": "image/webp",
+            "bmp": "image/bmp",
+            "tiff": "image/tiff",
+        }.get(asset.video_codec, "application/octet-stream")
+    formats = (asset.container or "").split(",")
+    if asset.kind == "audio":
+        for container, mime in {
+            "mov": "audio/mp4",
+            "wav": "audio/wav",
+            "mp3": "audio/mpeg",
+            "flac": "audio/flac",
+            "ogg": "audio/ogg",
+            "webm": "audio/webm",
+        }.items():
+            if container in formats:
+                return mime
+        return {
+            "aac": "audio/mp4",
+            "mp3": "audio/mpeg",
+            "flac": "audio/flac",
+            "opus": "audio/ogg",
+            "vorbis": "audio/ogg",
+        }.get(
+            asset.audio_codec,
+            "audio/wav"
+            if (asset.audio_codec or "").startswith("pcm_")
+            else "application/octet-stream",
+        )
+    if "mov" in formats or (
+        not asset.container and asset.video_codec in {"h264", "hevc", "mpeg4"}
+    ):
+        return "video/mp4"
+    if "ogg" in formats:
+        return "video/ogg"
+    if asset.video_codec in {"vp8", "vp9", "av1"}:
+        return "video/webm"
+    return "video/x-matroska" if "matroska" in formats else "application/octet-stream"

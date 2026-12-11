@@ -11,7 +11,7 @@ from time import monotonic
 from reelio_core.models import MediaAsset
 from reelio_core.visual_models import VisualMask
 
-from .control import Mode, render_control
+from .control import Mode, cache_limit, render_control
 from .errors import RenderFailed
 from .visual_analysis import decode_frames
 
@@ -22,7 +22,6 @@ MODEL_URL = (
     "selfie_segmenter_landscape/float16/1/selfie_segmenter_landscape.tflite"
 )
 MAX_MASK_SAMPLES = 480
-MASK_CACHE_BYTES = 256 * 1024**2
 EDGES = {"eco": 256, "balanced": 384, "performance": 512}
 
 
@@ -119,20 +118,27 @@ def prepare_mask(
             )
         ).encode()
     ).hexdigest()
+    expected = width * height * count
+    budget = cache_limit("REELIO_MASK_CACHE_MIB", 256)
+    if cache is not None and expected > budget:
+        cache = None
     if cache is not None:
         cache.mkdir(exist_ok=True)
     destination = (cache or work) / f"mask-{key}.gray"
     meta = destination.with_suffix(".misses")
-    expected = width * height * count
     if (
         destination.is_file()
         and not destination.is_symlink()
         and destination.stat().st_size == expected
     ):
-        misses = (
-            int(meta.read_text()) if meta.is_file() and not meta.is_symlink() else 0
-        )
-        return MaskSamples(destination, width, height, step, count, True, misses)
+        try:
+            misses = (
+                int(meta.read_text()) if meta.is_file() and not meta.is_symlink() else 0
+            )
+        except (ValueError, OSError):
+            misses = -1
+        if 0 <= misses <= count:
+            return MaskSamples(destination, width, height, step, count, True, misses)
 
     try:
         import numpy as np
@@ -243,7 +249,7 @@ def prepare_mask(
             record.replace(meta)
         matte.replace(destination)
         if cache is not None:
-            _trim_cache(cache, destination)
+            _trim_cache(cache, destination, budget)
     return MaskSamples(destination, width, height, step, count, False, misses)
 
 
@@ -326,14 +332,14 @@ def _person_inference():
     return infer
 
 
-def _trim_cache(cache: Path, active: Path) -> None:
+def _trim_cache(cache: Path, active: Path, budget: int) -> None:
     records = sorted(
         (entry for entry in cache.glob("mask-*.gray") if not entry.is_symlink()),
         key=lambda entry: entry.stat().st_mtime_ns,
     )
     total = sum(entry.stat().st_size for entry in records)
     for entry in records:
-        if total <= MASK_CACHE_BYTES:
+        if total <= budget:
             return
         if entry != active:
             total -= entry.stat().st_size

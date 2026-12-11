@@ -643,7 +643,11 @@ class Demo:
         permit = self.request(
             "POST",
             f"{prefix}/approvals",
-            headers={"X-Reelio-Capture-Consent": "approved"},
+            headers={
+                "X-Reelio-Capture-Consent": "approved",
+                "Origin": self.origin,
+                "Sec-Fetch-Site": "same-origin",
+            },
             json={
                 "url": url,
                 "steps": [{"operation": "screenshot"}],

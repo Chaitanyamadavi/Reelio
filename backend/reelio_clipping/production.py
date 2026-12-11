@@ -1,4 +1,5 @@
 import json
+from textwrap import shorten
 from uuid import UUID, uuid5
 
 from pydantic import ValidationError
@@ -448,12 +449,18 @@ def build_short(
             )
         )
     if asset.kind == "audio" or request.image_id:
+        artwork_title = shorten(title, width=72, placeholder="…")
+        if artwork_title == "…":
+            artwork_title = title[:71] + "…"
+        artwork_size = (
+            30 if len(artwork_title) > 43 else 40 if len(artwork_title) > 24 else 52
+        )
         layers = [
             Layer(
                 kind="text",
                 name="Short title",
-                text=title,
-                font_size=52,
+                text=artwork_title,
+                font_size=artwork_size,
                 transform=Transform(y=26, width=90, height=23),
             )
         ]
@@ -606,6 +613,7 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
                 candidate.model_dump(mode="json", exclude={"selected"}),
                 request.model_dump(mode="json", exclude={"candidate_ids", "revision"}),
                 style.model_dump(mode="json"),
+                *([{"artwork_version": 2}] if asset.kind == "audio" else []),
             ],
             sort_keys=True,
         ),

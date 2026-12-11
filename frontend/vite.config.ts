@@ -6,6 +6,7 @@ import { defineConfig } from "vitest/config"
 const host = "127.0.0.1"
 const apiPort = process.env.UVICORN_PORT ?? "8000"
 const proxy = { "/api": `http://${host}:${apiPort}` }
+const securityHeaders = { "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" }
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -16,11 +17,15 @@ export default defineConfig({
     host,
     port: Number(process.env.REELIO_WEB_PORT ?? "5173"),
     strictPort: true,
+    cors: false,
+    headers: securityHeaders,
     proxy,
   },
   preview: {
     host,
     strictPort: true,
+    cors: false,
+    headers: securityHeaders,
     proxy,
   },
   test: {

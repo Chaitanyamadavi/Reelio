@@ -303,7 +303,7 @@ def test_audio_api_undo_revision_cache_and_scheduler(tmp_path, monkeypatch, ffpr
     asset = asyncio.run(store.import_media(source.id, "music.wav", ingest()))
     monkeypatch.setitem(app.dependency_overrides, get_project_store, lambda: store)
     root = f"/api/projects/{source.id}"
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         assert client.get(root + "/audio").json()["mix"]["tracks"] == []
         edit = {"operation": "add_clip", "asset_id": str(asset.id)}
         success = client.post(root + "/audio/edits", json={"revision": 0, "edit": edit})

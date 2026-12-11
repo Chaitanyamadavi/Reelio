@@ -30,6 +30,14 @@ TEMP_LIMIT = 8 * 1024**3
 DISK_RESERVE = 512 * 1024**2
 
 
+def cache_limit(variable: str, default_mib: int) -> int:
+    try:
+        mib = int(os.environ.get(variable, default_mib))
+    except ValueError:
+        mib = default_mib
+    return max(0, min(4096, mib)) * 1024**2
+
+
 class RenderCancelled(RenderFailed):
     pass
 
@@ -48,9 +56,16 @@ class RenderControl:
             raise RenderFailed("Free at least 512 MiB of disk space to render.")
         if work is not None:
             total = 0
+            linked = set()
             for file in work.rglob("*"):
                 try:
-                    total += file.stat().st_size
+                    info = file.stat()
+                    identity = info.st_dev, info.st_ino
+                    if info.st_nlink > 1 and file.is_file():
+                        if identity in linked:
+                            continue
+                        linked.add(identity)
+                    total += info.st_size
                 except FileNotFoundError:
                     continue  # The renderer replaces progress files atomically.
                 if total > TEMP_LIMIT:

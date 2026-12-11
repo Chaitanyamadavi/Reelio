@@ -17,6 +17,7 @@ from .clipping import analyses, batches
 from .clipping import catalog as clipping_catalog
 from .clipping import router as clipping_router
 from .clipping_uploads import router as clipping_uploads
+from .diagnostics import router as diagnostics_router
 from .director import catalog as director_catalog
 from .director import director
 from .director import router as director_router
@@ -24,13 +25,15 @@ from .editing import get_export_jobs
 from .editing import router as editing_router
 from .motion import catalog as motion_catalog
 from .motion import router as motion_router
-from .projects import handle_project_error, router
+from .projects import get_project_store, handle_project_error, router
 from .scene import captures
 from .scene import catalog as scene_catalog
 from .scene import router as scene_router
+from .security import LocalBoundary
 from .skills import router as skills_router
 from .typography import catalog as typography_catalog
 from .typography import router as typography_router
+from .typography import transcriptions
 from .visual import catalog as visual_catalog
 from .visual import router as visual_router
 from .visual import segmenter
@@ -38,20 +41,26 @@ from .visual import segmenter
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    try:
-        yield
-    finally:
-        await to_thread.run_sync(director.shutdown)
-        await to_thread.run_sync(analyses.shutdown)
-        await to_thread.run_sync(batches.shutdown)
-        await to_thread.run_sync(captures.shutdown)
-        await to_thread.run_sync(tracker.shutdown)
-        await to_thread.run_sync(segmenter.shutdown)
-        await to_thread.run_sync(get_export_jobs().shutdown)
+    get_store = _app.dependency_overrides.get(get_project_store, get_project_store)
+    projects = get_store()
+    with projects.lease():
+        await to_thread.run_sync(projects.sweep_temporary)
+        try:
+            yield
+        finally:
+            await to_thread.run_sync(director.shutdown)
+            await to_thread.run_sync(analyses.shutdown)
+            await to_thread.run_sync(batches.shutdown)
+            await to_thread.run_sync(captures.shutdown)
+            await to_thread.run_sync(tracker.shutdown)
+            await to_thread.run_sync(segmenter.shutdown)
+            await to_thread.run_sync(transcriptions.shutdown)
+            await to_thread.run_sync(get_export_jobs().shutdown)
 
 
 app = FastAPI(title="Reelio API", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.include_router(router)
+app.include_router(diagnostics_router)
 app.include_router(editing_router)
 app.include_router(audio_router)
 app.include_router(audio_catalog)
@@ -83,17 +92,10 @@ async def health() -> HealthResponse:
     return HealthResponse()
 
 
-@app.middleware("http")
-async def record_mcp_activity(request: Request, call_next):
-    response = await call_next(request)
-    if request.headers.get("X-Reelio-Client") == "mcp" and request.url.path.startswith(
-        "/api/projects"
-    ):
-        request.app.state.mcp_activity = monotonic()
-    return response
-
-
 @app.get("/api/agent")
 def agent_status(request: Request) -> dict[str, bool]:
     last_activity = getattr(request.app.state, "mcp_activity", float("-inf"))
     return {"recent_activity": monotonic() - last_activity < 60}
+
+
+app.add_middleware(LocalBoundary)

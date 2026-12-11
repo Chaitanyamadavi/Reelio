@@ -67,7 +67,7 @@ def test_revisioned_scene_layers_split_reorder_and_undo(scene_project):
     )
     app.dependency_overrides[get_project_store] = lambda: store
     try:
-        with TestClient(app) as client:
+        with TestClient(app, base_url="http://127.0.0.1") as client:
             root = f"/api/projects/{project.id}/scenes"
 
             def post(revision, edit):
@@ -174,7 +174,7 @@ def test_template_storyboard_brand_and_existing_intro(scene_project):
     ]
     app.dependency_overrides[get_project_store] = lambda: store
     try:
-        with TestClient(app) as client:
+        with TestClient(app, base_url="http://127.0.0.1") as client:
             response = client.post(
                 f"/api/projects/{project.id}/skills/cinematic-intro",
                 json={"revision": 0, "title": "No footage"},

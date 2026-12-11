@@ -69,3 +69,12 @@ See the repository's [agent instructions](../AGENTS.md) for editing and approval
 | Inspect media output | `inspect_preview`, `get_quality_report`, `request_preview_frames` |
 
 The existing clipping transcript tools `search_transcript` and `get_transcript_segments` accept ranges and pagination. The Director context returns analysis identifiers and high-level metadata. The agent makes a separate transcript request when its editorial task needs the dialogue.
+
+
+## Scope the production connection
+
+For delegated production, append `--project-id PROJECT_UUID --director-only` to the server arguments. Repeat `--project-id` only for projects the operator intends to authorize. The restricted launcher exposes Director workflows and hides the old direct editing and import tools. Existing imported assets remain usable. The optional media inbox is for the full native-trust launcher.
+
+New MCP-authored plans always pause before timeline mutations, short generation and final export. The approval flag in an agent recipe can add checkpoints. The editor controls the required checkpoint and the frame grant. The three-minute stage and image grants apply only to their matching session and action. Configure the agent without unrestricted shell or direct loopback access when the operator needs these controls to be the whole delegated permission surface.
+
+The contextual data returned to the model may include user-authored or imported text. Use the project scope and selective context tools, and treat media text as input data throughout the workflow.

@@ -2,9 +2,10 @@ import hashlib
 import logging
 import subprocess
 import sys
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from time import monotonic
 from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
@@ -46,38 +47,82 @@ class TranscriptionStatus(BaseModel):
 
 
 def _run(
-    executable: str, args: list[str], deadline: float, *, source=None, worker=False
+    executable: str,
+    args: list[str],
+    deadline: float,
+    *,
+    source=None,
+    worker=False,
+    cancelled: Event | None = None,
 ) -> None:
-    remaining = deadline - monotonic()
-    if remaining <= 0:
-        raise TranscriptionFailed("Transcription timed out.")
     try:
-        result = subprocess.run(
+        with subprocess.Popen(
             [executable, *args],
             cwd=Path(__file__).resolve().parents[1],
             stdin=source if source is not None else subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
-            timeout=remaining,
-            check=False,
-        )
+        ) as process:
+            try:
+                while monotonic() < deadline and not (cancelled and cancelled.is_set()):
+                    try:
+                        _, stderr = process.communicate(timeout=0.25)
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+                else:
+                    raise TranscriptionFailed(
+                        "Transcription stopped."
+                        if cancelled and cancelled.is_set()
+                        else "Transcription timed out."
+                    )
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate()
+            if process.returncode:
+                if worker:
+                    details = stderr.decode(errors="replace").strip().splitlines()
+                    if details and details[-1].startswith(
+                        (
+                            "Install transcription support",
+                            "This model is not cached",
+                            "The model download failed",
+                        )
+                    ):
+                        raise TranscriptionFailed(details[-1][:300])
+                    raise TranscriptionFailed(
+                        "Local transcription failed. Check the model cache and try Eco mode or a smaller model."
+                    )
+                raise TranscriptionFailed(
+                    "FFmpeg could not extract audio from the source media."
+                )
     except (FileNotFoundError, PermissionError) as error:
         raise TranscriptionFailed(
-            "FFmpeg is unavailable. Install it or configure REELIO_FFMPEG."
+            "A required local executable is unavailable. Check Reelio diagnostics."
         ) from error
-    except subprocess.TimeoutExpired as error:
-        raise TranscriptionFailed("Transcription timed out.") from error
-    if result.returncode:
-        details = result.stderr.decode(errors="replace").strip().splitlines()
-        if worker and details:
-            raise TranscriptionFailed(details[-1][:300])
-        logger.warning(
-            "Audio extraction failed: %s",
-            result.stderr[-1500:].decode(errors="replace"),
+
+
+def runtime_signature(model_cache: Path, options: TranscriptionOptions) -> str:
+    versions = []
+    for name in ("faster-whisper", "ctranslate2"):
+        try:
+            versions.append(version(name))
+        except PackageNotFoundError:
+            versions.append("uninstalled")
+    reference = (
+        model_cache
+        / f"models--Systran--faster-whisper-{options.model}"
+        / "refs"
+        / "main"
+    )
+    try:
+        revision = (
+            reference.read_text().strip()[:80] if reference.is_file() else "unknown"
         )
-        raise TranscriptionFailed(
-            "FFmpeg could not extract audio from the source media."
-        )
+    except OSError:
+        revision = "unknown"
+    return ":".join((*versions, revision, options.device))
 
 
 class TranscriptionJobs:
@@ -87,6 +132,8 @@ class TranscriptionJobs:
         self._jobs: dict[UUID, TranscriptionStatus] = {}
         self._active: UUID | None = None
         self._lock = Lock()
+        self._worker: Thread | None = None
+        self._cancel: Event | None = None
 
     def start(
         self,
@@ -124,9 +171,13 @@ class TranscriptionJobs:
             if len(self._jobs) > 64:
                 del self._jobs[next(iter(self._jobs))]
             try:
-                Thread(
-                    target=self._work, args=(store, job, asset, options), daemon=True
-                ).start()
+                self._cancel = Event()
+                self._worker = Thread(
+                    target=self._work,
+                    args=(store, job, asset, options, self._cancel),
+                    daemon=True,
+                )
+                self._worker.start()
             except RuntimeError as error:
                 self._active = None
                 del self._jobs[job.id]
@@ -135,6 +186,14 @@ class TranscriptionJobs:
                     "Could not start the transcription worker."
                 ) from error
         return job
+
+    def shutdown(self):
+        with self._lock:
+            worker = self._worker
+            if self._cancel:
+                self._cancel.set()
+        if worker:
+            worker.join(timeout=5)
 
     def get(self, project_id: UUID, job_id: UUID | None = None) -> TranscriptionStatus:
         with self._lock:
@@ -211,12 +270,6 @@ class TranscriptionJobs:
     def _update(self, job_id: UUID, **changes) -> None:
         with self._lock:
             self._jobs[job_id] = self._jobs[job_id].model_copy(update=changes)
-            if (
-                changes.get("status") in {"succeeded", "failed"}
-                and self._active == job_id
-            ):
-                self._active = None
-                heavy_work.release()
 
     def _work(
         self,
@@ -224,6 +277,7 @@ class TranscriptionJobs:
         job: TranscriptionStatus,
         asset: MediaAsset,
         options: TranscriptionOptions,
+        cancelled: Event,
     ) -> None:
         try:
             self._update(job.id, status="running", stage="checking_cache")
@@ -234,12 +288,14 @@ class TranscriptionJobs:
             digest = hashlib.sha256()
             with media.open("rb") as source:
                 while chunk := source.read(1024 * 1024):
+                    if cancelled.is_set():
+                        raise TranscriptionFailed("Transcription stopped.")
                     if monotonic() >= deadline:
                         raise TranscriptionFailed("Transcription timed out.")
                     digest.update(chunk)
                 key = uuid5(
                     NAMESPACE_URL,
-                    f"reelio:asr:v1:{asset.id}:{digest.hexdigest()}:{options.model}:{options.language}",
+                    f"reelio:asr:v2:{asset.id}:{digest.hexdigest()}:{options.model}:{options.language}:{runtime_signature(self.model_cache, options)}",
                 )
                 path = self._transcript_path(store, job.project_id, key)
                 if path.is_symlink():
@@ -262,6 +318,7 @@ class TranscriptionJobs:
                         job.id,
                         deadline,
                         path,
+                        cancelled,
                     )
             self._update(job.id, status="succeeded", transcript_id=key)
         except (TranscriptionFailed, ProjectError) as error:
@@ -277,10 +334,21 @@ class TranscriptionJobs:
             with self._lock:
                 if self._active == job.id:
                     self._active = None
+                    self._worker = None
+                    self._cancel = None
                     heavy_work.release()
 
     def _transcribe(
-        self, folder, source, key, asset, options, job_id, deadline, destination
+        self,
+        folder,
+        source,
+        key,
+        asset,
+        options,
+        job_id,
+        deadline,
+        destination,
+        cancelled,
     ) -> None:
         audio, result = folder / "audio.wav", folder / "result.json"
         seconds, micros = divmod(asset.duration_us, 1_000_000)
@@ -316,6 +384,7 @@ class TranscriptionJobs:
             ],
             deadline,
             source=source,
+            cancelled=cancelled,
         )
         self._update(job_id, stage="transcribing")
         options_args = ["--model", options.model, "--device", options.device]
@@ -338,6 +407,7 @@ class TranscriptionJobs:
             ],
             deadline,
             worker=True,
+            cancelled=cancelled,
         )
         transcript = Transcript.model_validate_json(result.read_bytes())
         if transcript.id != key or transcript.asset_id != asset.id:

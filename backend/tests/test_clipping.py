@@ -100,7 +100,7 @@ def analyze(store, project, asset, jobs, *, speech="provided"):
 def test_resumable_upload_and_user_inputs(clipping, tmp_path, monkeypatch, wav_bytes):
     store, project, asset = clipping
     monkeypatch.setitem(app.dependency_overrides, get_project_store, lambda: store)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         root = f"/api/projects/{project.id}/clipping"
         created = client.post(
             root + "/uploads",
@@ -473,7 +473,12 @@ def test_audio_only_short_and_mixed_clock_regression(tmp_path, clipping):
     (voice,) = store.import_generated(project.id, [wav], lambda: None)
     parent = store.load(project.id).model_copy(update={"settings": portrait})
     audio_candidate = candidate.model_copy(
-        update={"asset_id": voice.id, "start_us": 0, "end_us": 5_000_000}
+        update={
+            "asset_id": voice.id,
+            "start_us": 0,
+            "end_us": 5_000_000,
+            "excerpt": "What makes the first example work in practice and how should the team try it tomorrow?",
+        }
     )
     audio_timeline = build_short(
         parent,
@@ -486,6 +491,8 @@ def test_audio_only_short_and_mixed_clock_regression(tmp_path, clipping):
         Style(name="Audio artwork", captions=None),
         False,
     )
+    title = audio_timeline.scenes[0].layers[0]
+    assert title.font_size == 30 and len(title.text) <= 72 and title.text.endswith("…")
     assert not audio_timeline.tracks and len(audio_timeline.scenes) == 1
     assert audio_timeline.audio.tracks[0].clips[0].asset_id == voice.id
 
