@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict
 
 from reelio_core.camera import output_resolution
 from reelio_core.errors import EditConflict, ExportNotFound, InvalidEdit, ProjectError
-from reelio_core.models import Clip, Resolution, Timeline, Track
+from reelio_core.models import Clip, ProjectSettings, Resolution, Timeline, Track
 from reelio_core.resources import heavy_work
 from reelio_core.store import ProjectStore
 
@@ -42,6 +42,7 @@ class ExportJobs:
     def __init__(self, ffmpeg: str = "ffmpeg"):
         self.ffmpeg = ffmpeg
         self._jobs: dict[UUID, ExportStatus] = {}
+        self._retained: set[UUID] = set()
         self._active: UUID | None = None
         self._lock = Lock()
         self._cancel: Event | None = None
@@ -60,8 +61,12 @@ class ExportJobs:
         mode: Mode = "eco",
         source_asset_id: UUID | None = None,
         scene_id: UUID | None = None,
+        settings_override: ProjectSettings | None = None,
+        job_id: UUID | None = None,
     ) -> ExportStatus:
         snapshot = store.export_snapshot(project_id, revision)
+        if settings_override is not None:
+            snapshot = snapshot.model_copy(update={"settings": settings_override})
         size = output_resolution(
             snapshot.settings.resolution, snapshot.timeline.output_aspect_ratio
         )
@@ -145,7 +150,7 @@ class ExportJobs:
                 raise EditConflict(
                     "An export is already running. Try again when it finishes."
                 )
-            if preview:
+            if preview and job_id is None and settings_override is None:
                 for cached in reversed(self._jobs.values()):
                     if (
                         cached.project_id == project_id
@@ -166,7 +171,7 @@ class ExportJobs:
                     "Reelio is processing media. Try again when the current job finishes."
                 )
             job = ExportStatus(
-                id=uuid4(),
+                id=job_id or uuid4(),
                 project_id=project_id,
                 revision=revision,
                 preview=preview,
@@ -177,11 +182,15 @@ class ExportJobs:
                 scene_id=scene_id,
             )
             self._jobs[job.id] = job
+            if job_id is not None:
+                self._retained.add(job.id)
             self._active = job.id
             self._cancel = Event()
             if len(self._jobs) > 64:
                 expired = self._jobs.pop(next(iter(self._jobs)))
-                if expired.preview:
+                retained = expired.id in self._retained
+                self._retained.discard(expired.id)
+                if expired.preview and not retained:
                     try:
                         (
                             store.exports_directory(expired.project_id)
@@ -200,6 +209,7 @@ class ExportJobs:
                 self._worker.start()
             except RuntimeError as error:
                 del self._jobs[job.id]
+                self._retained.discard(job.id)
                 self._active = None
                 self._cancel = None
                 self._worker = None

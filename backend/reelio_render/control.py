@@ -63,7 +63,10 @@ class RenderControl:
         nice = shutil.which("nice") if priority else None
         return [nice, "-n", str(priority), *args] if nice else args
 
-    def check_memory(self, *, floor_mib: int = 384) -> None:
+    def check_memory(self, *, floor_mib: int | None = None) -> None:
+        if floor_mib is None:
+            # Eco prepares a single segment or frame batch with one worker.
+            floor_mib = 256 if self.mode == "eco" else 384
         if os.name != "posix":
             return
         try:

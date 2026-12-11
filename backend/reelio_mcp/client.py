@@ -120,6 +120,16 @@ class ReelioClient:
                 detail = None
             if isinstance(detail, str):
                 raise ToolError(f"Reelio API {response.status_code}: {detail[:300]}")
+            if isinstance(detail, list):
+                problems = [
+                    f"{'.'.join(map(str, item.get('loc', ())))}: {item.get('msg', 'Invalid value')}"
+                    for item in detail[:3]
+                    if isinstance(item, dict)
+                ]
+                if problems:
+                    raise ToolError(
+                        f"Reelio API {response.status_code}: {' | '.join(problems)[:400]}"
+                    )
             raise ToolError(
                 f"Reelio API rejected the request ({response.status_code})."
             )

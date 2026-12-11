@@ -19,6 +19,35 @@ from reelio_mcp.client import loopback_origin
 
 BACKEND = Path(__file__).resolve().parents[1]
 TOOL_NAMES = {
+    "create_director_session",
+    "list_director_sessions",
+    "get_director_session",
+    "update_creative_brief",
+    "get_project_context",
+    "list_director_skills",
+    "get_skill_requirements",
+    "analyze_reference_style",
+    "get_reference_analysis",
+    "create_style_profile",
+    "list_style_profiles",
+    "edit_style_profile",
+    "apply_style_profile",
+    "create_editing_plan",
+    "validate_editing_plan",
+    "dry_run_editing_plan",
+    "execute_editing_plan",
+    "get_plan_status",
+    "cancel_editing_plan",
+    "resume_editing_plan",
+    "revise_editing_plan",
+    "approve_plan_stage",
+    "inspect_preview",
+    "get_quality_report",
+    "request_preview_frames",
+    "finalize_director_session",
+    "get_style_compatibility",
+    "compare_reference_style",
+    "check_reelio_connection",
     "start_clipping_analysis",
     "list_clipping_analyses",
     "get_analysis_status",
@@ -284,7 +313,9 @@ def test_stdio_discovery_projects_and_input_validation(local_api):
             discovered = (await session.list_tools()).tools
             assert {tool.name for tool in discovered} == TOOL_NAMES
             assert all(
-                tool.description and tool.inputSchema and tool.outputSchema
+                tool.description
+                and tool.inputSchema
+                and (tool.outputSchema or tool.name == "request_preview_frames")
                 for tool in discovered
             )
             assert all(
@@ -978,5 +1009,106 @@ def test_stdio_clipping_reviews_candidates_and_creates_a_shared_short(
                 plan={"revision": ranked["revision"], "output": {"width": 360}},
             )
             assert result["items"][0]["short"]["name"] == "Change one thing"
+
+    asyncio.run(exercise())
+
+
+def test_stdio_director_executes_and_shares_only_approved_frames(
+    local_api, synthetic_video
+):
+    source, _, _ = synthetic_video
+
+    async def exercise():
+        async with connect(local_api, source.parent) as session:
+            health = await call(session, "check_reelio_connection")
+            assert health["status"] == "ok"
+            project = await call(session, "create_project", name="MCP Director fixture")
+            project_id = project["id"]
+            asset = await call(
+                session, "import_media", project_id=project_id, source_path=str(source)
+            )
+            created = await call(
+                session,
+                "create_director_session",
+                project_id=project_id,
+                brief={
+                    "objective": "Trim a synthetic picture and measure it",
+                    "sources": [asset["id"]],
+                    "duration_us": 1_000_000,
+                    "format": {"resolution": {"width": 320, "height": 180}},
+                },
+            )
+            args = {"project_id": project_id, "session_id": created["id"]}
+            saved = await call(
+                session,
+                "create_editing_plan",
+                **args,
+                request={
+                    "revision": created["revision"],
+                    "recipe": {
+                        "workflow": "talking-head",
+                        "preview": True,
+                        "approvals": False,
+                    },
+                },
+            )
+            plan = saved["versions"][-1]["plan"]
+            dry = await call(
+                session, "dry_run_editing_plan", **args, request={"plan": plan}
+            )
+            assert dry["valid"]
+            await call(session, "execute_editing_plan", **args, plan_id=plan["id"])
+            deadline = monotonic() + 12
+            while monotonic() < deadline:
+                status = await call(session, "get_plan_status", **args)
+                if status["status"] not in {"queued", "running"}:
+                    break
+                await asyncio.sleep(0.2)
+            assert status["status"] == "succeeded", status
+            render_id = status["renders"][0]["id"]
+            report = await call(
+                session, "get_quality_report", **args, render_id=render_id
+            )
+            assert report["frames"] == 30
+            await fails(
+                session,
+                "request_preview_frames",
+                "one-time",
+                **args,
+                render_id=render_id,
+                indices=[0],
+                token="fixture-token-with-no-user-approval",
+            )
+            route = f"{local_api}/api/projects/{project_id}/director/sessions/{created['id']}/renders/{render_id}/frames/grant"
+            async with httpx.AsyncClient(trust_env=False) as client:
+                response = await client.post(
+                    route,
+                    json={"indices": [0]},
+                    headers={
+                        "Origin": local_api,
+                        "Sec-Fetch-Site": "same-origin",
+                        "X-Reelio-Director-Consent": "user-approved",
+                    },
+                )
+                response.raise_for_status()
+            token = response.json()["token"]
+            approved = await session.call_tool(
+                "request_preview_frames",
+                args | {"render_id": render_id, "indices": [0], "token": token},
+            )
+            assert (
+                not approved.isError
+                and len(approved.content) == 1
+                and approved.content[0].type == "image"
+            )
+            await fails(
+                session,
+                "request_preview_frames",
+                "one-time",
+                **args,
+                render_id=render_id,
+                indices=[0],
+                token=token,
+            )
 
     asyncio.run(exercise())

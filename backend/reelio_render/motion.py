@@ -372,8 +372,8 @@ def _render_frames(
                                 # bounded PNG/video working set. Keep the larger
                                 # startup reserve for new jobs and parallel renders.
                                 control.check_memory(
-                                    floor_mib=192
-                                    if manifest.scenes and concurrency == 1
+                                    floor_mib=128
+                                    if control.mode == "eco" and concurrency == 1
                                     else 384
                                 )
                                 next_resource_check = now + 1
