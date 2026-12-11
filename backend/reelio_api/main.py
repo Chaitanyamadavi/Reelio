@@ -1,9 +1,11 @@
 from contextlib import asynccontextmanager
+from os import getenv
 from time import monotonic
 from typing import Literal
 
 from anyio import to_thread
 from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from reelio_core.errors import ProjectError
@@ -99,3 +101,7 @@ def agent_status(request: Request) -> dict[str, bool]:
 
 
 app.add_middleware(LocalBoundary)
+
+frontend = getenv("REELIO_FRONTEND_DIR")
+if frontend:
+    app.mount("/", StaticFiles(directory=frontend, html=True), name="editor")

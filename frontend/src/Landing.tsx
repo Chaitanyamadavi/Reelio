@@ -2,17 +2,7 @@ import { useState } from "react"
 import { Clapperboard, Film, Layers3, Play, Scissors, Sparkles, Terminal } from "lucide-react"
 import { recipes } from "@/lib/skills"
 import { Button } from "@/components/ui/button"
-import demo from "@/assets/reelio-demo.mp4"
-import poster from "@/assets/demo-poster.webp"
-import cinematicVideo from "@/assets/cinematic-intro.mp4"
-import cinematicPoster from "@/assets/cinematic-intro.webp"
-import productVideo from "@/assets/product-showcase.mp4"
-import productPoster from "@/assets/product-showcase.webp"
-
-const skillVideos = {
-  "cinematic-intro": { src: cinematicVideo, poster: cinematicPoster },
-  "product-showcase": { src: productVideo, poster: productPoster },
-}
+import { example } from "./landing-examples"
 
 function SkillVideo({ title, src, poster }: { title: string; src: string; poster: string }) {
   const [playing, setPlaying] = useState(false)
@@ -30,6 +20,10 @@ export function Brand() {
 }
 
 export function AgentSetup() {
+  if (import.meta.env.VITE_REELIO_PACKAGED === "1") return <div className="agent-setup">
+    <p>External agents are optional. Run <code>reelio mcp setup codex</code> or <code>reelio mcp setup claude</code> in a terminal to review the setup and choose which projects to share.</p>
+  </div>
+
   const args = '["run", "--directory", "/absolute/path/to/Reelio/backend", "--locked", "python", "-m", "reelio_mcp", "--media-root", "/absolute/path/to/media-inbox"]'
   return <div className="agent-setup">
     <p>Start Reelio with <code>npm run dev</code>. Install the local MCP server in Claude Code or Codex, using the full path to your Reelio checkout and the media folder you want to share.</p>
@@ -47,10 +41,11 @@ export function AgentSetup() {
 }
 
 export default function Landing({ openEditor }: { openEditor: () => void }) {
+  const demo = example("reelio-demo")
   return <>
     <header className="site-header">
       <a href="#" aria-label="Reelio home"><Brand /></a>
-      <nav aria-label="Main navigation"><a href="#skills">Skills</a><a href="#demo">Demo</a><a href="#connect">AI setup</a></nav>
+      <nav aria-label="Main navigation"><a href="#skills">Skills</a>{demo && <a href="#demo">Demo</a>}<a href="#connect">AI setup</a></nav>
       <Button onClick={openEditor} className="site-nav-button">Open Editor</Button>
     </header>
     <main className="site-content">
@@ -63,18 +58,21 @@ export default function Landing({ openEditor }: { openEditor: () => void }) {
           <Button asChild size="lg" variant="outline"><a href="#connect"><Terminal size={16}/>Connect AI Agent</a></Button>
         </div>
       </section>
-      <section id="demo" className="demo">
+      {demo && <section id="demo" className="demo">
         <div className="demo-title"><span><Film size={16}/> Reelio in action</span><span>Rendered in Reelio</span></div>
-        <div className="demo-stage"><video controls playsInline preload="none" poster={poster} src={demo} aria-label="Reelio motion, transition and caption demo" /></div>
+        <div className="demo-stage"><video controls playsInline preload="none" poster={demo.poster} src={demo.src} aria-label="Reelio motion, transition and caption demo" /></div>
         <div className="demo-caption"><span>Source clips</span><Scissors size={15}/><span>Cuts, titles and motion</span><Layers3 size={15}/><span>Editable timeline</span></div>
-      </section>
+      </section>}
       <section id="skills" className="marketing-section">
         <div className="section-heading"><h2>Start with a skill.</h2><p>Apply a focused editing recipe, then refine its cuts and layers on the timeline.</p></div>
-        <div className="skill-showcase">{recipes.map(({ id, title, description, color, icon: Icon, sample }) => <article key={id}>
-          {id in skillVideos ? <SkillVideo title={title} {...skillVideos[id as keyof typeof skillVideos]} /> :
+        <div className="skill-showcase">{recipes.map(({ id, title, description, color, icon: Icon, sample }) => {
+          const video = example(id)
+          return <article key={id}>
+          {video ? <SkillVideo title={title} {...video} /> :
             <div className={`skill-art skill-${color}`}><Icon size={26} strokeWidth={1.5}/><strong>{sample}</strong></div>}
           <h3>{title}</h3><p>{description}</p>
-        </article>)}</div>
+        </article>
+        })}</div>
       </section>
       <section id="connect" className="marketing-section connect-section">
         <div className="section-heading"><h2>Connect your AI agent.</h2><p>Claude Code or Codex can direct the edit over MCP. Reelio reads the footage and renders the video locally. Open the same project in the editor to take over at any point.</p></div>

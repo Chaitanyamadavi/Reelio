@@ -11,7 +11,13 @@ const securityHeaders = { "X-Frame-Options": "DENY", "Referrer-Policy": "no-refe
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    alias: [
+      ...(process.env.VITE_REELIO_PACKAGED === "1" ? [{
+        find: "./landing-examples",
+        replacement: fileURLToPath(new URL("./src/landing-examples.packaged.ts", import.meta.url)),
+      }] : []),
+      { find: "@", replacement: fileURLToPath(new URL("./src", import.meta.url)) },
+    ],
   },
   server: {
     host,
