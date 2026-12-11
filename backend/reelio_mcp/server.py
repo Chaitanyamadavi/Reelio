@@ -236,7 +236,42 @@ async def _edit(
     )
 
 
+DIRECTOR_SCOPE_TOOLS = frozenset(
+    {
+        "list_projects",
+        "check_reelio_connection",
+        "create_director_session",
+        "list_director_sessions",
+        "get_director_session",
+        "update_creative_brief",
+        "get_project_context",
+        "list_director_skills",
+        "get_skill_requirements",
+        "analyze_reference_style",
+        "get_reference_analysis",
+        "apply_style_profile",
+        "create_editing_plan",
+        "validate_editing_plan",
+        "dry_run_editing_plan",
+        "execute_editing_plan",
+        "get_plan_status",
+        "cancel_editing_plan",
+        "resume_editing_plan",
+        "revise_editing_plan",
+        "approve_plan_stage",
+        "inspect_preview",
+        "get_quality_report",
+        "request_preview_frames",
+        "finalize_director_session",
+        "compare_reference_style",
+    }
+)
+
+
 class ReelioMCP(FastMCP):
+    director_only = False
+    _allowed_inputs: dict[str, frozenset[str]] | None = None
+
     async def list_tools(self) -> list[Tool]:
         tools = await super().list_tools()
         return [
@@ -246,23 +281,33 @@ class ReelioMCP(FastMCP):
                 }
             )
             for tool in tools
+            if not self.director_only or tool.name in DIRECTOR_SCOPE_TOOLS
         ]
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any]
     ) -> Sequence[ContentBlock] | dict[str, Any]:
-        for tool in await super().list_tools():
-            if (
-                tool.name == name
-                and arguments.keys() - tool.inputSchema["properties"].keys()
-            ):
-                raise ToolError(
-                    "Unexpected tool parameter. Check the tool's input schema."
-                )
+        if self.director_only and name not in DIRECTOR_SCOPE_TOOLS:
+            raise ToolError("This MCP launcher only authorizes Director workflows.")
+        if self._allowed_inputs is None:
+            self._allowed_inputs = {
+                tool.name: frozenset(tool.inputSchema["properties"])
+                for tool in await super().list_tools()
+            }
+        if (
+            name in self._allowed_inputs
+            and arguments.keys() - self._allowed_inputs[name]
+        ):
+            raise ToolError("Unexpected tool parameter. Check the tool's input schema.")
         return await super().call_tool(name, arguments)
 
 
-def create_server(api_url: str, media_roots: tuple[Path, ...] = ()) -> FastMCP:
+def create_server(
+    api_url: str,
+    media_roots: tuple[Path, ...] = (),
+    project_scope: frozenset[UUID] = frozenset(),
+    director_only: bool = False,
+) -> FastMCP:
     origin = loopback_origin(api_url)
 
     @asynccontextmanager
@@ -274,7 +319,7 @@ def create_server(api_url: str, media_roots: tuple[Path, ...] = ()) -> FastMCP:
             follow_redirects=False,
             headers={"X-Reelio-Client": "mcp"},
         ) as http:
-            yield ReelioClient(http, media_roots)
+            yield ReelioClient(http, media_roots, project_scope, director_only)
 
     server = ReelioMCP(
         "Reelio",
@@ -291,12 +336,22 @@ def create_server(api_url: str, media_roots: tuple[Path, ...] = ()) -> FastMCP:
         lifespan=lifespan,
     )
 
+    server.director_only = director_only
+
     @server.tool()
     async def list_projects(
         ctx: Context, offset: Offset = 0, limit: PageSize = 25
     ) -> ProjectPage:
         """List project IDs and names, most recently modified first. Follow next_offset to continue."""
-        projects = await _api(ctx).request(list[ProjectSummary], "GET")
+        client = _api(ctx)
+        if client.project_scope:
+            projects = [
+                await client.request(ProjectSummary, "GET", f"/{identifier}/summary")
+                for identifier in sorted(client.project_scope)
+            ]
+            projects.sort(key=lambda item: (item.updated_at, item.id), reverse=True)
+        else:
+            projects = await client.request(list[ProjectSummary], "GET")
         page, next_offset = _page(projects, offset, limit)
         return ProjectPage(
             projects=[

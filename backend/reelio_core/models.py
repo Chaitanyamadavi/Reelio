@@ -63,6 +63,10 @@ class MediaAsset(SchemaV1):
     video_codec: str | None = None
     audio_codec: str | None = None
     has_audio: bool = False
+    container: (
+        Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z0-9_,]+$")]
+        | None
+    ) = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_metadata(self) -> "MediaAsset":

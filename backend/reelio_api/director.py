@@ -27,6 +27,7 @@ from reelio_director.models import (
 from reelio_director.plans import (
     Plan,
     Recipe,
+    ShortsAction,
     Validation,
     recipe_plan,
     timeline_findings,
@@ -38,6 +39,7 @@ from . import clipping
 from .clipping import LIMIT, OFFSET
 from .editing import Jobs
 from .projects import Store
+from .security import editor_request
 from .typography import transcriptions
 
 router = APIRouter(prefix="/api/projects/{project_id}/director", tags=["director"])
@@ -122,14 +124,7 @@ class ProfileUpdate(Revision):
 
 
 def _consent(request, value):
-    origin = request.headers.get("origin")
-    host = request.headers.get("host")
-    if (
-        value != "user-approved"
-        or request.headers.get("X-Reelio-Client") == "mcp"
-        or request.headers.get("Sec-Fetch-Site") != "same-origin"
-        or origin != f"http://{host}"
-    ):
+    if value != "user-approved" or not editor_request(request):
         raise InvalidEdit("Explicitly approve this action from the Reelio editor.")
 
 
@@ -301,9 +296,32 @@ def build_draft(
 
 @router.put("/sessions/{session}/plan")
 def install_plan(
-    project_id: UUID, session: UUID, body: PlanInstall, projects: Store
+    project_id: UUID,
+    session: UUID,
+    body: PlanInstall,
+    projects: Store,
+    request: Request,
 ) -> Session:
     plan = _plan(projects, project_id, session, body)
+    if any(
+        isinstance(stage.action, ShortsAction)
+        and stage.action.analysis.transcription.allow_download
+        for stage in plan.stages
+    ):
+        raise InvalidEdit(
+            "Install the speech model from the editor before starting a Director plan."
+        )
+    if request.headers.get("x-reelio-client") == "mcp":
+        plan = plan.model_copy(
+            update={
+                "stages": tuple(
+                    stage.model_copy(update={"approval": True})
+                    if stage.action.kind != "preview"
+                    else stage
+                    for stage in plan.stages
+                )
+            }
+        )
     return director.install(
         projects, project_id, session, body.revision, plan, body.feedback
     )
@@ -384,6 +402,7 @@ def quality_report(
     record = director.render_record(
         director.load(projects, project_id, session), render
     )
+    director.output(projects, record)
     if record.report is None:
         raise InvalidEdit("Inspect the completed render before requesting its report.")
     return record.report

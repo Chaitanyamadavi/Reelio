@@ -34,7 +34,7 @@ def caption_client(tmp_path, monkeypatch):
     asyncio.run(store.import_media(project.id, asset.filename, stream()))
     monkeypatch.setitem(app.dependency_overrides, get_project_store, lambda: store)
     monkeypatch.setitem(app.dependency_overrides, get_transcription_jobs, lambda: jobs)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         yield client, store, project.id, asset.id
 
 
@@ -55,7 +55,9 @@ def test_transcript_cache_edit_filter_generation_and_shared_revision(
     root = f"/api/projects/{project_id}"
     calls = []
 
-    def transcribe(executable, args, deadline, *, source=None, worker=False):
+    def transcribe(
+        executable, args, deadline, *, source=None, worker=False, cancelled=None
+    ):
         calls.append((args, worker))
         if not worker:
             assert source.read() == b"audio source"

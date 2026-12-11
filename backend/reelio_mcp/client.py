@@ -1,3 +1,4 @@
+import json
 import os
 import stat
 from ipaddress import ip_address
@@ -16,6 +17,7 @@ from reelio_core.store import MAX_MEDIA_BYTES
 
 DEFAULT_API_URL = "http://127.0.0.1:8000"
 PROJECTS_PATH = "/api/projects"
+MAX_API_RESPONSE = 8 * 1024**2
 
 
 def loopback_origin(value: str) -> str:
@@ -87,9 +89,44 @@ def open_authorized_media(source: str, roots: tuple[Path, ...]) -> BinaryIO:
 
 
 class ReelioClient:
-    def __init__(self, http: httpx.AsyncClient, media_roots: tuple[Path, ...]):
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        media_roots: tuple[Path, ...],
+        project_scope: frozenset[UUID] = frozenset(),
+        director_only: bool = False,
+    ):
         self.http = http
         self.media_roots = media_roots
+        self.project_scope = project_scope
+        self.director_only = director_only
+
+    def check_scope(self, route: str):
+        if self.director_only:
+            parts = route.split("/")
+            project_route = (
+                len(parts) >= 5
+                and parts[:3] == ["", "api", "projects"]
+                and (
+                    parts[4] == "director"
+                    or (parts[4] == "summary" and len(parts) == 5)
+                )
+            )
+            if not (
+                project_route
+                or route == "/api/health"
+                or route.startswith("/api/director/skills")
+            ):
+                raise ToolError("This MCP launcher only authorizes Director workflows.")
+        if not self.project_scope:
+            return
+        if route.startswith(PROJECTS_PATH + "/"):
+            identifier = route[len(PROJECTS_PATH) + 1 :].split("/", 1)[0]
+            if identifier in {str(project) for project in self.project_scope}:
+                return
+        elif route != PROJECTS_PATH and not route.startswith("/api/director/profiles"):
+            return
+        raise ToolError("This operation is outside the MCP launcher's project scope.")
 
     async def request[T](
         self,
@@ -101,9 +138,18 @@ class ReelioClient:
         base: str = PROJECTS_PATH,
         **options,
     ) -> T:
+        route = f"{base}{path}"
+        self.check_scope(route)
+        body = bytearray()
         try:
             with anyio.fail_after(deadline):
-                response = await self.http.request(method, f"{base}{path}", **options)
+                async with self.http.stream(method, route, **options) as response:
+                    async for chunk in response.aiter_bytes(64 * 1024):
+                        if len(body) + len(chunk) > MAX_API_RESPONSE:
+                            raise ToolError(
+                                "The Reelio response exceeds the MCP limit. Request a smaller page or time range."
+                            )
+                        body.extend(chunk)
         except (TimeoutError, httpx.TimeoutException) as error:
             raise ToolError(
                 "Reelio did not reply before the deadline. Read the current project state before retrying a mutation."
@@ -115,7 +161,7 @@ class ReelioClient:
 
         if not response.is_success:
             try:
-                detail = response.json().get("detail")
+                detail = json.loads(body).get("detail")
             except (ValueError, AttributeError):
                 detail = None
             if isinstance(detail, str):
@@ -134,13 +180,14 @@ class ReelioClient:
                 f"Reelio API rejected the request ({response.status_code})."
             )
         try:
-            return TypeAdapter(result).validate_json(response.content)
+            return TypeAdapter(result).validate_json(body)
         except ValueError as error:
             raise ToolError(
                 "The Reelio API returned an unexpected response. Check that the API and MCP server are from the same Reelio version."
             ) from error
 
     async def import_file(self, project_id: UUID, source: str) -> MediaAsset:
+        self.check_scope(f"{PROJECTS_PATH}/{project_id}/assets")
         with open_authorized_media(source, self.media_roots) as stream:
 
             async def chunks():

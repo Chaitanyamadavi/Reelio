@@ -6,7 +6,7 @@ from threading import Event
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict
 
 from reelio_core.audio import (
@@ -45,6 +45,7 @@ from .camera import PresetOptions, preset_timeline
 from .editing import RevisionRequest
 from .projects import Store
 from .scene import SceneRequest, commit_scene_edit
+from .security import editor_request
 from .typography import Jobs
 from .visual import (
     DepthEdit,
@@ -408,8 +409,15 @@ def skill_visual(project, timeline, skill, options, store, source_clip):
 
 @router.post("/{skill}")
 def apply_skill(
-    project_id: UUID, skill: Skill, body: SkillRequest, store: Store, jobs: Jobs
+    project_id: UUID,
+    skill: Skill,
+    body: SkillRequest,
+    store: Store,
+    jobs: Jobs,
+    request: Request,
 ) -> SkillResult:
+    if body.allow_download and not editor_request(request):
+        raise InvalidEdit("Approve model installation from the Reelio editor.")
     project = store.export_snapshot(project_id, body.revision)
     clips = project.timeline.tracks[0].clips if project.timeline.tracks else ()
     assets = {asset.id: asset for asset in project.assets}

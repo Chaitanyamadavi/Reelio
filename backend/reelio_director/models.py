@@ -269,6 +269,8 @@ class Render(SchemaV1):
     status: Literal["queued", "running", "succeeded", "failed", "cancelled"] = "queued"
     report: Report | None = None
     authored_average_shot_us: Timestamp | None = None
+    input_key: str | None = None
+    output_key: tuple[int, ...] | None = None
     cached: bool = False
     findings: tuple[Finding, ...] = ()
     error: ShortText | None = None

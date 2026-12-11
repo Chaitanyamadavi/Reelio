@@ -14,7 +14,7 @@ BINARY_HEADERS = {"Content-Type": "application/octet-stream"}
 def project_client(tmp_path, monkeypatch):
     store = ProjectStore(tmp_path / "projects")
     monkeypatch.setitem(app.dependency_overrides, get_project_store, lambda: store)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         yield client, store
 
 

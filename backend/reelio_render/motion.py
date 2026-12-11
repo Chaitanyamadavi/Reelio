@@ -21,7 +21,7 @@ from reelio_core.models import Project
 from reelio_core.motion_models import Direction, MotionElement, TransitionKind
 from reelio_core.scene_models import Brand, Scene
 
-from .control import PROFILES, render_control
+from .control import PROFILES, cache_limit, render_control
 from .errors import RenderFailed
 from .scene import SceneVideo, render_brand, scene_images, scene_videos
 
@@ -232,6 +232,14 @@ _frame_key: str | None = None
 
 def _frame_signature(manifest: MotionManifest, work: Path) -> str:
     digest = hashlib.sha256(manifest.model_dump_json().encode())
+    for source in (
+        RENDER_ENTRY,
+        RENDER_ENTRY.parent.parent / "package-lock.json",
+        *sorted((RENDER_ENTRY.parent / "src").glob("*.tsx")),
+        RENDER_ENTRY.parent / "src" / "motion.ts",
+    ):
+        if source.is_file():
+            digest.update(source.read_bytes())
     for asset in sorted((work / "motion-assets").iterdir()):
         digest.update(asset.name.encode())
         with asset.open("rb") as source:
@@ -252,6 +260,14 @@ def _cached_frames(key: str, work: Path, manifest: MotionManifest) -> bool:
     if cache.parent != work.parent:
         return False
     try:
+        for index, window in enumerate(manifest.windows):
+            folder = cache / f"motion-frames-{index}"
+            frames = tuple(folder.glob("frame-*.png"))
+            if len(frames) != window.end - window.start or any(
+                frame.is_symlink() or not frame.is_file() or frame.stat().st_size < 64
+                for frame in frames
+            ):
+                raise OSError("The rendered frame cache is incomplete.")
         _link_frames(cache, work, manifest)
     except OSError:
         for index in range(len(manifest.windows)):
@@ -281,6 +297,15 @@ def render_motion(
     _render_frames(manifest, work, deadline, progress)
     control.check(work)
     try:
+        files = {}
+        for file in work.glob("motion-frames-*/frame-*.png"):
+            info = file.stat()
+            files[info.st_dev, info.st_ino] = info.st_size
+        if (
+            sum(files.values()) > cache_limit("REELIO_MOTION_CACHE_MIB", 512)
+            or not files
+        ):
+            return
         cache = TemporaryDirectory(prefix=".motion-cache-", dir=work.parent)
         try:
             _link_frames(work, Path(cache.name), manifest)

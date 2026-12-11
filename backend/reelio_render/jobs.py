@@ -1,7 +1,9 @@
+import hashlib
 import logging
 import subprocess
 from pathlib import Path
 from threading import Event, Lock, Thread
+from time import monotonic
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -9,15 +11,49 @@ from pydantic import BaseModel, ConfigDict
 
 from reelio_core.camera import output_resolution
 from reelio_core.errors import EditConflict, ExportNotFound, InvalidEdit, ProjectError
-from reelio_core.models import Clip, ProjectSettings, Resolution, Timeline, Track
-from reelio_core.resources import heavy_work
-from reelio_core.store import ProjectStore
+from reelio_core.models import (
+    Clip,
+    Project,
+    ProjectSettings,
+    Resolution,
+    Timeline,
+    Track,
+)
+from reelio_core.resources import heavy_work, log_job_result
+from reelio_core.store import ProjectStore, media_fingerprint
 
 from .control import PROFILES, Mode, RenderCancelled, RenderControl, render_control
 from .errors import HardwareEncodingFailed, RenderFailed
 from .ffmpeg import RenderPlan, build_plan, render_mp4
 
 logger = logging.getLogger(__name__)
+
+
+def render_input_key(
+    store: ProjectStore, project: Project, executable: str, source: UUID | None = None
+) -> str:
+    digest = hashlib.sha256(
+        f"reelio:render:v2:{executable}:{project.settings.model_dump_json()}".encode()
+    )
+    for asset in project.assets:
+        if source is not None and asset.id != source:
+            continue
+        try:
+            identity = media_fingerprint(store.media_path(project.id, asset.id))
+        except (OSError, ProjectError):
+            identity = None
+        digest.update(f"{asset.id}:{identity}".encode())
+    return digest.hexdigest()
+
+
+def output_identity(path: Path) -> tuple[int, ...] | None:
+    try:
+        if not path.is_symlink() and path.is_file():
+            identity = media_fingerprint(path)
+            return identity if identity[2] > 0 else None
+    except OSError:
+        pass
+    return None
 
 
 class ExportStatus(BaseModel):
@@ -43,6 +79,8 @@ class ExportJobs:
         self.ffmpeg = ffmpeg
         self._jobs: dict[UUID, ExportStatus] = {}
         self._retained: set[UUID] = set()
+        self._input_keys: dict[UUID, str] = {}
+        self._output_keys: dict[UUID, tuple[int, ...]] = {}
         self._active: UUID | None = None
         self._lock = Lock()
         self._cancel: Event | None = None
@@ -145,12 +183,13 @@ class ExportJobs:
         plan = build_plan(
             snapshot, resolution=preview_resolution, audio_only=audio_preview
         )
+        input_key = (
+            render_input_key(store, snapshot, self.ffmpeg, source_asset_id)
+            if preview and job_id is None
+            else None
+        )
         with self._lock:
-            if self._active is not None:
-                raise EditConflict(
-                    "An export is already running. Try again when it finishes."
-                )
-            if preview and job_id is None and settings_override is None:
+            if input_key is not None and settings_override is None:
                 for cached in reversed(self._jobs.values()):
                     if (
                         cached.project_id == project_id
@@ -161,11 +200,17 @@ class ExportJobs:
                         and cached.status == "succeeded"
                         and cached.source_asset_id == source_asset_id
                         and cached.scene_id == scene_id
+                        and self._input_keys.get(cached.id) == input_key
                         and (source_asset_id is not None or cached.revision == revision)
                     ):
                         file = store.exports_directory(project_id) / f"{cached.id}.mp4"
-                        if file.is_file() and not file.is_symlink():
+                        identity = output_identity(file)
+                        if identity and identity == self._output_keys.get(cached.id):
                             return cached
+            if self._active is not None:
+                raise EditConflict(
+                    "An export is already running. Try again when it finishes."
+                )
             if not heavy_work.acquire(blocking=False):
                 raise EditConflict(
                     "Reelio is processing media. Try again when the current job finishes."
@@ -182,12 +227,16 @@ class ExportJobs:
                 scene_id=scene_id,
             )
             self._jobs[job.id] = job
+            if input_key is not None:
+                self._input_keys[job.id] = input_key
             if job_id is not None:
                 self._retained.add(job.id)
             self._active = job.id
             self._cancel = Event()
             if len(self._jobs) > 64:
                 expired = self._jobs.pop(next(iter(self._jobs)))
+                self._input_keys.pop(expired.id, None)
+                self._output_keys.pop(expired.id, None)
                 retained = expired.id in self._retained
                 self._retained.discard(expired.id)
                 if expired.preview and not retained:
@@ -210,6 +259,7 @@ class ExportJobs:
             except RuntimeError as error:
                 del self._jobs[job.id]
                 self._retained.discard(job.id)
+                self._input_keys.pop(job.id, None)
                 self._active = None
                 self._cancel = None
                 self._worker = None
@@ -298,6 +348,7 @@ class ExportJobs:
             self._jobs[job.id] = job.model_copy(
                 update={"status": "running", "stage": "Preparing video and audio"}
             )
+        started = monotonic()
         message = None
         status = "succeeded"
         control = RenderControl(job.mode, cancel)
@@ -358,6 +409,10 @@ class ExportJobs:
         finally:
             render_control.reset(token)
             with self._lock:
+                if status == "succeeded" and output is not None and not cancel.is_set():
+                    identity = output_identity(output)
+                    if identity is not None:
+                        self._output_keys[job.id] = identity
                 if cancel.is_set():
                     status, message = "cancelled", None
                     if output is not None:
@@ -379,3 +434,4 @@ class ExportJobs:
                 self._cancel = None
                 self._worker = None
                 heavy_work.release()
+            log_job_result("export", job.id, status, monotonic() - started)

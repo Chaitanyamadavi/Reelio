@@ -136,7 +136,7 @@ def test_capture_approval_single_use_shared_slot_and_cancellation(
     project = store.create("Web", ProjectSettings())
     app.dependency_overrides[get_project_store] = lambda: store
     try:
-        with TestClient(app) as client:
+        with TestClient(app, base_url="http://127.0.0.1") as client:
             response = client.post(
                 f"/api/projects/{project.id}/scenes/capture/approvals",
                 json={"url": "https://example.org"},

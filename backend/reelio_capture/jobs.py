@@ -14,7 +14,7 @@ from reelio_core.capture import (
     validate_plan,
 )
 from reelio_core.errors import EditConflict, ExportNotFound, InvalidEdit, ProjectError
-from reelio_core.resources import heavy_work
+from reelio_core.resources import heavy_work, log_job_result
 from reelio_core.store import ProjectStore
 from reelio_render.control import RenderCancelled, RenderControl
 from reelio_render.errors import RenderFailed
@@ -123,6 +123,7 @@ class CaptureJobs:
         request: CaptureRequest,
         event: Event,
     ) -> None:
+        started = monotonic()
         control = RenderControl(request.mode, event)
 
         def report(stage, progress):
@@ -174,4 +175,6 @@ class CaptureJobs:
         finally:
             with self.lock:
                 self.active = None
+                status = self.jobs[job.id].status
                 heavy_work.release()
+            log_job_result("capture", job.id, status, monotonic() - started)

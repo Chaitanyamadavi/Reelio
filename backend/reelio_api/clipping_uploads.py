@@ -5,7 +5,7 @@ from threading import Lock
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from anyio import to_thread
+from anyio import CapacityLimiter, WouldBlock, to_thread
 from fastapi import APIRouter, Request
 from pydantic import Field
 
@@ -29,6 +29,7 @@ router = APIRouter(
 MAX_CHUNK = 8 * 1024 * 1024
 MAX_DRAFTS = 16
 upload_lock = Lock()
+chunk_slots = CapacityLimiter(4)
 
 
 class UploadRequest(SchemaV1):
@@ -118,6 +119,22 @@ def create_upload(
         return UploadStatus(**body.model_dump(), offset=0)
 
 
+@router.get("")
+def pending_uploads(project_id: UUID, projects: Store) -> tuple[UploadStatus, ...]:
+    with upload_lock:
+        directory, _, _ = _paths(projects, project_id, uuid4())
+        uploads = []
+        for document in sorted(directory.glob("*.json"))[:MAX_DRAFTS]:
+            try:
+                identifier = UUID(document.stem)
+                current = _status(projects, project_id, identifier)
+            except (ValueError, ExportNotFound, StorageError):
+                continue
+            if current.asset is None:
+                uploads.append(current)
+        return tuple(uploads)
+
+
 @router.get("/{upload_id}")
 def upload_status(project_id: UUID, upload_id: UUID, projects: Store) -> UploadStatus:
     with upload_lock:
@@ -128,41 +145,50 @@ def upload_status(project_id: UUID, upload_id: UUID, projects: Store) -> UploadS
 async def append(
     project_id: UUID, upload_id: UUID, offset: int, request: Request, projects: Store
 ) -> UploadStatus:
-    chunk = bytearray()
-    async for block in request.stream():
-        if len(chunk) + len(block) > MAX_CHUNK:
-            raise MediaTooLarge("Upload chunks must be 8 MiB or smaller.")
-        chunk.extend(block)
-    if not chunk:
-        raise InvalidMedia("An upload chunk cannot be empty.")
+    try:
+        chunk_slots.acquire_nowait()
+    except WouldBlock as error:
+        raise EditConflict(
+            "Several upload chunks are active. Retry this chunk shortly."
+        ) from error
+    try:
+        chunk = bytearray()
+        async for block in request.stream():
+            if len(chunk) + len(block) > MAX_CHUNK:
+                raise MediaTooLarge("Upload chunks must be 8 MiB or smaller.")
+            chunk.extend(block)
+        if not chunk:
+            raise InvalidMedia("An upload chunk cannot be empty.")
+        return await to_thread.run_sync(
+            _save_chunk, projects, project_id, upload_id, offset, chunk
+        )
+    finally:
+        chunk_slots.release()
 
-    def save():
-        with upload_lock:
-            current = _status(projects, project_id, upload_id)
-            if current.asset is not None:
-                return current
-            if offset != current.offset:
-                raise EditConflict(
-                    "The upload offset changed. Read its current offset and resume."
-                )
-            if offset + len(chunk) > current.size:
-                raise InvalidMedia("The bytes exceed the declared recording length.")
-            directory, _, target = _paths(projects, project_id, upload_id)
-            if shutil.disk_usage(directory).free - storage.MEDIA_DISK_RESERVE < len(
-                chunk
-            ):
-                raise StorageError("Free disk space before resuming the upload.")
-            with target.open("a+b") as stream:
-                try:
-                    stream.write(chunk)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                except OSError as error:
-                    stream.truncate(offset)
-                    raise StorageError("Could not store this upload chunk.") from error
-            return current.model_copy(update={"offset": offset + len(chunk)})
 
-    return await to_thread.run_sync(save)
+def _save_chunk(projects, project_id, upload_id, offset, chunk):
+    with upload_lock:
+        current = _status(projects, project_id, upload_id)
+        if current.asset is not None:
+            return current
+        if offset != current.offset:
+            raise EditConflict(
+                "The upload offset changed. Read its current offset and resume."
+            )
+        if offset + len(chunk) > current.size:
+            raise InvalidMedia("The bytes exceed the declared recording length.")
+        directory, _, target = _paths(projects, project_id, upload_id)
+        if shutil.disk_usage(directory).free - storage.MEDIA_DISK_RESERVE < len(chunk):
+            raise StorageError("Free disk space before resuming the upload.")
+        with target.open("a+b") as stream:
+            try:
+                stream.write(chunk)
+                stream.flush()
+                os.fsync(stream.fileno())
+            except OSError as error:
+                stream.truncate(offset)
+                raise StorageError("Could not store this upload chunk.") from error
+        return current.model_copy(update={"offset": offset + len(chunk)})
 
 
 @router.post("/{upload_id}/complete")

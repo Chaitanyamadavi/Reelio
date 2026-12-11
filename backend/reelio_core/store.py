@@ -1,6 +1,9 @@
+import logging
 import os
+import re
 import shutil
 from collections.abc import AsyncIterable, Callable
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -38,6 +41,8 @@ from .probe import probe_media
 
 MAX_MEDIA_BYTES = 16 * 1024**3
 MEDIA_DISK_RESERVE = 512 * 1024**2
+MAX_MANIFEST_BYTES = 64 * 1024**2
+logger = logging.getLogger(__name__)
 
 
 class ProjectSnapshot(BaseModel):
@@ -45,8 +50,18 @@ class ProjectSnapshot(BaseModel):
     revision: Timestamp
 
 
+class ProjectIntegrity(BaseModel):
+    valid: bool
+    issues: tuple[str, ...] = ()
+    checked_assets: int = 0
+    untracked_assets: int = 0
+
+
 class StoredProject(Project):
     timeline_history: TimelineHistory = Field(default_factory=TimelineHistory)
+    media_identities: dict[UUID, tuple[int, ...]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     edit_receipts: dict[UUID, Timestamp] = Field(
         default_factory=dict, exclude_if=lambda value: not value
     )
@@ -57,7 +72,7 @@ def _project_view(document: StoredProject) -> Project:
         {
             key: value
             for key, value in document
-            if key not in {"timeline_history", "edit_receipts"}
+            if key not in {"timeline_history", "edit_receipts", "media_identities"}
         }
     )
 
@@ -113,6 +128,12 @@ class ProjectStore:
                     project = self.load(project_id)
                 except ProjectNotFound:
                     continue
+                except StorageError:
+                    logger.warning(
+                        "Skipped an unreadable project manifest",
+                        extra={"project_id": str(project_id)},
+                    )
+                    continue
                 summaries.append(
                     ProjectSummary(
                         id=project.id,
@@ -147,6 +168,10 @@ class ProjectStore:
             manifest = self._project_directory(project_id) / "project.json"
             if manifest.is_symlink() or not manifest.is_file():
                 raise ProjectNotFound("Project not found.")
+            if manifest.stat().st_size > MAX_MANIFEST_BYTES:
+                raise StorageError(
+                    "The project document exceeds Reelio's manifest limit."
+                )
             project = StoredProject.model_validate_json(manifest.read_bytes())
         except (FileNotFoundError, NotADirectoryError) as error:
             raise ProjectNotFound("Project not found.") from error
@@ -155,6 +180,106 @@ class ProjectStore:
         if project.id != project_id:
             raise StorageError("The project document does not match its directory.")
         return project
+
+    def integrity(self, project_id: UUID) -> ProjectIntegrity:
+        try:
+            document = self._load_document(project_id)
+        except StorageError as error:
+            return ProjectIntegrity(valid=False, issues=(str(error),))
+        issues = []
+        untracked = 0
+        for asset in document.assets:
+            try:
+                actual = media_fingerprint(self.media_path(project_id, asset.id))
+            except (InvalidMedia, OSError):
+                issues.append(f"Asset {asset.id} is missing or unavailable.")
+                continue
+            recorded = document.media_identities.get(asset.id)
+            if recorded is None:
+                untracked += 1
+            elif recorded != actual:
+                issues.append(
+                    f"Asset {asset.id} differs from its imported file identity."
+                )
+        if any(
+            revision > document.timeline_history.revision
+            for revision in document.edit_receipts.values()
+        ):
+            issues.append("A Director edit receipt refers to a future revision.")
+        return ProjectIntegrity(
+            valid=not issues,
+            issues=tuple(issues[:100]),
+            checked_assets=len(document.assets),
+            untracked_assets=untracked,
+        )
+
+    @contextmanager
+    def lease(self):
+        """Serialize API processes using the same root on the verified Linux host."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        if os.name != "posix":
+            yield
+            return
+        import fcntl
+
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(self.root / ".reelio-writer.lock", flags, 0o600)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise StorageError(
+                    "Another Reelio backend already owns this project directory."
+                ) from error
+            yield
+        finally:
+            os.close(fd)
+
+    def sweep_temporary(self, *, age_seconds=86_400, now=None) -> int:
+        from time import time
+
+        cutoff = (time() if now is None else now) - age_seconds
+        # Only generated staging directories. Resumable uploads, media and renders
+        # are retained for explicit user action.
+        pattern = re.compile(
+            r"\.(?:import|asr|analysis|render|motion-cache|quality|short)-[a-z0-9_]{8}\Z"
+        )
+        roots = [(self.root, ".short-")]
+        for directory in self.root.iterdir():
+            try:
+                identifier = UUID(directory.name)
+                if str(identifier) != directory.name:
+                    continue
+                for name, prefixes in (
+                    ("media", ".import-"),
+                    ("exports", (".render-", ".motion-cache-")),
+                    ("transcripts", ".asr-"),
+                    ("clipping", ".analysis-"),
+                ):
+                    roots.append((self._owned_directory(identifier, name), prefixes))
+            except (ValueError, ProjectNotFound, StorageError):
+                continue
+        count = 0
+        for parent, prefixes in roots:
+            if not parent.is_dir():
+                continue
+            for candidate in parent.iterdir():
+                if not candidate.name.startswith(prefixes) or not pattern.fullmatch(
+                    candidate.name
+                ):
+                    continue
+                try:
+                    if (
+                        not candidate.is_symlink()
+                        and candidate.is_dir()
+                        and candidate.stat().st_mtime < cutoff
+                        and shutil.rmtree.avoids_symlink_attacks
+                    ):
+                        shutil.rmtree(candidate)
+                        count += 1
+                except OSError:
+                    logger.warning("A Reelio staging directory could not be cleaned")
+        return count
 
     def project_snapshot(self, project_id: UUID) -> ProjectSnapshot:
         current = self._load_document(project_id)
@@ -416,6 +541,14 @@ class ProjectStore:
                 raise StorageError("The generated media identifier is already in use.")
             staged.rename(destination)
             try:
+                updated = self._updated(
+                    updated,
+                    media_identities={
+                        **current.media_identities,
+                        asset.id: media_fingerprint(destination),
+                    },
+                )
+                sync_directory(destination.parent)
                 self._write(updated, directory)
             except OSError:
                 if asset_id is None:
@@ -447,6 +580,17 @@ class ProjectStore:
                         output.flush()
                         os.fsync(output.fileno())
                 check()
+                updated = self._updated(
+                    updated,
+                    media_identities={
+                        **current.media_identities,
+                        **{
+                            asset.id: media_fingerprint(path)
+                            for asset, path in zip(assets, published, strict=True)
+                        },
+                    },
+                )
+                sync_directory(directory)
                 self._write(updated, self._project_directory(project_id))
             except BaseException:
                 for path in published:
@@ -508,8 +652,17 @@ class ProjectStore:
                             raise EditConflict(
                                 "Source media changed while preparing this short."
                             )
+                    document = self._updated(
+                        document,
+                        media_identities={
+                            asset.id: media_fingerprint(media / str(asset.id))
+                            for asset in selected
+                        },
+                    )
+                    sync_directory(media)
                     self._write(document, staged)
                     staged.rename(target)
+                    sync_directory(target.parent)
                 except OSError as error:
                     raise StorageError(
                         "Could not share the project-owned media with the short."
@@ -528,6 +681,21 @@ def media_fingerprint(path: Path) -> tuple[int, ...]:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
+def sync_directory(directory: Path) -> None:
+    if not hasattr(os, "O_DIRECTORY"):
+        return
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        # A rename has already committed. Callers must not roll back related-file
+        # writes after a directory-sync error.
+        logger.warning("The filesystem could not confirm directory durability")
+
+
 def write_document(document: BaseModel, destination: Path) -> None:
     temporary_path = None
     try:
@@ -539,10 +707,17 @@ def write_document(document: BaseModel, destination: Path) -> None:
             delete=False,
         ) as temporary:
             temporary_path = Path(temporary.name)
-            temporary.write(document.model_dump_json(indent=2) + "\n")
+            serialized = document.model_dump_json(indent=2) + "\n"
+            if (
+                destination.name == "project.json"
+                and len(serialized.encode("utf-8")) > MAX_MANIFEST_BYTES
+            ):
+                raise OSError("Project manifest exceeds its size limit.")
+            temporary.write(serialized)
             temporary.flush()
             os.fsync(temporary.fileno())
         temporary_path.replace(destination)
+        sync_directory(destination.parent)
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)

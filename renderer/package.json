@@ -8,16 +8,16 @@
     "lint": "eslint --config ../frontend/eslint.config.js --rule \"react-refresh/only-export-components: off\" src"
   },
   "dependencies": {
-    "@remotion/bundler": "4.0.548",
-    "@remotion/renderer": "4.0.548",
+    "@remotion/bundler": "4.0.549",
+    "@remotion/renderer": "4.0.549",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "remotion": "4.0.548"
+    "remotion": "4.0.549"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",
+    "eslint": "^10.16.0",
     "typescript": "^6.0.0",
-    "vitest": "^5.1.2",
-    "eslint": "^10.16.0"
+    "vitest": "^5.1.2"
   }
 }

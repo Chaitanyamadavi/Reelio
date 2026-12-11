@@ -228,6 +228,14 @@ def capture_origin(
 
 def development_origin(url: str) -> tuple[str, str, int] | None:
     target = origin(url)
+    local_services = {
+        int(port)
+        for port in (
+            os.getenv("UVICORN_PORT", "8000"),
+            os.getenv("REELIO_WEB_PORT", "5173"),
+        )
+        if port.isdecimal()
+    }
     for allowed in os.environ.get("REELIO_CAPTURE_DEV_ORIGINS", "").split(","):
         if not allowed.strip():
             continue
@@ -245,16 +253,27 @@ def development_origin(url: str) -> tuple[str, str, int] | None:
                 "Configure development origins as HTTP loopback addresses with an explicit port above 1023."
             )
         if target == configured:
+            if configured[2] in local_services:
+                raise ValueError(
+                    "Use a separate fixture port. Capturing the Reelio API or editor is blocked."
+                )
             return configured
     return None
 
 
-def validate_plan(request: CaptureRequest) -> tuple[str, str, int] | None:
-    development = development_origin(request.url)
-    capture_origin(request.url, development)
+def request_origins(
+    request: CaptureRequest, development
+) -> frozenset[tuple[str, str, int]]:
+    approved = {capture_origin(request.url, development)}
     for step in request.steps:
         operations = step.actions if isinstance(step, Recording) else (step,)
         for action in operations:
             if isinstance(action, Navigate):
-                capture_origin(action.url, development)
+                approved.add(capture_origin(action.url, development))
+    return frozenset(approved)
+
+
+def validate_plan(request: CaptureRequest) -> tuple[str, str, int] | None:
+    development = development_origin(request.url)
+    request_origins(request, development)
     return development

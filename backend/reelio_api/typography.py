@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 
 from reelio_core.cut import TimelineState
@@ -42,6 +42,7 @@ from reelio_transcribe.models import (
 
 from .editing import RevisionRequest
 from .projects import Store, repository_root
+from .security import editor_request
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["typography"])
 catalog = APIRouter(prefix="/api/typography", tags=["typography"])
@@ -159,8 +160,14 @@ def model_catalog() -> dict[str, int]:
 
 @router.post("/transcriptions", status_code=202)
 def start_transcription(
-    project_id: UUID, body: StartTranscription, store: Store, jobs: Jobs
+    project_id: UUID,
+    body: StartTranscription,
+    store: Store,
+    jobs: Jobs,
+    request: Request,
 ) -> TranscriptionStatus:
+    if body.allow_download and not editor_request(request):
+        raise InvalidEdit("Approve model installation from the Reelio editor.")
     return jobs.start(
         store,
         project_id,

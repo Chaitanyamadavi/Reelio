@@ -53,3 +53,11 @@ def ffprobe():
             "FFprobe with the fd protocol is needed for media integration tests"
         )
     return executable
+
+
+@pytest.fixture(autouse=True)
+def isolated_default_project_directory(tmp_path, monkeypatch):
+    from reelio_api import projects
+    from reelio_core.store import ProjectStore
+
+    monkeypatch.setattr(projects, "store", ProjectStore(tmp_path / "default-projects"))

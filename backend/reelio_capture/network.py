@@ -23,10 +23,17 @@ async def resolve(host: str, port: int, development: bool) -> list[tuple]:
 
 
 class CaptureProxy:
-    def __init__(self, development):
+    def __init__(self, development, approved):
         self.development = development
+        self.approved = approved
         self.remaining = MAX_BYTES
         self.handlers: set[asyncio.Task] = set()
+
+    def target(self, url):
+        target = capture_origin(url, self.development)
+        if target not in self.approved:
+            raise ValueError("This capture has no approval to contact that origin.")
+        return target
 
     async def _open(self, target):
         _, host, port = target
@@ -60,11 +67,12 @@ class CaptureProxy:
         first, *headers = header.decode("latin1").split("\r\n")
         method, url, _ = first.split(" ")
         if method == "CONNECT":
-            target = capture_origin("https://" + url, self.development)
-            if urlsplit("https://" + url).path:
+            target = self.target("https://" + url)
+            parts = urlsplit("https://" + url)
+            if parts.path or parts.query or parts.fragment:
                 raise ValueError("Invalid proxy authority.")
         elif method in {"GET", "HEAD"}:
-            target = capture_origin(url, self.development)
+            target = self.target(url)
             parts = urlsplit(url)
             if target[0] != "http":
                 raise ValueError("HTTPS requires a tunnel.")
@@ -131,6 +139,7 @@ class CaptureProxy:
         except (
             ValueError,
             OSError,
+            TimeoutError,
             asyncio.IncompleteReadError,
             asyncio.LimitOverrunError,
         ):

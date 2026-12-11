@@ -38,7 +38,7 @@ def editing_client(local_project, monkeypatch):
     manager = ExportJobs()
     monkeypatch.setitem(app.dependency_overrides, get_project_store, lambda: store)
     monkeypatch.setitem(app.dependency_overrides, get_export_jobs, lambda: manager)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         yield client, f"/api/projects/{project.id}", asset
 
 

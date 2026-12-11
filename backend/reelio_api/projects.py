@@ -3,12 +3,12 @@ import os
 import shutil
 import subprocess
 from functools import lru_cache
-from mimetypes import guess_type
 from pathlib import Path
 from threading import Semaphore
 from typing import Annotated
 from uuid import UUID
 
+from anyio import CapacityLimiter, WouldBlock
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -35,7 +35,13 @@ from reelio_core.models import (
     ProjectSummary,
     Timeline,
 )
-from reelio_core.store import ProjectSnapshot, ProjectStore
+from reelio_core.probe import media_content_type
+from reelio_core.store import (
+    ProjectIntegrity,
+    ProjectSnapshot,
+    ProjectStore,
+    media_fingerprint,
+)
 from reelio_transcribe.jobs import TranscriptionNotFound
 
 logger = logging.getLogger(__name__)
@@ -77,6 +83,22 @@ def load_project(project_id: UUID, projects: Store) -> Project:
     return projects.load(project_id)
 
 
+@router.get("/{project_id}/integrity")
+def check_integrity(project_id: UUID, projects: Store) -> ProjectIntegrity:
+    return projects.integrity(project_id)
+
+
+@router.get("/{project_id}/summary")
+def project_summary(project_id: UUID, projects: Store) -> ProjectSummary:
+    project = projects.load(project_id)
+    return ProjectSummary(
+        id=project.id,
+        name=project.name,
+        created_at=project.created_at,
+        updated_at=project.updated_at,
+    )
+
+
 @router.get("/{project_id}/snapshot")
 def get_project_snapshot(project_id: UUID, projects: Store) -> ProjectSnapshot:
     return projects.project_snapshot(project_id)
@@ -95,24 +117,20 @@ def get_media_metadata(project_id: UUID, asset_id: UUID, projects: Store) -> Med
 @router.get("/{project_id}/assets/{asset_id}/content", response_class=FileResponse)
 def media_content(project_id: UUID, asset_id: UUID, projects: Store) -> FileResponse:
     asset = get_media_metadata(project_id, asset_id, projects)
-    media_type = guess_type(asset.filename)[0]
-    if not media_type or not media_type.startswith(("video/", "audio/", "image/")):
-        media_type = "application/octet-stream"
-    if media_type == "image/svg+xml":
-        media_type = "application/octet-stream"
     return FileResponse(
         projects.media_path(project_id, asset_id),
-        media_type=media_type,
+        media_type=media_content_type(asset),
         headers={"X-Content-Type-Options": "nosniff"},
     )
 
 
 thumbnail_workers = Semaphore(2)
+import_slots = CapacityLimiter(2)
 
 
 @lru_cache(maxsize=64)
-def _video_thumbnail(media: Path, modified_ns: int, ffmpeg: str) -> bytes:
-    del modified_ns  # Invalidate the cache if the underlying media changes.
+def _video_thumbnail(media: Path, identity: tuple[int, ...], ffmpeg: str) -> bytes:
+    del identity  # The complete observed source identity forms part of the key.
     command = [
         ffmpeg,
         "-nostdin",
@@ -165,7 +183,7 @@ def video_thumbnail(project_id: UUID, asset_id: UUID, projects: Store) -> Respon
     media = projects.media_path(project_id, asset_id)
     try:
         jpeg = _video_thumbnail(
-            media, media.stat().st_mtime_ns, os.environ.get("REELIO_FFMPEG", "ffmpeg")
+            media, media_fingerprint(media), os.environ.get("REELIO_FFMPEG", "ffmpeg")
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise HTTPException(
@@ -212,6 +230,12 @@ async def import_asset(
             status_code=415, detail="Send the file as application/octet-stream."
         )
     try:
+        import_slots.acquire_nowait()
+    except WouldBlock as error:
+        raise EditConflict(
+            "Two media imports are active. Retry when one finishes."
+        ) from error
+    try:
         return await projects.import_media(
             project_id,
             filename,
@@ -222,6 +246,8 @@ async def import_asset(
         raise HTTPException(
             status_code=400, detail="The media upload was interrupted."
         ) from error
+    finally:
+        import_slots.release()
 
 
 async def handle_project_error(_request: Request, error: ProjectError) -> JSONResponse:

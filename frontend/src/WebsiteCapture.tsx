@@ -83,6 +83,7 @@ export default function WebsiteCapture({ project, mode, onUseAsset, onUsePalette
         <Button type="button" size="sm" variant="ghost" onClick={() => dialog.current?.close()}>Close</Button>
       </div>
       <form className="grid gap-2" onSubmit={(event) => void submit(event)}>
+      <p className="text-xs text-muted-foreground">Capture reads the listed website origins. External fonts and images may be omitted.</p>
       <label>Authorized website URL<input className={field} name="url" type="url" required placeholder="https://example.com" /></label>
       <div className="grid grid-cols-2 gap-2">
         <label>Capture<select className={field} value={kind} onChange={(event) => setKind(event.target.value)}>

@@ -1057,7 +1057,44 @@ def test_stdio_director_executes_and_shares_only_approved_frames(
                 session, "dry_run_editing_plan", **args, request={"plan": plan}
             )
             assert dry["valid"]
-            await call(session, "execute_editing_plan", **args, plan_id=plan["id"])
+            assert plan["stages"][0]["approval"]
+            started = await call(
+                session, "execute_editing_plan", **args, plan_id=plan["id"]
+            )
+            assert started["status"] == "approval"
+            pending = await call(
+                session, "resume_editing_plan", **args, plan_id=plan["id"]
+            )
+            assert pending["status"] == "approval"
+            root = f"{local_api}/api/projects/{project_id}/director/sessions/{created['id']}"
+            stage_id = plan["stages"][0]["id"]
+            async with httpx.AsyncClient(trust_env=False) as client:
+                route = f"{root}/stages/{stage_id}/grant"
+                denied = await client.post(
+                    route,
+                    headers={
+                        "X-Reelio-Director-Consent": "user-approved",
+                        "X-Reelio-Client": "mcp",
+                    },
+                )
+                assert denied.status_code == 422
+                consent = await client.post(
+                    route,
+                    headers={
+                        "Origin": local_api,
+                        "Sec-Fetch-Site": "same-origin",
+                        "X-Reelio-Director-Consent": "user-approved",
+                    },
+                )
+                consent.raise_for_status()
+            await call(
+                session,
+                "approve_plan_stage",
+                **args,
+                stage_id=stage_id,
+                token=consent.json()["token"],
+            )
+            await call(session, "resume_editing_plan", **args, plan_id=plan["id"])
             deadline = monotonic() + 12
             while monotonic() < deadline:
                 status = await call(session, "get_plan_status", **args)
