@@ -47,11 +47,18 @@ class ProjectSnapshot(BaseModel):
 
 class StoredProject(Project):
     timeline_history: TimelineHistory = Field(default_factory=TimelineHistory)
+    edit_receipts: dict[UUID, Timestamp] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
 
 
 def _project_view(document: StoredProject) -> Project:
     return Project.model_validate(
-        {key: value for key, value in document if key != "timeline_history"}
+        {
+            key: value
+            for key, value in document
+            if key not in {"timeline_history", "edit_receipts"}
+        }
     )
 
 
@@ -164,22 +171,57 @@ class ProjectStore:
         revision: int,
         action: TimelineEdit,
     ) -> TimelineState:
+        state, _ = self._edit(project_id, revision, action)
+        return state
+
+    def apply_planned_edit(
+        self,
+        project_id: UUID,
+        revision: int,
+        token: UUID,
+        action: TimelineEdit,
+    ) -> int:
+        _, committed = self._edit(project_id, revision, action, token)
+        return committed
+
+    def planned_edit_revision(self, project_id: UUID, token: UUID) -> int | None:
+        return self._load_document(project_id).edit_receipts.get(token)
+
+    def _edit(
+        self,
+        project_id: UUID,
+        revision: int,
+        action: TimelineEdit,
+        token: UUID | None = None,
+    ) -> tuple[TimelineState, int]:
         with self._write_lock:
             current = self._load_document(project_id)
+            if token is not None and token in current.edit_receipts:
+                return _timeline_state(current), current.edit_receipts[token]
             self._check_revision(current, revision)
             timeline, history = change_timeline(
                 _project_view(current), current.timeline_history, action
             )
-            if history == current.timeline_history:
-                return _timeline_state(current)
+            if token is None and history == current.timeline_history:
+                return _timeline_state(current), revision
+            receipts = dict(current.edit_receipts)
+            if token is not None:
+                if len(receipts) >= 4096:
+                    raise EditConflict(
+                        "This project reached its Director checkpoint limit. Use a new project for additional automated stages."
+                    )
+                receipts[token] = history.revision
             updated = self._updated(
-                current, timeline=timeline, timeline_history=history
+                current,
+                timeline=timeline,
+                timeline_history=history,
+                edit_receipts=receipts,
             )
             try:
                 self._write(updated, self._project_directory(project_id))
             except OSError as error:
                 raise StorageError("Could not save the timeline edit.") from error
-            return _timeline_state(updated)
+            return _timeline_state(updated), history.revision
 
     def export_snapshot(self, project_id: UUID, revision: int) -> Project:
         current = self._load_document(project_id)
@@ -194,7 +236,9 @@ class ProjectStore:
     def _owned_directory(
         self,
         project_id: UUID,
-        name: Literal["media", "exports", "transcripts", "visual", "clipping"],
+        name: Literal[
+            "media", "exports", "transcripts", "visual", "clipping", "director"
+        ],
     ) -> Path:
         directory = self._project_directory(project_id) / name
         if (
@@ -212,6 +256,9 @@ class ProjectStore:
         if path.is_symlink() or not path.is_file():
             raise InvalidMedia("An imported source file is missing or unavailable.")
         return path
+
+    def director_directory(self, project_id: UUID) -> Path:
+        return self._owned_directory(project_id, "director")
 
     def clipping_directory(self, project_id: UUID) -> Path:
         return self._owned_directory(project_id, "clipping")

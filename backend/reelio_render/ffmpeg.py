@@ -298,7 +298,11 @@ def _run(
                             control.check()
                             if now >= next_resource_check:
                                 control.check(watch)
-                                control.check_memory()
+                                # The active Eco subprocess already holds its decoder
+                                # and encoder buffers. Keep the larger startup reserve.
+                                control.check_memory(
+                                    floor_mib=128 if control.mode == "eco" else None
+                                )
                                 next_resource_check = now + 1
                         if now >= deadline:
                             raise RenderFailed("The export timed out.")

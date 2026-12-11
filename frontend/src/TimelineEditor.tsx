@@ -6,6 +6,7 @@ import { createPortal } from "react-dom"
 import { Redo2, Undo2 } from "lucide-react"
 import ProgramPreview from "@/ProgramPreview"
 import SkillPanel from "@/SkillPanel"
+import DirectorPanel from "@/DirectorPanel"
 import CameraEditor from "@/CameraEditor"
 import AudioEditor from "@/AudioEditor"
 import { audioLength } from "@/lib/audio"
@@ -82,6 +83,8 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
   const [playing, setPlaying] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [panel, setPanel] = useState<"director" | "inspector" | "scenes">("director")
+  const [directorOpened, setDirectorOpened] = useState(false)
+  function openDirector() { setDirectorOpened(true); setPanel("director") }
   const [showExport, setShowExport] = useState(false)
   const [mode, setMode] = useState<"eco" | "balanced" | "performance">("eco")
   const [scenesOpened, setScenesOpened] = useState(false)
@@ -240,7 +243,7 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
     {menu ? createPortal(history, menu) : history}
     {library && <aside className="editor-library">
       <nav className="library-shortcuts" aria-label="Editing tools">
-        <Button variant="ghost" size="sm" onClick={() => setPanel("director")}>Skills</Button>
+        <Button variant="ghost" size="sm" onClick={openDirector}>Skills</Button>
         <Button variant="ghost" size="sm" onClick={openScenes}>Scenes</Button>
         <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setTypographyOpen(true) }}>Captions</Button>
         <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setMotionOpen(true) }}>Motion</Button>
@@ -253,7 +256,7 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
     <ProgramPreview project={project} timeline={state?.timeline} clips={tracks[0]?.clips ?? []} time={Math.min(time, Math.max(span, audioSpan))} span={Math.max(span, audioSpan)} setTime={setTime} playing={playing} setPlaying={setPlaying} revision={state?.revision} mode={mode} />
     <aside className="editor-inspector">
       <div className="inspector-tabs">
-        <Button size="sm" variant={panel === "director" ? "secondary" : "ghost"} onClick={() => setPanel("director")}>AI Director</Button>
+        <Button size="sm" variant={panel === "director" ? "secondary" : "ghost"} onClick={openDirector}>AI Director</Button>
         <Button size="sm" variant={panel === "scenes" ? "secondary" : "ghost"} onClick={openScenes}>Scenes</Button>
         <Button size="sm" variant={panel === "inspector" ? "secondary" : "ghost"} onClick={() => setPanel("inspector")}>Inspector</Button>
       </div>
@@ -261,7 +264,9 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
         <ExportPanel projectId={id} revision={state?.revision ?? 0} enabled={!!state && (clips.length > 0 || audioSpan > 0 || sceneSpan > 0) && !busy} mode={library ? mode : undefined} />
         <ExportPanel projectId={id} revision={state?.revision ?? 0} enabled={!!state && (clips.length > 0 || audioSpan > 0 || sceneSpan > 0) && !busy} mode={library ? mode : undefined} preview />
       </div>
-      <div hidden={panel !== "director"}><SkillPanel project={project} state={state} onEdited={() => setAttempt((current) => current + 1)} /></div>
+      <div hidden={panel !== "director"}>{directorOpened ? <DirectorPanel project={project} mode={mode} onEdited={() => setAttempt((current) => current + 1)}>
+        <SkillPanel project={project} state={state} onEdited={() => setAttempt((current) => current + 1)} />
+      </DirectorPanel> : <div className="p-3"><Button size="sm" variant="outline" onClick={openDirector}>Open production sessions</Button></div>}</div>
       <div hidden={panel !== "scenes"}>{state && scenesOpened && <SceneEditor project={project} state={state} mode={mode} selectedId={sceneId}
         select={(id) => { setSceneId(id); const scene = scenes.find((item) => item.id === id); if (scene) { setPlaying(false); setTime(scene.start_us) } }}
         onEdited={() => setAttempt((current) => current + 1)} />}</div>

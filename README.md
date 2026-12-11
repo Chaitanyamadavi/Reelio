@@ -514,11 +514,32 @@ args = [
   "--api-url", "http://127.0.0.1:8000",
   "--media-root", "/absolute/path/to/media-inbox",
 ]
-tool_timeout_sec = 75
+tool_timeout_sec = 120
 ```
 
 Use `codex mcp list` to check registration and `/mcp` in the Codex CLI
 to check the connection. [Codex MCP setup](https://developers.openai.com/codex/mcp).
+
+### Director production sessions
+
+Open **AI Director → Open production sessions** to create a brief, choose source and reference media, and build a local production plan. Reelio can analyze an authorized reference video and save a reusable style profile, structure podcast highlights as editable shorts, build product and explainer storyboards, treat talking-head footage and construct editable scenes.
+
+Dry-run the typed plan, review its expected outputs, and approve individual stages. The session records completed edits, failures, renders and feedback. Use the editor's Undo and Redo to revisit completed timeline edits. Resume an interrupted plan from its saved checkpoint. If the timeline changed, review the latest revision and save a new plan.
+
+Preview reports include the output clock, frame count, audio and technical findings. Reference measurements support approximate cadence, contrast, saturation and colour treatments. Use the compatibility report to see the limits of camera, typography and audio reconstruction. Approve specific preview frames in the editor when you want an external agent to see them.
+
+See [agent setup and recovery](docs/agent-onboarding.md), [agent instructions](AGENTS.md), the [architecture](docs/architecture.md) and the [verified demonstration results](docs/director-verification.md).
+
+Reproduce the synthetic demonstrations using FFmpeg, the locked backend environment and the optional local browser capture setup for the website fixture.
+
+```sh
+uv run --directory backend --locked python -m reelio_director.demo style
+uv run --directory backend --locked python -m reelio_director.demo podcast
+uv run --directory backend --locked python -m reelio_director.demo website
+uv run --directory backend --locked python -m reelio_director.demo benchmark
+```
+
+The default output is `artifacts/director-demo/` with MP4s, representative JPEGs and a JSON verification report.
 
 ### Editing skills
 

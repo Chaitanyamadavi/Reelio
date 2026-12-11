@@ -11,7 +11,7 @@
   ],
   "scripts": {
     "dev": "node --env-file-if-exists=.env scripts/dev.mjs",
-    "dev:api": "uv run --directory backend --locked uvicorn reelio_api.main:app --host 127.0.0.1 --reload --reload-dir reelio_api --reload-dir reelio_core --reload-dir reelio_render --reload-dir reelio_transcribe",
+    "dev:api": "uv run --directory backend --locked uvicorn reelio_api.main:app --host 127.0.0.1 --reload --reload-dir reelio_api --reload-dir reelio_core --reload-dir reelio_render --reload-dir reelio_transcribe --reload-dir reelio_director",
     "dev:web": "npm run dev --workspace @reelio/frontend",
     "build": "npm run build --workspace @reelio/frontend && npm run build --workspace @reelio/renderer",
     "lint": "npm run lint --workspace @reelio/frontend && npm run lint --workspace @reelio/renderer && uv run --directory backend --locked ruff check . && uv run --directory backend --locked ruff format --check .",
