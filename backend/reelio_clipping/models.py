@@ -38,6 +38,11 @@ StyleName = Literal[
     "cinematic-story",
     "minimal-talking-head",
     "product-highlights",
+    "kinetic-caption-reel",
+    "creator-process-reel",
+    "rapid-product-reel",
+    "micro-story-reel",
+    "recap-montage",
 ]
 
 
