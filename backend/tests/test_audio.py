@@ -59,6 +59,17 @@ def with_timeline(source, timeline):
     return source.model_copy(update={"timeline": timeline})
 
 
+def test_pcm_analysis_keeps_signed_peak_and_partial_final_window(tmp_path):
+    pcm = tmp_path / "partial.pcm"
+    values = [0] * 160 + [-32768, 32767]
+    pcm.write_bytes(struct.pack(f"<{len(values)}h", *values))
+    result = analyze_pcm(pcm)
+    assert result.duration_us == 20_250
+    assert result.waveform == [0, 255]
+    assert result.peaks_us == [20_000]
+    assert result.transients_us == [20_000]
+
+
 def test_audio_model_and_legacy_timeline_compatibility():
     assert Timeline.model_validate(
         {"schema_version": 1, "tracks": []}
@@ -336,14 +347,3 @@ def test_audio_api_undo_revision_cache_and_scheduler(tmp_path, monkeypatch, ffpr
             sound.headers["content-type"] == "audio/wav"
             and sound.content[:4] == b"RIFF"
         )
-
-
-def test_pcm_analysis_keeps_signed_peak_and_partial_final_window(tmp_path):
-    pcm = tmp_path / "partial.pcm"
-    values = [0] * 160 + [-32768, 32767]
-    pcm.write_bytes(struct.pack(f"<{len(values)}h", *values))
-    result = analyze_pcm(pcm)
-    assert result.duration_us == 20_250
-    assert result.waveform == [0, 255]
-    assert result.peaks_us == [20_000]
-    assert result.transients_us == [20_000]
