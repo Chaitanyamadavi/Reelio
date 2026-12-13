@@ -74,7 +74,9 @@ def verify(cli: Path, home: Path, update: Path, project: str) -> dict:
             or (
                 name.endswith(".mp4")
                 and not re.fullmatch(
-                    r"package/payload/web/assets/(?:reelio-demo|clean-cut(?:-before)?|caption-studio|podcast-polish|cinematic-intro|product-showcase|custom)-[A-Za-z0-9_-]+\.mp4",
+                    r"package/payload/web/assets/(?:reelio-demo|clean-cut(?:-before)?|caption-studio|"
+                    r"podcast-polish|cinematic-intro|product-showcase|custom|kinetic-caption-reel|"
+                    r"creator-process-reel|rapid-product-reel|micro-story-reel|recap-montage)-[A-Za-z0-9_-]+\.mp4",
                     name,
                 )
             )

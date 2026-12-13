@@ -38,6 +38,11 @@ StyleName = Literal[
     "cinematic-story",
     "minimal-talking-head",
     "product-highlights",
+    "kinetic-caption-reel",
+    "creator-process-reel",
+    "rapid-product-reel",
+    "micro-story-reel",
+    "recap-montage",
 ]
 
 
@@ -217,7 +222,7 @@ class Style(SchemaV1):
     ] = 30_000_000
     captions: CaptionPreset | None = "podcast"
     caption_y: Annotated[int, Field(strict=True, ge=55, le=88)] = 79
-    cut: Literal["off", "edges", "pauses", "fillers"] = "edges"
+    cut: Literal["off", "edges", "pauses", "fillers", "shots"] = "edges"
     camera: Literal["fit", "center", "face"] = "center"
     camera_intensity: Unit = 0.1
     normalize: bool = True
@@ -253,6 +258,7 @@ class Produce(SchemaV1):
     output: Output = Field(default_factory=Output)
     brand: Brand | None = None
     music_id: UUID | None = None
+    beat_sync: bool = False
     image_id: UUID | None = None
     keywords: Annotated[tuple[Topic, ...], Field(max_length=20)] = ()
     title: Copy = ""
@@ -275,6 +281,8 @@ class ProductionItem(SchemaV1):
     candidate_id: UUID
     short: Short | None = None
     error: str | None = None
+    beat_aligned_cuts: int | None = None
+    warning: str | None = None
 
 
 class Production(SchemaV1):
