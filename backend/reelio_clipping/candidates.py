@@ -112,6 +112,25 @@ def overlap(a, b):
     )
 
 
+def _scoring_transcript(cues, start, end):
+    snippets = []
+    timed = 0
+    for item in cues:
+        cue = item.cue
+        if start <= cue.start_us and cue.end_us <= end:
+            snippets.append(cue.text)
+            timed += len(cue.words)
+        elif cue.words:
+            words = [
+                word.text
+                for word in cue.words
+                if start <= word.start_us and word.end_us <= end
+            ]
+            snippets.extend(words)
+            timed += len(words)
+    return " ".join(snippets), timed
+
+
 def score(
     source: Source,
     start: int,
@@ -153,19 +172,28 @@ def score(
         and not cuts
     ):
         raise InvalidEdit("This range has too little speech, sound or visual activity.")
-    text = " ".join(item.cue.text for item in cues)
+    text, timed = _scoring_transcript(cues, start, end)
     words = TOKEN.findall(text)
     complete_start = bool(cues and 0 <= cues[0].cue.start_us - start < 2_000_000)
     complete_end = bool(
         cues
         and 0 <= end - cues[-1].cue.end_us < 3_000_000
-        and cues[-1].cue.text[-1:] in ".!?"
+        and cues[-1].cue.text.rstrip("\"’”'")[-1:] in ".!?"
     )
-    question = bool(cues and cues[0].question)
-    answer = any(item.answer_likely for item in cues)
+    question = bool(complete_start and cues[0].question and cues[0].cue.end_us <= end)
+    hook = bool(complete_start and HOOK.match(text))
+    answer = any(
+        start <= prompt.cue.start_us
+        and prompt.cue.end_us <= end
+        and prompt.question
+        and reply.answer_likely
+        and reply.cue.end_us <= end
+        for prompt, reply in zip(cues, cues[1:])
+    )
     topics = [topic for topic in settings.topics if topic.casefold() in text.casefold()]
-    timed = sum(len(item.cue.words) for item in cues)
-    fillers = sum(len(item.fillers) for item in cues)
+    fillers = sum(
+        start <= timestamp < end for item in cues for timestamp in item.fillers
+    )
     chat = sum(
         count
         for _, count in source.chat[
@@ -176,20 +204,18 @@ def score(
     )
     components = {
         "hook": _unit(
-            0.85
-            if question
-            else (0.72 if HOOK.match(text) else (0.35 if cues else 0.1))
+            0.85 if question else (0.72 if hook else (0.35 if text else 0.1))
         ),
         "clarity": _unit(
             0.40 + 0.55 * timed / max(1, len(words)) - fillers / max(1, len(words))
         )
-        if cues
+        if text
         else 0,
         "context": _unit(
             0.32 * complete_start
             + 0.38 * complete_end
             + 0.24 * answer
-            + 0.06 * bool(cues)
+            + 0.06 * bool(text)
         ),
         "density": _unit(len(words) / max(1.0, seconds * 2.65)),
         "audio": _unit(
@@ -224,7 +250,7 @@ def score(
     reasons = []
     if question:
         reasons.append("Opens with a transcript question.")
-    elif HOOK.match(text):
+    elif hook:
         reasons.append("Opening matches a hook pattern.")
     if answer:
         reasons.append("Contains a likely question-and-answer exchange.")
