@@ -201,8 +201,13 @@ def test_ass_uses_safe_literal_unicode_and_distinct_timed_effects():
     assert r"{\1c&H5CD6FF&}Hola" not in ass
 
 
-def test_caption_export_changes_only_active_frames_and_keeps_audio(tmp_path, ffprobe):
+@pytest.mark.parametrize("layout", ["source", "camera", "split"])
+def test_caption_export_changes_only_active_frames_and_keeps_audio(
+    tmp_path, ffprobe, monkeypatch, layout
+):
+    from reelio_core.camera_models import CameraEffect, Transform
     from reelio_core.probe import probe_media
+    from reelio_render import ffmpeg as pipeline
 
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
@@ -258,7 +263,41 @@ def test_caption_export_changes_only_active_frames_and_keeps_audio(tmp_path, ffp
         style=TextStyle(font_family="Missing Reelio Test Font", font_size=96, y=86),
     )
     project = project.model_copy(update={"timeline": add_text(project, title)})
-    render_mp4(build_plan(project), lambda _: source, output, ffmpeg)
+    clip = project.timeline.tracks[0].clips[0]
+    if layout == "camera":
+        camera = CameraEffect(
+            clip_id=clip.id,
+            start_us=0,
+            end_us=1_000_000,
+            transform=Transform(zoom=1.2),
+        )
+        project = project.model_copy(
+            update={
+                "timeline": project.timeline.model_copy(update={"camera": (camera,)})
+            }
+        )
+    if layout == "split":
+        project = project.model_copy(
+            update={
+                "timeline": apply_cut(
+                    project, SplitClip(clip_id=clip.id, timeline_time_us=500_000)
+                )
+            }
+        )
+
+    commands = []
+    run = pipeline._run
+
+    def record(executable, arguments, *args, **kwargs):
+        commands.append(arguments)
+        return run(executable, arguments, *args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "_run", record)
+    plan = build_plan(project)
+    render_mp4(plan, lambda _: source, output, ffmpeg)
+    assert plan.text
+    codecs = [args[args.index("-c:v") + 1] for args in commands if "-c:v" in args]
+    assert codecs == (["libx264"] * 3 if layout == "split" else ["libx264", "copy"])
 
     def frame(at):
         return subprocess.check_output(
@@ -287,6 +326,7 @@ def test_caption_export_changes_only_active_frames_and_keeps_audio(tmp_path, ffp
     active = frame("0.40")
     assert max(active[: 320 * 3 * 30]) < 30
     assert max(active[320 * 3 * 90 :]) > 180
+    assert max(frame("0.60")) > 180
     assert max(frame("0.85")) < 30
     exported = probe_media(output, output.name, ffprobe)
     assert exported.audio_codec == "aac" and exported.video_codec == "h264"
