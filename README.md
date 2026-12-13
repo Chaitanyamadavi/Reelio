@@ -8,7 +8,7 @@ transcribe speech, animate graphics, mix audio, and export a styled MP4 from the
 Use the npm CLI to run the compiled browser editor and backend from a single loopback address. The CLI uses an isolated Python environment and keeps projects outside npm caches. Start from the homepage, choose a style or brief, and review an edit made with your installed Codex or Claude Code client. Manual editing is also available. [Browser-led editing guide](docs/automation-first.md)
 
 ```sh
-npm exec --ignore-scripts --package ./reelio-0.14.0.tgz -- reelio
+npm exec --ignore-scripts --package ./reelio-0.15.0.tgz -- reelio
 ```
 
 See the [installation guide](docs/install.md) for building or installing a local tarball, system requirements, optional engines, updates and MCP setup. The registry commands `npx reelio` and `npx --package @your-scope/reelio reelio` are proposed distribution forms. No package has been published. [Clean-install verification and benchmarks](docs/cli-verification.md)
@@ -1043,7 +1043,7 @@ Example local scores were 0.716 for the meeting-agenda clip, with strong timed-w
 
 ## Production hardening and recovery
 
-Reelio is verified as a local Linux workstation application. Review the [release-readiness report](docs/release-readiness.md), [prioritized audit](docs/production-audit.md) and [dependency and asset inventory](docs/dependency-inventory.md) before distributing it.
+Reelio is verified as a local Linux workstation application. Follow the [development roadmap](docs/development-roadmap.md) for upcoming milestones. Review the [release-readiness report](docs/release-readiness.md), [prioritized audit](docs/production-audit.md) and [dependency and asset inventory](docs/dependency-inventory.md) before distributing it.
 
 Use **Download diagnostics** from the connected editor to save a redacted dependency and resource summary. Check a project with `GET /api/projects/{id}/integrity`. A legacy asset may lack a recorded import identity. A missing or modified asset needs operator review before rendering. Preserve the project directory and restore backups with the backend stopped.
 
