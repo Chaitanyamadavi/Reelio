@@ -23,6 +23,8 @@ PresetName = Literal[
     "logo_reveal",
     "browser_showcase",
     "callout_animation",
+    "editorial_chapter",
+    "portrait_credit",
 ]
 
 PRESETS = {
@@ -74,6 +76,36 @@ PRESETS = {
         "bounce",
         Transform(width=42, height=16),
         MotionProperties(text="Callout"),
+    ),
+    "editorial_chapter": (
+        "Editorial chapter",
+        "title_card",
+        "reveal",
+        Transform(x=50, y=44, width=78, height=26),
+        MotionProperties(
+            text="A closer look",
+            subtitle="Chapter one",
+            font_family="DejaVu Serif",
+            background="#18212E",
+            colour="#FFF7E9",
+            accent="#DFB984",
+            font_size=56,
+        ),
+    ),
+    "portrait_credit": (
+        "Portrait credit",
+        "lower_third",
+        "slide",
+        Transform(x=8, y=80, width=72, height=13, anchor_x=0),
+        MotionProperties(
+            text="Presenter",
+            subtitle="Field notes",
+            font_family="DejaVu Serif",
+            background="#202B38",
+            colour="#F8F3EA",
+            accent="#DFB984",
+            font_size=46,
+        ),
     ),
 }
 
@@ -167,7 +199,16 @@ def make_preset(
     props = properties or default_properties
     if text is not None:
         props = MotionProperties.model_validate({**dict(props), "text": text})
+    fades_out = name in {"editorial_chapter", "portrait_credit"}
+    entry_limit = max(1, duration * 2 // 3) if fades_out else duration
+    entry_duration = animation_duration_us or min(450_000, entry_limit)
+    exit_duration = min(250_000, duration - entry_duration)
     try:
+        animations = (Animation(kind=primitive, duration_us=entry_duration),)
+        if fades_out and exit_duration > 0:
+            animations += (
+                Animation(kind="fade_out", edge="end", duration_us=exit_duration),
+            )
         return MotionElement(
             kind=kind,
             start_us=start_us,
@@ -175,12 +216,7 @@ def make_preset(
             layer=layer,
             properties=props,
             transform=transform or default_transform,
-            animations=(
-                Animation(
-                    kind=primitive,
-                    duration_us=animation_duration_us or min(450_000, duration),
-                ),
-            ),
+            animations=animations,
         )
     except ValidationError as error:
         raise InvalidEdit(

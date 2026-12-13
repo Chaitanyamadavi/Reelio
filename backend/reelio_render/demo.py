@@ -18,6 +18,8 @@ from reelio_core.motion import add_motion, add_transition, make_preset
 from reelio_core.motion_models import MotionProperties, Transform, Transition
 from reelio_core.store import ProjectStore
 from reelio_core.typography import add_text
+from reelio_core.visual import color_preset
+from reelio_core.visual_models import Grade, VisualSettings
 from reelio_render.ffmpeg import build_plan, render_mp4
 
 
@@ -113,23 +115,27 @@ def main() -> None:
 
     for name, start, end, transform, props in (
         (
-            "cinematic_title",
+            "editorial_chapter",
             300_000,
             2_200_000,
             Transform(x=50, y=46, width=79, height=29),
             MotionProperties(
-                text="Motion in Reelio",
+                text="Form studies",
+                font_family="DejaVu Serif",
+                accent="#DFB984",
                 subtitle="Frame-accurate graphics on the shared timeline",
                 font_size=64,
             ),
         ),
         (
-            "minimal_lower_third",
+            "portrait_credit",
             2_100_000,
             5_800_000,
             Transform(x=7, y=76, width=49, height=17, anchor_x=0),
             MotionProperties(
-                text="Motion Engine",
+                text="Field notes",
+                font_family="DejaVu Serif",
+                accent="#DFB984",
                 subtitle="Structured presets and keyframes",
                 font_size=42,
             ),
@@ -165,7 +171,7 @@ def main() -> None:
             Transition(
                 from_clip_id=clips[0].id,
                 to_clip_id=clips[1].id,
-                kind="crossfade",
+                kind="iris",
                 duration_us=800_000,
             ),
         )
@@ -179,6 +185,15 @@ def main() -> None:
                 end_us=5_700_000,
                 style=TextStyle(font_size=34, y=95),
             ),
+        )
+    )
+    edit(
+        lambda project: project.timeline.model_copy(
+            update={
+                "visual": VisualSettings(
+                    grades=(Grade(controls=color_preset("silver-print", 0.85)),)
+                ),
+            }
         )
     )
     snapshot = store.load(project.id)

@@ -32,6 +32,7 @@ ColorPreset = Literal[
     "high-contrast",
     "soft-portrait",
     "monochrome",
+    "silver-print",
     "clean-product",
 ]
 VisualPreset = Literal[

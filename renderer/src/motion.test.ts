@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { activeElements, ease, evaluate, frameTime, interpolate, transitionFrame, type MotionElement, type Transition } from "./motion"
+import { activeElements, ease, evaluate, frameTime, interpolate, irisMask, transitionFrame, type MotionElement, type Transition } from "./motion"
 
 const item: MotionElement = {
   id: "a", kind: "animated_text", start_us: 100_000, end_us: 1_100_000, layer: 0,
@@ -72,4 +72,11 @@ it("uses the layer-local content clock across a split and holds the last keyfram
   const rightContentOffset = 400_000
   expect(interpolate(layer, "x", rightContentOffset)).toBe(35)
   expect(interpolate(layer, "x", rightContentOffset + 700_000)).toBe(80)
+})
+
+it("opens an iris with opposite masks on the two sides of the cut", () => {
+  expect(irisMask(true, 0)).toContain("#000 0%, transparent 0%")
+  expect(irisMask(true, .5)).toContain("#000 50%, transparent 50%")
+  expect(irisMask(false, .5)).toContain("transparent 50%, #000 50%")
+  expect(irisMask(false, 0)).toContain("transparent 100%, #000 100%")
 })
