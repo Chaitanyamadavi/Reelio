@@ -998,6 +998,8 @@ Eight built-in recipes cover clean and dynamic podcasts, gaming, education, inte
 
 Platform labels identify output recipes for YouTube Shorts, Reels, TikTok and custom delivery. Each uses a configurable vertical resolution, frame rate and caption-safe position. Editorial titles and descriptions are suggestions, and a batch can save thumbnails beside its MP4s.
 
+See [how transcript context affects ranking](docs/story-context.md) for a rendered interview example.
+
 ### Clipping API and MCP
 
 Under `/api/projects/{project_id}/clipping` use `/uploads`, `/inputs`, `/analyses`, `/styles`, `/shorts` and `/batches`. An analysis exposes paginated transcript and candidate endpoints. Candidate changes require the analysis's candidate revision. Generated projects use their own timeline revision for preview and export.
