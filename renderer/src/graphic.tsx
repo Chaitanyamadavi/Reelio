@@ -1,3 +1,4 @@
+import { TitleCard } from "./title"
 import type { CSSProperties, ReactNode } from "react"
 import { clamp, evaluate, type MotionElement } from "./motion"
 
@@ -42,7 +43,10 @@ export function Graphic({ element, time, fontSize, renderImage }: {
       content = <div style={{ ...card, border: "0.08em solid " + props.accent, borderRadius: ".25em" }}>{text}</div>
       break
     case "title_card":
-      content = <div style={{ ...card, textAlign: "center", borderBottom: "0.12em solid " + props.accent }}>{text}</div>
+      content = <TitleCard background={props.background} accent={props.accent}
+        typography={JSON.stringify([props.text, props.subtitle, props.font_family, props.font_weight, fontSize, state.width, state.height])}>
+        {text}
+      </TitleCard>
       break
     case "counter":
       content = <div style={{ ...card, textAlign: "center" }}>
