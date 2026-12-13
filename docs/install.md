@@ -15,10 +15,10 @@ Use packages from your OS or the vendor. Reelio does not download Python, uv, FF
 
 ## Install a local tarball
 
-From a source checkout, maintainers can run `npm ci` and `npm run pack:cli`. The default output is `artifacts/cli-distribution/reelio-0.14.0.tgz`. The pack command takes an optional output directory and supports `REELIO_PACKAGE_NAME=@your-scope/reelio` and `REELIO_PACKAGE_VERSION=0.14.0`. The executable is always `reelio`. Obtain the tarball and its trusted checksum from your distributor.
+From a source checkout, maintainers can run `npm ci` and `npm run pack:cli`. The default output is `artifacts/cli-distribution/reelio-0.15.0.tgz`. The pack command takes an optional output directory and supports `REELIO_PACKAGE_NAME=@your-scope/reelio` and `REELIO_PACKAGE_VERSION=0.15.0`. The executable is always `reelio`. Obtain the tarball and its trusted checksum from your distributor.
 
 ```sh
-npm install --global --ignore-scripts ./reelio-0.14.0.tgz
+npm install --global --ignore-scripts ./reelio-0.15.0.tgz
 reelio doctor
 reelio setup --approve-downloads
 reelio
@@ -27,7 +27,7 @@ reelio
 Without a global installation:
 
 ```sh
-npm exec --ignore-scripts --package ./reelio-0.14.0.tgz -- reelio
+npm exec --ignore-scripts --package ./reelio-0.15.0.tgz -- reelio
 ```
 
 For a future published package, the proposed short form is `npx reelio`. Use `npx --package @your-scope/reelio reelio` for a scoped name. Use either registry form only after confirming the publisher and package. Reelio has not published or claimed these names.
@@ -78,6 +78,8 @@ Codex uses its official MCP CLI and a stable launcher in Reelio home. Claude Cod
 
 ## Update and uninstall
 
+Install a newer launcher from your trusted Reelio npm package or local tarball. The next `reelio` or `reelio start` detects the newer bundled release after the editor stops. Reelio verifies the bundle, builds a separate runtime with your existing settings, and switches only after it can read your project manifests. Automatic staging uses the local cache by default. If dependencies are missing, the existing runtime still opens and you can retry after stopping it with `reelio start --approve-downloads`. A rollback holds the selected runtime until you install a launcher newer than the version you rolled back from and the launcher you used to roll back. Use explicit setup or a trusted tarball to override that threshold.
+
 ```sh
 reelio stop
 reelio update
@@ -86,7 +88,7 @@ reelio update --rollback --yes
 reelio uninstall --yes
 ```
 
-An update stages a local tarball of the same package name, verifies its digest and package contents, builds a versioned runtime, and checks existing project manifests before switching the selected installation. Obtain the SHA-512 from an independent trusted channel. `update --check-registry` only looks up the configured npm name. It reports registry metadata without establishing publisher ownership. Install or update using the trusted local tarball path. Explicit updates and rollback require a stopped editor. Failed setup or update preserves the previous runtime, and retry builds a fresh generation.
+The explicit tarball update requires a stopped editor, a package with the installed name, and its SHA-512 from an independent trusted channel. `update --check-registry` reports metadata for the configured npm name. Rollback also requires a stopped editor.
 
 Uninstall removes the app runtimes and preserves projects, source media, runtime preferences, setup caches, models, exports and logs. Run `reelio cache clean --yes` separately to clear dependency archives. Remove optional MCP entries separately using the same home and workspace. If installed globally, remove the npm wrapper with `npm uninstall --global NAME` using the package name you installed.
 
