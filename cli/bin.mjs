@@ -5,7 +5,7 @@ import { createInterface } from "node:readline/promises"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { active, atomic, file, installed, installationId, json, locked, paths, run, uuid } from "./common.mjs"
-import { backendEnv, inspect, install, npmOptions, npmPath, pythonPath, supportedNode, verifyPackage } from "./runtime.mjs"
+import { backendEnv, bundledUpgrade, compareVersions, inspect, install, npmOptions, npmPath, pythonPath, supportedNode, verifyPackage } from "./runtime.mjs"
 import { backendHealthy, browser, service, start, stop } from "./supervisor.mjs"
 import { mcp } from "./mcp.mjs"
 
@@ -17,7 +17,7 @@ reelio --editor | --project UUID         Resume in the editor or open a project
 reelio setup [--approve-downloads]       Install locked runtime dependencies
 reelio setup --repair [--offline]       Rebuild the runtime in a new installation
 reelio doctor                            Check local requirements
-reelio start [--port 0]                  Start the loopback service without opening a browser
+reelio start [--port 0] [--approve-downloads]  Start the loopback service and apply a newer bundled runtime
 reelio stop [--force]                    Stop managed services
 reelio status                            Show startup and health status
 reelio logs                              Print the tail of the local backend log
@@ -46,7 +46,7 @@ const setupFlags = ["approve-downloads", "offline", "repair", "extended", "rende
 const commandFlags = {
   launch: [...setupFlags, "no-browser", "port", "editor", "project"], setup: setupFlags,
   doctor: ["python", "uv", "ffmpeg", "ffprobe", "chrome"],
-  start: ["port"], stop: ["force"], status: [], logs: [], version: [],
+  start: ["port", "approve-downloads", "offline"], stop: ["force"], status: [], logs: [], version: [],
   mcp: ["yes", "workspace", "project-id", "media-root", "director-only"],
   update: ["yes", "from", "sha512", "rollback", "check-registry", ...setupFlags],
   cache: ["yes"], uninstall: ["yes"], help: [],
@@ -128,6 +128,22 @@ async function setup(p, options, folder = source, name) {
   return install(p, folder, options, name, approve)
 }
 
+async function upgradeForLaunch(p, options, current) {
+  if (await service(p)) return current
+  try {
+    const version = await bundledUpgrade(p, source, current)
+    if (!version) return current
+    console.error(`Upgrading the runtime from Reelio ${current.version} to ${version}.`)
+    return await setup(p, { offline: !options.approveDownloads, approveDownloads: options.approveDownloads }, source, current.name)
+  } catch (error) {
+    console.error(`Automatic upgrade failed. Continuing with Reelio ${current.version}: ${error.message}`)
+    if (!options.approveDownloads && !options.offline) {
+      console.error("If the upgrade needs uncached dependencies, restart with --approve-downloads.")
+    }
+    return current
+  }
+}
+
 async function update(p, options) {
   const current = await active(p)
   const marker = join(p.state, "current.json")
@@ -156,7 +172,10 @@ async function update(p, options) {
       cwd: join(runtime.root, "app/backend"), env: backendEnv(p, runtime), timeout: 60_000,
     })
     if (check.status !== 0) throw new Error("The previous runtime cannot read the current project schema.")
-    await atomic(marker, JSON.stringify({ id: runtime.id, previous: current.id }))
+    const launcher = JSON.parse(await readFile(join(source, "package.json"), "utf8"))
+    const automaticUpgradeAfter = launcher.name === current.name && compareVersions(launcher.version, current.version) > 0
+      ? launcher.version : current.version
+    await atomic(marker, JSON.stringify({ id: runtime.id, previous: current.id, automaticUpgradeAfter }))
     show({ version: runtime.version }, options)
     return
   }
@@ -266,13 +285,16 @@ async function main(argv) {
       return
     }
     let runtime = await active(p)
-    if (command === "launch" && runtime && setupFlags.some(flag => options[camel(flag)] !== undefined)) {
+    if (command === "launch" && runtime && setupFlags.some(flag =>
+      !["approve-downloads", "offline"].includes(flag) && options[camel(flag)] !== undefined)) {
       throw new Error("Use reelio setup to change or repair an existing installation.")
     }
     if (command === "setup" || command === "launch" && !runtime) {
       await mustStop(p)
       runtime = await setup(p, options)
       if (command === "setup") { show({ installed: runtime.version, home: p.root }, options); return }
+    } else if (runtime && (command === "launch" || command === "start")) {
+      runtime = await upgradeForLaunch(p, options, runtime)
     }
     if (!runtime) throw new Error("Run reelio setup first.")
     const running = await start(p, runtime, options.port)
