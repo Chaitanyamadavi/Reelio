@@ -27,3 +27,24 @@ it("places a built-in effect as one revisioned audio edit", async () => {
     body: JSON.stringify({ revision: 8, edit: { operation: "add_clip", sound: "click", role: "effects", start_us: 1250000, gain_db: -13 } }),
   }))
 })
+
+it("uses the speech filter in the dialogue preset", async () => {
+  const project: Project = {
+    id: "dialogue-project", name: "Dialogue project", created_at: "", updated_at: "",
+    settings: { resolution: { width: 640, height: 360 }, frame_rate: { numerator: 30, denominator: 1 } },
+    assets: [], timeline: { tracks: [] },
+  }
+  const state: TimelineState = { timeline: project.timeline, revision: 4, can_undo: true, can_redo: false }
+  const onEdited = vi.fn()
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(Response.json({ ...state, revision: 5 }))
+  vi.stubGlobal("fetch", fetch)
+  render(<AudioEditor project={project} state={state} time={0} mode="eco" onEdited={onEdited} />)
+  fireEvent.click(screen.getByText("Source audio and dialogue presets"))
+  fireEvent.click(screen.getByRole("button", { name: "Apply dialogue preset" }))
+  await waitFor(() => expect(onEdited).toHaveBeenCalledWith({ ...state, revision: 5 }))
+  const [, options] = fetch.mock.calls.at(-1)!
+  expect(JSON.parse(String(options.body))).toMatchObject({
+    revision: 4,
+    edit: { operation: "source_settings", enhancement: { normalize: true, compress: true, denoise: true, speech_focus: true } },
+  })
+})

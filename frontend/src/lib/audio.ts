@@ -1,7 +1,7 @@
 import { request, type TimelineState } from "@/lib/projects"
 
 export type AudioRole = "dialogue" | "music" | "voiceover" | "effects"
-export type Enhancement = { normalize: boolean; compress: boolean; denoise: boolean }
+export type Enhancement = { normalize: boolean; compress: boolean; denoise: boolean; speech_focus?: boolean }
 export type AudioClip = {
   id: string
   asset_id: string | null

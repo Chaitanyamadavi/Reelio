@@ -10,7 +10,7 @@ const emptyEnhancement = { normalize: false, compress: false, denoise: false }
 const defaultDucking = { threshold_db: -28, intensity: 6, attack_ms: 20, release_ms: 250 }
 
 function settings(form: FormData): Enhancement {
-  return { normalize: form.has("normalize"), compress: form.has("compress"), denoise: form.has("denoise") }
+  return { normalize: form.has("normalize"), compress: form.has("compress"), denoise: form.has("denoise"), speech_focus: form.has("speechFocus") }
 }
 
 function checkboxes(value: Enhancement) {
@@ -18,6 +18,7 @@ function checkboxes(value: Enhancement) {
     <label><input type="checkbox" name="normalize" defaultChecked={value.normalize} /> Normalize loudness</label>
     <label><input type="checkbox" name="compress" defaultChecked={value.compress} /> Compress dynamics</label>
     <label><input type="checkbox" name="denoise" defaultChecked={value.denoise} /> Reduce background noise</label>
+    <label><input type="checkbox" name="speechFocus" defaultChecked={value.speech_focus} /> Filter low rumble and high hiss</label>
   </>
 }
 
@@ -198,8 +199,11 @@ export default function AudioEditor({ project, state, time, selectedClipId, sele
         <Button size="sm" variant="ghost" onClick={() => void analyze(video.asset_id)}>Load source waveform</Button>
         {waveform?.id === video.asset_id && <Waveform bins={waveform.bins} />}
       </>}
-      <Button size="sm" variant="secondary" disabled={!state.timeline.motion?.length && !state.timeline.transitions?.length}
-        onClick={() => void apply({ operation: "sound_design" })}>Sync effects to motion and cuts</Button>
+      <Button size="sm" variant="secondary"
+        disabled={!state.timeline.motion?.length && !state.timeline.transitions?.length && !state.timeline.scenes?.some(
+          (scene) => scene.start_us > 0 && scene.layers.some((layer) => layer.kind === "text" || layer.kind === "motion"),
+        )}
+        onClick={() => void apply({ operation: "sound_design", include_scenes: true })}>Sync effects to edits</Button>
       {track && <form key={track.id + state.revision} className="audio-form" onSubmit={form((fields) => ({
         operation: "track_settings", track_id: track.id,
         gain_db: Number(fields.get("gain")), mute: fields.has("mute"), solo: fields.has("solo"),
@@ -228,7 +232,7 @@ export default function AudioEditor({ project, state, time, selectedClipId, sele
           <Button size="sm" variant="secondary">Save source settings</Button>
           <Button size="sm" type="button" variant="outline" onClick={() => void apply({
             operation: "source_settings", gain_db: mix?.source_gain_db ?? 0, mute: mix?.source_mute ?? false,
-            solo: mix?.source_solo ?? false, enhancement: { normalize: true, compress: true, denoise: true },
+            solo: mix?.source_solo ?? false, enhancement: { normalize: true, compress: true, denoise: true, speech_focus: true },
           })}>Apply dialogue preset</Button>
         </form>
       </details>

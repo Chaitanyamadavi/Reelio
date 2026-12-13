@@ -33,6 +33,8 @@ def db_gain(db: float) -> float:
 
 def enhancements(settings: Enhancement) -> list[str]:
     filters = []
+    if settings.speech_focus:
+        filters.extend(("highpass=f=90", "lowpass=f=8200"))
     if settings.denoise:
         # afftdn's overlap-add introduces two 12.5 ms hops of delay.
         delay = RATE // 40
