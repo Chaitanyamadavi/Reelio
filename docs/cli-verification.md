@@ -4,6 +4,12 @@
 
 On Linux x64, a stopped Reelio 0.14.0 runtime upgraded to the bundled 0.15.0 runtime from a local npm tarball. The upgrade installed 32 locked Python packages from an existing cache. A running editor deferred the switch, and a deliberately damaged bundle opened the old runtime and reported the failed integrity check. The installed motion cache setting carried forward, and rollback survived a subsequent launch through the newer wrapper. The original project manifest matched by SHA-256 throughout.
 
+## Combined 0.15.0 review build
+
+The Linux x64 review build on 13 December 2026 included the 13 short-form previews and other bundled homepage media. Its local archive measured 8,478,980 bytes. The test installed the npm wrapper and 32 locked Python packages offline with a pre-populated cache. Chrome played each template, and the gallery had no horizontal overflow at 390 px. The browser test recorded no content policy violations.
+
+The editor imported a synthetic MP4 with a Unicode filename, rendered a 640 × 360 preview and exported a 1920 × 1080 video. FFmpeg decoded both files in full. Each was two seconds long with 60 H.264 frames at 30 fps and AAC audio. The test also checked media byte ranges, project integrity, and out-of-scope denial by the installed MCP bridge. No package was published.
+
 ## Phase 13 baseline with 0.13.0
 
 The npm tarball was installed from outside the repository on Ubuntu x64 with an AMD Ryzen 5 5600H and about 5.6 GiB of RAM visible to Linux. The isolated release home and test workspace used spaces and Unicode. The runtime used Node 22.23.4, CPython 3.12.3, uv 0.13.12, FFmpeg 6.1.1 and a preinstalled Chrome for Testing 153. The compatibility probe also exercised NVENC successfully on this host. The editor verification used Eco mode.
