@@ -7,6 +7,7 @@ import {
 } from "@/lib/clipping"
 import { assetUrl, exportStatus, exportVideoUrl, type ExportStatus, type Project } from "@/lib/projects"
 import { seconds, timestamp } from "@/lib/time"
+import { example } from "./landing-examples"
 
 const control = "w-full min-w-0 rounded-md border bg-background px-2 py-1.5 text-sm"
 const presets = [["podcast", "Podcast"], ["interview", "Interview"], ["gaming", "Gaming stream"], ["education", "Education"], ["product", "Product demo"]]
@@ -171,6 +172,13 @@ export default function ClippingWorkspace({ project, library, openProject }: {
   const recordings = project.assets.filter((asset) => asset.kind !== "image" && asset.duration_us)
   const analysisId = analysis?.id
   const acceptedStyle = styleOverride ?? styles.find(({id}) => id === styleId)?.style
+
+  function chooseStyle(identifier: string) {
+    setStyleId(identifier)
+    setStyleOverride(undefined)
+    const style = styles.find(({ id }) => id === identifier)?.style
+    if (style) setDuration(String(style.target_duration_us / 1_000_000))
+  }
 
   function report(failure: unknown) { setError(textOf(failure)) }
   async function act(task: () => Promise<void>) {
@@ -374,6 +382,21 @@ export default function ClippingWorkspace({ project, library, openProject }: {
           </div>
         </div>}
       </section>
+      {styles.some(({ id }) => example(id)) && <details className="clipping-card">
+        <summary>Short-form templates</summary>
+        <div className="short-form-examples">
+          {styles.map(({ id, style }) => {
+            const video = example(id)
+            return video && <article key={id}>
+              <h3>{style.name}</h3>
+              <video src={video.src} poster={video.poster} controls playsInline preload="none"
+                aria-label={style.name + " rendered example"} />
+              <Button type="button" size="sm" variant="outline" aria-pressed={styleId === id}
+                onClick={() => chooseStyle(id)} aria-label={"Use " + style.name}>Use template</Button>
+            </article>
+          })}
+        </div>
+      </details>}
       <Inputs project={project} message={setNotice} />
 
       {analysis && <>
@@ -413,11 +436,7 @@ export default function ClippingWorkspace({ project, library, openProject }: {
         <h3>Build editable shorts</h3>
         <form className="grid gap-2" onSubmit={create}>
           <div className="clipping-row">
-            <Field name="Editing style"><select className={control} value={styleId} onChange={(event) => {
-              setStyleId(event.target.value); setStyleOverride(undefined)
-              const next = styles.find((style) => style.id === event.target.value)
-              if (next) setDuration(String(next.style.target_duration_us / 1_000_000))
-            }}>
+            <Field name="Editing style"><select className={control} value={styleId} onChange={(event) => chooseStyle(event.target.value)}>
               {styles.map(({id, style}) => <option key={id} value={id}>{style.name}</option>)}
             </select></Field>
             <Field name="Platform preset"><select name="target" className={control}><option value="custom">Custom vertical</option>
@@ -433,7 +452,7 @@ export default function ClippingWorkspace({ project, library, openProject }: {
                 onChange={(event) => setStyleOverride({...acceptedStyle, name: event.target.value})}/></Field>
               <Field name="Pacing"><select className={control} value={acceptedStyle.cut} onChange={(event) => setStyleOverride({...acceptedStyle, cut: event.target.value})}>
                 <option value="off">Preserve source</option><option value="edges">Trim silence at edges</option>
-                <option value="pauses">Shorten longer pauses</option><option value="fillers">Pauses and isolated fillers</option>
+                <option value="pauses">Shorten longer pauses</option><option value="shots">Separate sampled shots</option><option value="fillers">Pauses and isolated fillers</option>
               </select></Field>
               <Field name="Framing"><select className={control} value={acceptedStyle.camera} onChange={(event) => setStyleOverride({...acceptedStyle, camera: event.target.value})}>
                 <option value="fit">Fit frame</option><option value="center">Centered crop</option><option value="face">Sampled face focus</option>
@@ -443,8 +462,8 @@ export default function ClippingWorkspace({ project, library, openProject }: {
               </select></Field>
             </div>
             <div className="clipping-row">
-              <Field name="Camera intensity"><input type="range" min="0" max="1" step=".05" value={acceptedStyle.camera_intensity} onChange={(event) => setStyleOverride({...acceptedStyle, camera_intensity: Number(event.target.value)})} /></Field>
-              <Field name="Motion intensity"><input type="range" min="0" max="1" step=".05" value={acceptedStyle.motion_intensity} onChange={(event) => setStyleOverride({...acceptedStyle, motion_intensity: Number(event.target.value)})} /></Field>
+              <Field name="Camera intensity"><input type="range" min="0" max="1" step="any" value={acceptedStyle.camera_intensity} onChange={(event) => setStyleOverride({...acceptedStyle, camera_intensity: Number(event.target.value)})} /></Field>
+              <Field name="Motion intensity"><input type="range" min="0" max="1" step="any" value={acceptedStyle.motion_intensity} onChange={(event) => setStyleOverride({...acceptedStyle, motion_intensity: Number(event.target.value)})} /></Field>
               <Field name="Caption height (%)"><input type="range" min="55" max="88" value={acceptedStyle.caption_y}
                 onChange={(event) => setStyleOverride({...acceptedStyle, caption_y: Number(event.target.value)})} /></Field>
               <Field name="Colour treatment"><select className={control} value={acceptedStyle.grade ?? ""} onChange={(event) => setStyleOverride({

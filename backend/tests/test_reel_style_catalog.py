@@ -1,9 +1,17 @@
 from typing import get_args
+from uuid import uuid4
 
 import pytest
 
-from reelio_clipping.models import Produce, Recommendation, Style, StyleName
-from reelio_clipping.production import STYLES, get_style
+from reelio_clipping.models import (
+    Candidate,
+    Produce,
+    Recommendation,
+    Signal,
+    Style,
+    StyleName,
+)
+from reelio_clipping.production import STYLES, cut_ranges, get_style
 
 
 @pytest.mark.parametrize("identifier", get_args(StyleName))
@@ -24,3 +32,32 @@ def test_reel_presets_have_distinct_treatments():
     assert STYLES["creator-process-reel"].transitions
     assert STYLES["micro-story-reel"].visual_preset == "cinematic-portrait"
     assert STYLES["recap-montage"].captions is None
+
+
+@pytest.mark.parametrize(
+    "identifier", ["creator-process-reel", "rapid-product-reel", "recap-montage"]
+)
+def test_sampled_shot_styles_keep_range_and_skip_short_segments(identifier):
+    style = STYLES[identifier]
+    candidate = Candidate(
+        asset_id=uuid4(),
+        start_us=200_000,
+        end_us=5_300_000,
+        score=1,
+        components={},
+        explanations=(),
+    )
+    signals = [
+        Signal(
+            start_us=index * 1_000_000,
+            end_us=(index + 1) * 1_000_000,
+            cuts=int(index in {0, 2, 4, 5}),
+        )
+        for index in range(6)
+    ]
+    assert cut_ranges(candidate, (), (), style, signals) == [
+        (200_000, 2_000_000),
+        (2_000_000, 4_000_000),
+        (4_000_000, 5_300_000),
+    ]
+    assert cut_ranges(candidate, (), (), style) == [(200_000, 5_300_000)]

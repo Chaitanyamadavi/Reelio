@@ -126,7 +126,7 @@ STYLES = {
         name="Creator Process Reel",
         target_duration_us=35_000_000,
         captions="minimal",
-        cut="off",
+        cut="shots",
         camera="fit",
         visual_preset="clean-product",
         opening=True,
@@ -139,7 +139,7 @@ STYLES = {
         target_duration_us=15_000_000,
         captions="bold",
         caption_y=70,
-        cut="off",
+        cut="shots",
         camera="fit",
         visual_preset="clean-product",
         sound_effects=True,
@@ -165,7 +165,7 @@ STYLES = {
         name="Recap Montage",
         target_duration_us=20_000_000,
         captions=None,
-        cut="off",
+        cut="shots",
         camera="fit",
         grade="high-contrast",
         transitions=True,
@@ -202,10 +202,23 @@ def _subtract(start, end, removals, minimum=400_000):
     return keep or [(start, end)]
 
 
-def cut_ranges(candidate, silence, cues, style):
+def cut_ranges(candidate, silence, cues, style, signals=()):
     start, end = candidate.start_us, candidate.end_us
     if style.cut == "off":
         return [(start, end)]
+    if style.cut == "shots":
+        boundaries = [start]
+        for signal in signals:
+            if len(boundaries) == 21:
+                break
+            if (
+                signal.cuts
+                and signal.start_us - boundaries[-1] >= 800_000
+                and end - signal.start_us >= 800_000
+            ):
+                boundaries.append(signal.start_us)
+        boundaries.append(end)
+        return list(zip(boundaries, boundaries[1:]))
     overlapping_cues = [(cue.cue.start_us, cue.cue.end_us) for cue in cues]
     for left, right in silence:
         if left <= start < right and right - start < 2_000_000:
@@ -409,7 +422,7 @@ def _audio(asset, ranges, placements, project, request, style, content_end):
         track = AudioTrack(
             name="Music",
             role="music",
-            gain_db=-24,
+            gain_db=-4 if style.cut == "shots" and not asset.has_audio else -24,
             clips=(
                 AudioClip(
                     asset_id=music.id,
@@ -466,7 +479,7 @@ def build_short(
     brand = request.brand or Brand()
     opening = 1_000_000 if style.opening else 0
     closing = 1_250_000 if style.closing else 0
-    ranges = cut_ranges(candidate, silence, cues, style)
+    ranges = cut_ranges(candidate, silence, cues, style, signals)
     if not ranges:
         raise InvalidEdit("There is no usable source in the selected range.")
     sizes = project.settings.resolution

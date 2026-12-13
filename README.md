@@ -1024,7 +1024,7 @@ for part in podcast education gameplay long30 long60 export-podcast export-educa
 done
 ```
 
-The generator stores editable projects, MP4s, thumbnails, representative frames and `verification.json` under the output directory. See [clipping architecture](docs/architecture.md#intelligent-clipping) for persisted state and source sharing.
+The generator stores editable projects, MP4s, thumbnails, representative frames and `verification.json` under the output directory. See [clipping architecture](docs/architecture.md#intelligent-clipping) for persisted state and source sharing. Play and select the [short-form templates](docs/short-form-examples.md) in Intelligent clipping.
 
 ### Phase 10 verification
 
