@@ -50,6 +50,7 @@ from reelio_render.ffmpeg import build_plan
 from reelio_render.segmentation import model_available
 
 from .analysis import FILLER, SIGNALS
+from .broll import place_broll
 from .models import Produce, Production, ProductionItem, Short, Style
 from .repository import Repository
 
@@ -496,6 +497,7 @@ def build_short(
     style,
     enabled_person,
     ranges=None,
+    broll=(),
 ) -> Timeline:
     recommendation = candidate.recommendation
     hook = request.hook or (recommendation.hook if recommendation else "")
@@ -587,6 +589,19 @@ def build_short(
                     else {"background": {"transparent": True}}
                 ),
             )
+        )
+    else:
+        scenes.extend(
+            Scene(
+                name=f"B-roll · {item.asset.filename[:90]}",
+                start_us=item.start_us,
+                duration_us=item.duration_us,
+                width=sizes.width,
+                height=sizes.height,
+                layers=(item.layer(item.start_us),),
+                background={"transparent": True},
+            )
+            for item in broll
         )
     if closing:
         scenes.append(
@@ -710,9 +725,15 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
             [
                 candidate.model_dump(mode="json", exclude={"selected"}),
                 request.model_dump(
-                    mode="json", exclude={"candidate_ids", "revision", "beat_sync"}
+                    mode="json",
+                    exclude={"candidate_ids", "revision", "beat_sync", "broll_ids"},
                 ),
                 *([{"beat_sync": 1}] if request.beat_sync else []),
+                *(
+                    [{"broll_ids": [str(item) for item in request.broll_ids]}]
+                    if request.broll_ids
+                    else []
+                ),
                 style.model_dump(mode="json"),
                 *([{"artwork_version": 2}] if asset.kind == "audio" else []),
             ],
@@ -728,6 +749,17 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
     assets = {item.id: item for item in project.assets}
     if not asset_ids.issubset(assets):
         raise InvalidEdit("A selected support asset does not exist in this project.")
+    if len(set(request.broll_ids)) != len(request.broll_ids):
+        raise InvalidEdit("Choose each B-roll asset once.")
+    if any(
+        identifier not in assets
+        or assets[identifier].kind not in {"image", "video"}
+        or (assets[identifier].kind == "video" and not assets[identifier].duration_us)
+        for identifier in request.broll_ids
+    ):
+        raise InvalidEdit(
+            "Choose imported B-roll images or video with a known duration."
+        )
     if request.image_id and assets[request.image_id].kind != "image":
         raise InvalidEdit("The supporting artwork must be an imported image.")
     with repo.connect() as db:
@@ -782,6 +814,20 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
                     )
                 if not matched:
                     warning = "No recurring beat was close enough to a shot join. Source pacing kept."
+    broll = ()
+    if request.broll_ids:
+        if ranges is None:
+            ranges = cut_ranges(candidate, silence, cues, style, signals)
+        broll = place_broll(
+            tuple(assets[item] for item in request.broll_ids if item != asset.id),
+            cues,
+            ranges,
+            1_000_000 if style.opening else 0,
+        )
+        asset_ids.update(item.asset.id for item in broll)
+        if not broll:
+            message = "No selected B-roll matched a usable transcript cue."
+            warning = f"{warning} {message}" if warning else message
     person = model_available()
 
     def build(child):
@@ -796,6 +842,7 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
             style,
             person,
             ranges,
+            broll,
         )
         build_plan(child.model_copy(update={"timeline": timeline}))
         return timeline
@@ -812,7 +859,7 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
         description=recommendation.description if recommendation else "",
         output=request.output,
     )
-    return short, matched, warning
+    return short, matched, warning, len(broll) if request.broll_ids else None
 
 
 def produce(store, repo: Repository, job: UUID, request: Produce) -> Production:
@@ -841,7 +888,7 @@ def produce(store, repo: Repository, job: UUID, request: Produce) -> Production:
         try:
             if asset is None:
                 raise InvalidEdit("Source media is missing.")
-            short, matched, warning = _one(
+            short, matched, warning, broll_count = _one(
                 store, repo, job, candidate, project, asset, request, settings, checks
             )
             with repo.connect(write=True) as db:
@@ -854,6 +901,7 @@ def produce(store, repo: Repository, job: UUID, request: Produce) -> Production:
                     candidate_id=identifier,
                     short=short,
                     beat_aligned_cuts=matched,
+                    broll_placements=broll_count,
                     warning=warning,
                 )
             )

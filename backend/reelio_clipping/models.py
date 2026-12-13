@@ -260,6 +260,7 @@ class Produce(SchemaV1):
     music_id: UUID | None = None
     beat_sync: bool = False
     image_id: UUID | None = None
+    broll_ids: Annotated[tuple[UUID, ...], Field(max_length=8)] = ()
     keywords: Annotated[tuple[Topic, ...], Field(max_length=20)] = ()
     title: Copy = ""
     hook: Copy = ""
@@ -282,6 +283,7 @@ class ProductionItem(SchemaV1):
     short: Short | None = None
     error: str | None = None
     beat_aligned_cuts: int | None = None
+    broll_placements: int | None = None
     warning: str | None = None
 
 

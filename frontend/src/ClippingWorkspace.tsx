@@ -307,12 +307,12 @@ export default function ClippingWorkspace({ project, library, openProject }: {
         revision = saved.revision
         setPage(await getPage())
       }
-      const result = await clippingSend<{items: {short: Short | null; error: string | null; warning?: string | null; beat_aligned_cuts?: number | null}[]}>(id, `/analyses/${analysisId}/shorts`, {
+      const result = await clippingSend<{items: {short: Short | null; error: string | null; warning?: string | null; beat_aligned_cuts?: number | null; broll_placements?: number | null}[]}>(id, `/analyses/${analysisId}/shorts`, {
         revision, candidate_ids: selected, style_id: styleId, style: styleOverride,
         output: {target: form.get("target"), width: Number(form.get("width")), fps: Number(form.get("fps")), thumbnail: form.has("thumbnail")},
         use_recommendation_style: form.has("agentStyle"), title: form.get("title") || "", closing: form.get("closing") || "",
         hook: form.get("hook") || "", music_id: form.get("music") || undefined, image_id: form.get("image") || undefined,
-        beat_sync: form.has("beatSync"),
+        beat_sync: form.has("beatSync"), broll_ids: form.getAll("broll"),
       })
       setShorts((current) => [...current.filter((old) => !result.items.some(({short}) => short?.project_id === old.project_id)),
         ...result.items.flatMap(({short}) => short ? [short] : [])])
@@ -321,8 +321,9 @@ export default function ClippingWorkspace({ project, library, openProject }: {
       if (failures.length) setError(failures.join(" "))
       const warnings = [...new Set(result.items.flatMap(({warning}) => warning ? [warning] : []))]
       const aligned = result.items.reduce((count, item) => count + (item.beat_aligned_cuts ?? 0), 0)
+      const inserted = result.items.reduce((count, item) => count + (item.broll_placements ?? 0), 0)
       setNotice([`Created ${result.items.filter(({short}) => short).length} editable short projects.`,
-        aligned > 0 && `Aligned ${aligned} cuts to music.`, ...warnings].filter(Boolean).join(" "))
+        aligned > 0 && `Aligned ${aligned} cuts to music.`, inserted > 0 && `Inserted ${inserted} B-roll shots.`, ...warnings].filter(Boolean).join(" "))
     })
   }
   function batchAction(path: string, project_id?: string) {
@@ -493,6 +494,14 @@ export default function ClippingWorkspace({ project, library, openProject }: {
             <Field name="Supporting artwork"><select className={control} name="image"><option value="">No extra artwork</option>
               {project.assets.filter((asset) => asset.kind === "image").map((asset) => <option key={asset.id} value={asset.id}>{asset.filename}</option>)}</select></Field>
           </div>
+          {project.assets.some((asset) => asset.kind === "video" || asset.kind === "image") && <details>
+            <summary>Transcript-guided B-roll</summary>
+            <p>Choose up to eight images or videos with descriptive names.</p>
+            <div className="clipping-recordings">
+              {project.assets.filter((asset) => asset.kind === "image" || asset.kind === "video").map((asset) =>
+                <label key={asset.id}><input type="checkbox" name="broll" value={asset.id} /> {asset.filename}</label>)}
+            </div>
+          </details>}
           {acceptedStyle?.cut === "shots" && <label>
             <input type="checkbox" name="beatSync" /> Sync cuts to music for video without source audio
           </label>}
