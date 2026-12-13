@@ -1,4 +1,5 @@
 from collections import Counter
+from math import ceil
 from typing import Annotated, Literal
 from uuid import UUID, uuid4, uuid5
 
@@ -1326,10 +1327,27 @@ def recipe_plan(project, revision, brief, recipe, profile=None):
                 ]
                 cursor = timeline_end(project.timeline)
                 remaining = brief.duration_us
-                for asset in sources:
+                capacities = []
+                if profile and len(sources) > 1:
+                    capacities = [
+                        sum(
+                            end - start
+                            for start, end in _source_windows(
+                                asset, brief, asset.duration_us
+                            )
+                        )
+                        for asset in sources
+                    ]
+                later_capacity = sum(capacities)
+                for index, asset in enumerate(sources):
                     window = remaining
-                    if profile and len(sources) > 1:
-                        window = min(remaining, profile.average_shot_us)
+                    if capacities:
+                        later_capacity -= capacities[index]
+                        share = ceil(remaining / (len(sources) - index))
+                        needed_here = remaining - later_capacity
+                        window = min(
+                            remaining, max(profile.average_shot_us, share, needed_here)
+                        )
                     for start, end in _source_windows(
                         asset, brief, max(500_000, window)
                     ):

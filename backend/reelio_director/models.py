@@ -157,6 +157,7 @@ class ReferenceMetrics(SchemaV1):
     cuts: tuple[Timestamp, ...]
     shots_us: tuple[Timestamp, ...]
     average_shot_us: Timestamp
+    median_shot_us: Timestamp | None = None
     cuts_per_minute: float
     movement: Unit
     camera_shift: Unit | None = None
