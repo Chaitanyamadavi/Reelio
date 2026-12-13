@@ -32,9 +32,12 @@ it("takes a source recording through ranking, selection and editable short gener
     const body = options?.body ? JSON.parse(String(options.body)) : null
     if (url.endsWith("/analyses") && body) return Response.json(completed)
     if (url.endsWith("/analyses") || url.endsWith("/batches") || url.includes("/shorts?")) return Response.json({items: [], next_offset: null})
-    if (url.endsWith("/styles")) return Response.json([])
+    if (url.endsWith("/styles")) return Response.json([
+      {id: "kinetic-caption-reel", style: {name: "Kinetic Caption Reel", target_duration_us: 25_000_000, camera_intensity: .28, motion_intensity: .48, caption_y: 72, cut: "pauses", captions: "karaoke", camera: "face"}},
+    ])
     if (url.endsWith("/generate")) {
       expect(body.revision).toBe(0)
+      expect(body.duration_us).toBe(25_000_000)
       revision = 1
     }
     if (url.endsWith("/select")) {
@@ -43,6 +46,7 @@ it("takes a source recording through ranking, selection and editable short gener
     }
     if (url.endsWith("/shorts")) {
       expect(body.revision).toBe(2)
+      expect(body.style_id).toBe("kinetic-caption-reel")
       expect(body.candidate_ids).toEqual(["candidate"])
       expect(body.output).toMatchObject({width: 1080, fps: 30})
       return Response.json({items: [{short: {project_id: "new-short", candidate_id: "candidate", revision: 1, name: "New short"}, error: null}]})
@@ -53,6 +57,9 @@ it("takes a source recording through ranking, selection and editable short gener
   const open = vi.fn()
   render(<ClippingWorkspace project={project} library={<span>Media library</span>} openProject={open} />)
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4))
+  fireEvent.click(await screen.findByText("Short-form templates"))
+  expect(screen.getByLabelText("Kinetic Caption Reel rendered example").getAttribute("src")).toContain("kinetic-caption-reel")
+  fireEvent.click(screen.getByRole("button", {name: "Use Kinetic Caption Reel"}))
   fireEvent.click(screen.getByRole("button", {name: "Start analysis"}))
   fireEvent.click(await screen.findByRole("button", {name: "Rank candidates"}))
   expect(await screen.findByText("Opens with a question.")).toBeTruthy()
