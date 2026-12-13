@@ -307,18 +307,22 @@ export default function ClippingWorkspace({ project, library, openProject }: {
         revision = saved.revision
         setPage(await getPage())
       }
-      const result = await clippingSend<{items: {short: Short | null; error: string | null}[]}>(id, `/analyses/${analysisId}/shorts`, {
+      const result = await clippingSend<{items: {short: Short | null; error: string | null; warning?: string | null; beat_aligned_cuts?: number | null}[]}>(id, `/analyses/${analysisId}/shorts`, {
         revision, candidate_ids: selected, style_id: styleId, style: styleOverride,
         output: {target: form.get("target"), width: Number(form.get("width")), fps: Number(form.get("fps")), thumbnail: form.has("thumbnail")},
         use_recommendation_style: form.has("agentStyle"), title: form.get("title") || "", closing: form.get("closing") || "",
         hook: form.get("hook") || "", music_id: form.get("music") || undefined, image_id: form.get("image") || undefined,
+        beat_sync: form.has("beatSync"),
       })
       setShorts((current) => [...current.filter((old) => !result.items.some(({short}) => short?.project_id === old.project_id)),
         ...result.items.flatMap(({short}) => short ? [short] : [])])
       setExportIds(result.items.flatMap(({short}) => short ? [short.project_id] : []))
       const failures = result.items.flatMap(({error}) => error ? [error] : [])
       if (failures.length) setError(failures.join(" "))
-      setNotice(`Created ${result.items.filter(({short}) => short).length} editable short projects.`)
+      const warnings = [...new Set(result.items.flatMap(({warning}) => warning ? [warning] : []))]
+      const aligned = result.items.reduce((count, item) => count + (item.beat_aligned_cuts ?? 0), 0)
+      setNotice([`Created ${result.items.filter(({short}) => short).length} editable short projects.`,
+        aligned > 0 && `Aligned ${aligned} cuts to music.`, ...warnings].filter(Boolean).join(" "))
     })
   }
   function batchAction(path: string, project_id?: string) {
@@ -489,6 +493,9 @@ export default function ClippingWorkspace({ project, library, openProject }: {
             <Field name="Supporting artwork"><select className={control} name="image"><option value="">No extra artwork</option>
               {project.assets.filter((asset) => asset.kind === "image").map((asset) => <option key={asset.id} value={asset.id}>{asset.filename}</option>)}</select></Field>
           </div>
+          {acceptedStyle?.cut === "shots" && <label>
+            <input type="checkbox" name="beatSync" /> Sync cuts to music for video without source audio
+          </label>}
           <details><summary>Editorial and export options</summary><div className="clipping-row">
             <Field name="Short title"><input name="title" className={control} maxLength={180} /></Field>
             <Field name="Closing text"><input name="closing" className={control} maxLength={180} /></Field>
