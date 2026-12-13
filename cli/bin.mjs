@@ -4,7 +4,7 @@ import { lstat, mkdtemp, open, readFile, readdir, rm, unlink, writeFile } from "
 import { createInterface } from "node:readline/promises"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { active, atomic, file, installed, installationId, json, locked, paths, run, uuid } from "./common.mjs"
+import { active, atomic, executable, file, installed, installationId, json, locked, paths, run, uuid } from "./common.mjs"
 import { backendEnv, bundledUpgrade, compareVersions, inspect, install, npmOptions, npmPath, pythonPath, supportedNode, verifyPackage } from "./runtime.mjs"
 import { backendHealthy, browser, service, start, stop } from "./supervisor.mjs"
 import { mcp } from "./mcp.mjs"
@@ -239,7 +239,9 @@ async function main(argv) {
       show({ name, launcher: version, installed: runtime?.version ?? null, components }, options)
     } else if (command === "doctor") {
       const report = await inspect(p, options, runtime?.tools)
-      show({ ...report, installed: runtime?.version ?? null, home: p.root }, options)
+      const [codex, claude] = await Promise.all([executable(["codex"]), executable(["claude"])])
+      show({ ...report, agentClients: { codex: Boolean(codex), claude: Boolean(claude) },
+        installed: runtime?.version ?? null, home: p.root }, options)
       if (report.problems.length) process.exitCode = 1
     } else {
       const running = await service(p)
