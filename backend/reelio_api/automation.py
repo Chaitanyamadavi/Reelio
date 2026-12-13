@@ -244,6 +244,37 @@ def _plan(snapshot, saved, brief, direction, style, videos, transcript_ids):
     )
 
 
+def _sample_windows(duration_us):
+    """Share eight seconds across separate intervals for longer recordings."""
+    if not duration_us or duration_us < 16_000_000:
+        return ((0, 8_000_000),)
+    # The agent's shot schema limits source positions to one hour.
+    end = min(duration_us, 3_600_000_000)
+    return (
+        (0, 4_000_000),
+        (end // 2 - 1_000_000, 2_000_000),
+        (end - 2_000_000, 2_000_000),
+    )
+
+
+def _sample_traits(start_us, metrics):
+    return {
+        "start_seconds": round(start_us / 1e6, 3),
+        "sampled_seconds": round(metrics.sampled_us / 1e6, 3),
+        "cut_times": [round(cut / 1e6, 3) for cut in metrics.cuts[:12]],
+        "average_shot_seconds": round(metrics.average_shot_us / 1e6, 3),
+        "movement": round(metrics.movement, 2),
+        "silence_fraction": metrics.silence,
+        "audio_activity": metrics.audio_activity,
+        "beat_candidates": metrics.sampled_beat_candidates,
+        "cuts_near_beats": metrics.beat_cut_matches,
+        "colours": list(metrics.colours[:5]),
+        "contrast": round(metrics.contrast, 3),
+        "saturation": round(metrics.saturation, 3),
+        "aspect": metrics.aspect,
+    }
+
+
 class Automation:
     def __init__(self):
         self.lock = Lock()
@@ -378,35 +409,30 @@ class Automation:
                 raise
             return job
 
-    def _measure(self, projects, project, identifier, cancelled):
-        result = director.analyze(
-            projects,
-            project,
-            ReferenceRequest(asset_id=identifier, sample_us=8_000_000),
-            cancelled=cancelled,
-        )
+    def _measure(self, projects, project, asset, cancelled):
         deadline = monotonic() + 25
-        while result.status in {"queued", "running"}:
-            if cancelled.wait(0.15):
+        samples = []
+        for start_us, sample_us in _sample_windows(asset.duration_us):
+            if cancelled.is_set():
                 raise agent.AgentCancelled()
-            if monotonic() > deadline:
-                cancelled.set()
-                raise agent.AgentError(
-                    "Footage analysis took too long. Try a shorter source or reference."
-                )
-            result = director.reference(projects, project, result.id)
-        metrics = result.metrics
-        if not metrics:
-            return None
-        return {
-            "sampled_seconds": round(metrics.sampled_us / 1e6, 2),
-            "cut_times": [round(cut / 1e6, 2) for cut in metrics.cuts[:12]],
-            "average_shot_seconds": round(metrics.average_shot_us / 1e6, 2),
-            "movement": round(metrics.movement, 2),
-            "silence_fraction": metrics.silence,
-            "colours": list(metrics.colours[:5]),
-            "aspect": metrics.aspect,
-        }
+            request = ReferenceRequest(
+                asset_id=asset.id, start_us=start_us, sample_us=sample_us
+            )
+            result = director.analyze(projects, project, request, cancelled=cancelled)
+            while result.status in {"queued", "running"}:
+                if cancelled.wait(0.15):
+                    raise agent.AgentCancelled()
+                if monotonic() > deadline:
+                    cancelled.set()
+                    raise agent.AgentError(
+                        "Footage analysis took too long. Try a shorter source or reference."
+                    )
+                result = director.reference(projects, project, result.id)
+            if cancelled.is_set():
+                raise agent.AgentCancelled()
+            if result.metrics:
+                samples.append(_sample_traits(start_us, result.metrics))
+        return samples
 
     def _captions(self, projects, project, sources, cancelled):
         if (
@@ -467,13 +493,14 @@ class Automation:
             }
             self._update(key, stage="Analyzing footage locally")
             for i, item in enumerate(videos[:3]):
-                traits = self._measure(projects, project, item.id, cancelled)
+                traits = self._measure(projects, project, item, cancelled)
                 if traits:
-                    context["sources"][i]["sample"] = traits
+                    context["sources"][i]["samples"] = traits
+            assets = {item.id: item for item in snapshot.project.assets}
             for identifier in brief.references:
-                traits = self._measure(projects, project, identifier, cancelled)
+                traits = self._measure(projects, project, assets[identifier], cancelled)
                 if traits:
-                    context["reference_traits"].append(traits)
+                    context["reference_traits"].append({"samples": traits})
             self._update(key, stage="Your agent is planning the edit")
             direction = agent.propose(body.provider, context, cancelled)
             style = direction.style if body.style == "custom" else body.style

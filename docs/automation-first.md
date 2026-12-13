@@ -21,3 +21,9 @@ The gallery uses Reelio’s original outputs and short excerpts from its license
 ## Verification
 
 The local npm package was installed outside the checkout on Ubuntu x64. The launcher opened the homepage, and its project option produced a working deep link. In the browser, authenticated Codex used an imported Earth clip and a local reference to propose two versions. The first plan paused at edit approval with revision zero. The workflow rendered a preview, applied the natural-language refinement, and waited for a separate export approval. The measured output contained 60 H.264 frames at 30 fps, 1920 × 1080 pixels, two seconds of video, and an AAC stream. Cancelling a third request during planning kept revision two and its export. Screenshots were captured with Chromium at desktop and mobile viewport sizes. Claude Code was unavailable on the verification host.
+
+## Source and reference sampling
+
+The browser planner measures up to three sources and two references. For videos shorter than 16 seconds it analyzes up to eight seconds from the beginning. Longer recordings use four seconds at the opening, two around the midpoint, and two at the end. The agent can select shots in the first hour, so longer recordings use that hour for sampling. The eight-second budget applies separately to each video.
+
+Each interval has its own source-relative start and absolute cut times in seconds. Gaps between samples contribute no cuts. The local analyzer compares all three color channels. The planner can use contrast, saturation, movement, silence, audio activity, candidate beats and the number of nearby cuts to guide an edit. These measurements are estimates. The client receives no filenames or video frames from this analysis. Earlier cached reports remain available by ID. A new request measures the footage with the updated color comparison.

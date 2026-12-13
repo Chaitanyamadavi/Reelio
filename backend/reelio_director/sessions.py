@@ -1196,7 +1196,7 @@ class Director:
         if transcript and transcript.asset_id != asset.id:
             raise InvalidEdit("The transcript must belong to the reference recording.")
         metadata = path.stat()
-        data = f"reelio-reference-v1:{project}:{metadata.st_size}:{metadata.st_mtime_ns}:{request.model_dump_json()}"
+        data = f"reelio-reference-v2:{project}:{metadata.st_size}:{metadata.st_mtime_ns}:{request.model_dump_json()}"
         if transcript:
             data += hashlib.sha256(transcript.model_dump_json().encode()).hexdigest()
         identifier = uuid5(NAMESPACE_URL, data)

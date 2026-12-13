@@ -148,10 +148,13 @@ def _picture(path, work, request, duration, ffmpeg, width, height, control):
                 chroma += (high - min(red, green, blue)) / max(1, high)
                 palette[(red // 32, green // 32, blue // 32)] += 1
             saturations.append(chroma / max(1, len(sample[0])))
+            # Reuse the palette sample across all three channels. A stride
+            # of three bytes in rgb24 would compare only the red channel.
+            picture = b"".join(sample)
             if prev is not None:
                 difference = sum(
-                    abs(a - b) for a, b in zip(prev, frame[::3], strict=True)
-                ) / (width * height * 255)
+                    abs(a - b) for a, b in zip(prev, picture, strict=True)
+                ) / (len(picture) * 255)
                 time_us = request.start_us + round(count * 1_000_000 / fps)
                 if difference >= 0.29:
                     cuts.append(time_us)
@@ -168,7 +171,7 @@ def _picture(path, work, request, duration, ffmpeg, width, height, control):
                 prev_gray = np.frombuffer(frame, dtype=np.uint8).reshape(
                     height, width, 3
                 )
-            prev = frame[::3]
+            prev = picture
             count += 1
     if not count:
         raise RenderFailed("The reference contains no decodable sample frames.")
