@@ -15,10 +15,10 @@ Use packages from your OS or the vendor. Reelio does not download Python, uv, FF
 
 ## Install a local tarball
 
-From a source checkout, maintainers can run `npm ci` and `npm run pack:cli`. The default output is `artifacts/cli-distribution/reelio-0.14.0.tgz`. The pack command takes an optional output directory and supports `REELIO_PACKAGE_NAME=@your-scope/reelio` and `REELIO_PACKAGE_VERSION=0.14.0`. The executable is always `reelio`. Obtain the tarball and its trusted checksum from your distributor.
+From a source checkout, maintainers can run `npm ci` and `npm run pack:cli`. The default output is `artifacts/cli-distribution/reelio-0.15.0.tgz`. The pack command takes an optional output directory and supports `REELIO_PACKAGE_NAME=@your-scope/reelio` and `REELIO_PACKAGE_VERSION=0.15.0`. The executable is always `reelio`. Obtain the tarball and its trusted checksum from your distributor.
 
 ```sh
-npm install --global --ignore-scripts ./reelio-0.14.0.tgz
+npm install --global --ignore-scripts ./reelio-0.15.0.tgz
 reelio doctor
 reelio setup --approve-downloads
 reelio
@@ -27,7 +27,7 @@ reelio
 Without a global installation:
 
 ```sh
-npm exec --ignore-scripts --package ./reelio-0.14.0.tgz -- reelio
+npm exec --ignore-scripts --package ./reelio-0.15.0.tgz -- reelio
 ```
 
 For a future published package, the proposed short form is `npx reelio`. Use `npx --package @your-scope/reelio reelio` for a scoped name. Use either registry form only after confirming the publisher and package. Reelio has not published or claimed these names.
