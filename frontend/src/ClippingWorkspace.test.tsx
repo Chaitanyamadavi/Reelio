@@ -26,18 +26,22 @@ const candidate: Candidate = {
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-it("takes a source recording through ranking, selection and editable short generation", async () => {
+it.each([
+  {id: "kinetic-caption-reel", name: "Kinetic Caption Reel", cut: "pauses", duration: 25, beat: false},
+  {id: "recap-montage", name: "Recap Montage", cut: "shots", duration: 20, beat: true},
+])("generates editable shorts with $name", async (style) => {
   let revision = 0
   const fetch = vi.fn(async (url: string, options?: RequestInit) => {
     const body = options?.body ? JSON.parse(String(options.body)) : null
     if (url.endsWith("/analyses") && body) return Response.json(completed)
     if (url.endsWith("/analyses") || url.endsWith("/batches") || url.includes("/shorts?")) return Response.json({items: [], next_offset: null})
     if (url.endsWith("/styles")) return Response.json([
-      {id: "kinetic-caption-reel", style: {name: "Kinetic Caption Reel", target_duration_us: 25_000_000, camera_intensity: .28, motion_intensity: .48, caption_y: 72, cut: "pauses", captions: "karaoke", camera: "face"}},
+      {id: style.id, style: {name: style.name, target_duration_us: style.duration * 1_000_000,
+        camera_intensity: .28, motion_intensity: .48, caption_y: 72, cut: style.cut, captions: "karaoke", camera: "face"}},
     ])
     if (url.endsWith("/generate")) {
       expect(body.revision).toBe(0)
-      expect(body.duration_us).toBe(25_000_000)
+      expect(body.duration_us).toBe(style.duration * 1_000_000)
       revision = 1
     }
     if (url.endsWith("/select")) {
@@ -46,25 +50,36 @@ it("takes a source recording through ranking, selection and editable short gener
     }
     if (url.endsWith("/shorts")) {
       expect(body.revision).toBe(2)
-      expect(body.style_id).toBe("kinetic-caption-reel")
+      expect(body.style_id).toBe(style.id)
+      expect(body.beat_sync).toBe(style.beat)
+      expect(body.music_id).toBe(style.beat ? "music" : undefined)
       expect(body.candidate_ids).toEqual(["candidate"])
       expect(body.output).toMatchObject({width: 1080, fps: 30})
-      return Response.json({items: [{short: {project_id: "new-short", candidate_id: "candidate", revision: 1, name: "New short"}, error: null}]})
+      return Response.json({items: [{short: {project_id: "new-short", candidate_id: "candidate", revision: 1, name: "New short"}, error: null, beat_aligned_cuts: style.beat ? 3 : null}]})
     }
     return Response.json({revision, items: revision ? [{...candidate, selected: revision === 2}] : [], next_offset: null})
   })
   vi.stubGlobal("fetch", fetch)
   const open = vi.fn()
-  render(<ClippingWorkspace project={project} library={<span>Media library</span>} openProject={open} />)
+  const withMusic = {...project, assets: [...project.assets, {
+    id: "music", filename: "Beat.wav", kind: "audio" as const, duration_us: 20_000_000, has_audio: true,
+    resolution: null, frame_rate: null, video_codec: null, audio_codec: "pcm_s16le",
+  }]}
+  render(<ClippingWorkspace project={withMusic} library={<span>Media library</span>} openProject={open} />)
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4))
   fireEvent.click(await screen.findByText("Short-form templates"))
-  expect(screen.getByLabelText("Kinetic Caption Reel rendered example").getAttribute("src")).toContain("kinetic-caption-reel")
-  fireEvent.click(screen.getByRole("button", {name: "Use Kinetic Caption Reel"}))
+  expect(screen.getByLabelText(style.name + " rendered example").getAttribute("src")).toContain(style.id)
+  fireEvent.click(screen.getByRole("button", {name: "Use " + style.name}))
   fireEvent.click(screen.getByRole("button", {name: "Start analysis"}))
   fireEvent.click(await screen.findByRole("button", {name: "Rank candidates"}))
   expect(await screen.findByText("Opens with a question.")).toBeTruthy()
   fireEvent.click(screen.getByRole("checkbox", {name: "Include short"}))
+  if (style.beat) {
+    fireEvent.change(screen.getByRole("combobox", {name: "Music"}), {target: {value: "music"}})
+    fireEvent.click(screen.getByRole("checkbox", {name: /Sync cuts to music/}))
+  }
   fireEvent.click(screen.getByRole("button", {name: "Generate 1 shorts"}))
   fireEvent.click(await screen.findByRole("button", {name: "Open editor"}))
   expect(open).toHaveBeenCalledWith("new-short")
+  if (style.beat) expect(screen.getByText(/Aligned 3 cuts to music/)).toBeTruthy()
 })
