@@ -25,6 +25,14 @@ from reelio_core.store import ProjectStore
 from reelio_render.jobs import ExportJobs
 
 EXAMPLES = {
+    "clean-podcast": "One sheet of paper",
+    "dynamic-podcast": "What changes the light?",
+    "gaming-highlights": "The final fold",
+    "educational-short": "How a fold shapes light",
+    "interview-highlights": "Designing with paper",
+    "cinematic-story": "From paper to light",
+    "minimal-talking-head": "Fold study",
+    "product-highlights": "Meet the Fold Lamp",
     "kinetic-caption-reel": "The fold changes everything",
     "creator-process-reel": "Making a paper lamp",
     "rapid-product-reel": "The Fold Lamp",
@@ -52,6 +60,14 @@ SHOTS = (
     ("THE LAMP", "The fold becomes the lamp.", "162B43", "274166", "F7E1A6", 104),
 )
 POSTER_SEEK = {
+    "clean-podcast": "1.4",
+    "dynamic-podcast": "4",
+    "gaming-highlights": "7",
+    "educational-short": "0.65",
+    "interview-highlights": "4.8",
+    "cinematic-story": "8.4",
+    "minimal-talking-head": "6.5",
+    "product-highlights": "10.6",
     "kinetic-caption-reel": "2.2",
     "creator-process-reel": "5",
     "rapid-product-reel": "8",
@@ -217,6 +233,9 @@ def build(destination, selected):
                         style_id=key,
                         hook="" if recap else hook,
                         title=hook,
+                        keywords=("paper", "fold", "light", "glow")
+                        if key == "dynamic-podcast"
+                        else (),
                         closing="Fold / Form Study",
                         music_id=track.id if recap else None,
                         output=Output(width=288, fps=24, target="instagram-reels"),

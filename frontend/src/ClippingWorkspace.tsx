@@ -7,7 +7,7 @@ import {
 } from "@/lib/clipping"
 import { assetUrl, exportStatus, exportVideoUrl, type ExportStatus, type Project } from "@/lib/projects"
 import { seconds, timestamp } from "@/lib/time"
-import { example } from "./landing-examples"
+import TemplateGallery from "./TemplateGallery"
 
 const control = "w-full min-w-0 rounded-md border bg-background px-2 py-1.5 text-sm"
 const presets = [["podcast", "Podcast"], ["interview", "Interview"], ["gaming", "Gaming stream"], ["education", "Education"], ["product", "Product demo"]]
@@ -382,21 +382,7 @@ export default function ClippingWorkspace({ project, library, openProject }: {
           </div>
         </div>}
       </section>
-      {styles.some(({ id }) => example(id)) && <details className="clipping-card">
-        <summary>Short-form templates</summary>
-        <div className="short-form-examples">
-          {styles.map(({ id, style }) => {
-            const video = example(id)
-            return video && <article key={id}>
-              <h3>{style.name}</h3>
-              <video src={video.src} poster={video.poster} controls playsInline preload="none"
-                aria-label={style.name + " rendered example"} />
-              <Button type="button" size="sm" variant="outline" aria-pressed={styleId === id}
-                onClick={() => chooseStyle(id)} aria-label={"Use " + style.name}>Use template</Button>
-            </article>
-          })}
-        </div>
-      </details>}
+      <TemplateGallery styles={styles} selected={styleId} onSelect={chooseStyle} />
       <Inputs project={project} message={setNotice} />
 
       {analysis && <>

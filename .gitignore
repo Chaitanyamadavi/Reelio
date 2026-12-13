@@ -87,6 +87,16 @@ temp/
 .DS_Store
 Thumbs.db
 
+# Local template gallery
+!/frontend/src/assets/clean-podcast.mp4
+!/frontend/src/assets/dynamic-podcast.mp4
+!/frontend/src/assets/gaming-highlights.mp4
+!/frontend/src/assets/educational-short.mp4
+!/frontend/src/assets/interview-highlights.mp4
+!/frontend/src/assets/cinematic-story.mp4
+!/frontend/src/assets/minimal-talking-head.mp4
+!/frontend/src/assets/product-highlights.mp4
+
 # Synthetic Reelio demo bundled with the landing page
 !/frontend/src/assets/reelio-demo.mp4
 !/frontend/src/assets/cinematic-intro.mp4
