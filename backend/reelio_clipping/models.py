@@ -258,6 +258,7 @@ class Produce(SchemaV1):
     output: Output = Field(default_factory=Output)
     brand: Brand | None = None
     music_id: UUID | None = None
+    beat_sync: bool = False
     image_id: UUID | None = None
     keywords: Annotated[tuple[Topic, ...], Field(max_length=20)] = ()
     title: Copy = ""
@@ -280,6 +281,8 @@ class ProductionItem(SchemaV1):
     candidate_id: UUID
     short: Short | None = None
     error: str | None = None
+    beat_aligned_cuts: int | None = None
+    warning: str | None = None
 
 
 class Production(SchemaV1):

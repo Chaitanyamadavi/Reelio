@@ -11,7 +11,7 @@ from reelio_clipping.models import (
     Style,
     StyleName,
 )
-from reelio_clipping.production import STYLES, cut_ranges, get_style
+from reelio_clipping.production import STYLES, align_shot_cuts, cut_ranges, get_style
 
 
 @pytest.mark.parametrize("identifier", get_args(StyleName))
@@ -61,3 +61,20 @@ def test_sampled_shot_styles_keep_range_and_skip_short_segments(identifier):
         (4_000_000, 5_300_000),
     ]
     assert cut_ranges(candidate, (), (), style) == [(200_000, 5_300_000)]
+
+
+def test_beat_alignment_keeps_shot_starts_and_targets_the_music_clock():
+    ranges = [(1_000_000, 4_000_000), (4_000_000, 7_000_000), (7_000_000, 10_000_000)]
+    beats = list(range(1_250_000, 9_000_000, 500_000))
+    aligned, matches = align_shot_cuts(ranges, beats, opening=1_000_000)
+
+    assert aligned == [(1_000_000, 3_750_000), ranges[1], ranges[2]]
+    assert matches == 2
+    assert align_shot_cuts(
+        ranges, [600_000, 2_000_000, 5_500_000], opening=1_000_000
+    ) == (ranges, 0)
+
+
+def test_beat_alignment_keeps_the_minimum_shot_length():
+    ranges = [(0, 850_000), (850_000, 2_000_000)]
+    assert align_shot_cuts(ranges, [750_000], opening=0) == (ranges, 0)
