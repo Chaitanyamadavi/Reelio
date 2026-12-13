@@ -91,7 +91,7 @@ def probe(path, entries):
     )
 
 
-def fixture(work):
+def fixture(work, beat_sync):
     cues = []
     for index, (label, line, dark, light, ink, width) in enumerate(SHOTS):
         voice = work / f"voice-{index}.wav"
@@ -165,13 +165,18 @@ def fixture(work):
     music = work / "Fold percussion.wav"
     ffmpeg("-f", "concat", "-safe", "1", "-i", playlist, "-c", "copy", narrated)
     ffmpeg("-i", narrated, "-c:v", "copy", "-an", silent)
+    percussion = work / "percussion.wav"
     ffmpeg(
         "-f",
         "lavfi",
         "-i",
         "aevalsrc=0.55*sin(2*PI*74*t)*exp(-22*mod(t\\,0.5))+0.14*sin(2*PI*294*t)*exp(-12*mod(t\\,0.5)):s=48000:d=14",
-        music,
+        percussion,
     )
+    if beat_sync:
+        ffmpeg("-i", percussion, "-af", "adelay=290", music)
+    else:
+        percussion.rename(music)
     return narrated, silent, music, tuple(cues)
 
 
@@ -187,11 +192,11 @@ def wait(load):
     raise TimeoutError("Reelio did not finish the example")
 
 
-def build(destination, selected):
+def build(destination, selected, beat_sync):
     destination.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="reelio-short-demo-") as temporary:
         work = Path(temporary)
-        narrated, silent, music, cues = fixture(work)
+        narrated, silent, music, cues = fixture(work, beat_sync)
         store = ProjectStore(work / "projects")
         project = store.create("Fold Lamp", ProjectSettings())
         video, montage, track = store.import_generated(
@@ -238,6 +243,7 @@ def build(destination, selected):
                         else (),
                         closing="Fold / Form Study",
                         music_id=track.id if recap else None,
+                        beat_sync=beat_sync and recap,
                         output=Output(width=288, fps=24, target="instagram-reels"),
                     ),
                 ).items[0]
@@ -247,7 +253,8 @@ def build(destination, selected):
                 timeline = store.load(short.project_id).timeline
                 queued = exports.start(store, short.project_id, short.revision)
                 ready = wait(partial(exports.get, short.project_id, queued.id))
-                target = destination / f"{key}.mp4"
+                name = f"{key}-beat-sync" if beat_sync and recap else key
+                target = destination / f"{name}.mp4"
                 shutil.copyfile(
                     exports.output(store, short.project_id, ready.id), target
                 )
@@ -260,7 +267,7 @@ def build(destination, selected):
                     "1",
                     "-q:v",
                     "75",
-                    destination / f"{key}.webp",
+                    destination / f"{name}.webp",
                 )
                 report[key] = {
                     "file": probe(
@@ -268,6 +275,11 @@ def build(destination, selected):
                         "stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames:format=duration",
                     ),
                     "cuts": len(timeline.tracks[0].clips) - 1,
+                    "cut_times_us": [
+                        clip.timeline_start_us for clip in timeline.tracks[0].clips[1:]
+                    ],
+                    "beat_aligned_cuts": result.beat_aligned_cuts,
+                    "warning": result.warning,
                     "transitions": len(timeline.transitions),
                     "captions": len(timeline.text),
                 }
@@ -281,5 +293,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--style", choices=tuple(EXAMPLES), action="append")
+    parser.add_argument("--beat-sync", action="store_true")
     args = parser.parse_args()
-    build(args.destination, args.style or EXAMPLES)
+    build(
+        args.destination,
+        args.style or (("recap-montage",) if args.beat_sync else EXAMPLES),
+        args.beat_sync,
+    )
