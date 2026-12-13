@@ -1,4 +1,6 @@
 import json
+import os
+from bisect import bisect_right
 from textwrap import shorten
 from uuid import UUID, uuid5
 
@@ -32,6 +34,7 @@ from reelio_core.motion import make_preset
 from reelio_core.motion_models import MotionProperties, Transform, Transition
 from reelio_core.scene import make_scene
 from reelio_core.scene_models import Brand, Layer, Scene, TemplateOptions
+from reelio_core.store import media_fingerprint
 from reelio_core.typography import caption_style, resolve_text
 from reelio_core.visual import VISUAL_PRESETS, color_preset
 from reelio_core.visual_models import (
@@ -42,6 +45,7 @@ from reelio_core.visual_models import (
     VisualMask,
     VisualSettings,
 )
+from reelio_render.analysis import analyze
 from reelio_render.ffmpeg import build_plan
 from reelio_render.segmentation import model_available
 
@@ -255,6 +259,24 @@ def cut_ranges(candidate, silence, cues, style, signals=()):
                 ):
                     removals.append((word.start_us - 20_000, word.end_us + 20_000))
     return _subtract(start, end, sorted(removals)[:24])
+
+
+def align_shot_cuts(ranges, beats, opening):
+    """Trim shot tails so their joins fall on nearby music onsets."""
+    aligned = []
+    position = opening
+    matched = 0
+    for start, end in ranges[:-1]:
+        join = position + end - start
+        index = bisect_right(beats, join)
+        if index:
+            adjustment = join - beats[index - 1]
+            if adjustment <= 400_000 and end - start - adjustment >= 800_000:
+                end -= adjustment
+                matched += 1
+        aligned.append((start, end))
+        position += end - start
+    return [*aligned, ranges[-1]], matched
 
 
 def _caption_cues(cues, style, source_id):
@@ -473,13 +495,15 @@ def build_short(
     request,
     style,
     enabled_person,
+    ranges=None,
 ) -> Timeline:
     recommendation = candidate.recommendation
     hook = request.hook or (recommendation.hook if recommendation else "")
     brand = request.brand or Brand()
     opening = 1_000_000 if style.opening else 0
     closing = 1_250_000 if style.closing else 0
-    ranges = cut_ranges(candidate, silence, cues, style, signals)
+    if ranges is None:
+        ranges = cut_ranges(candidate, silence, cues, style, signals)
     if not ranges:
         raise InvalidEdit("There is no usable source in the selected range.")
     sizes = project.settings.resolution
@@ -685,7 +709,10 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
         json.dumps(
             [
                 candidate.model_dump(mode="json", exclude={"selected"}),
-                request.model_dump(mode="json", exclude={"candidate_ids", "revision"}),
+                request.model_dump(
+                    mode="json", exclude={"candidate_ids", "revision", "beat_sync"}
+                ),
+                *([{"beat_sync": 1}] if request.beat_sync else []),
                 style.model_dump(mode="json"),
                 *([{"artwork_version": 2}] if asset.kind == "audio" else []),
             ],
@@ -722,11 +749,53 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
         for item in SIGNALS.validate_json(row["signals"])
         if candidate.start_us <= item.start_us < candidate.end_us
     ]
+    ranges = None
+    matched = None
+    warning = None
+    if request.beat_sync:
+        matched = 0
+        if style.cut != "shots" or asset.kind != "video" or asset.has_audio:
+            warning = "Beat sync uses sampled shots from video without source audio."
+        elif request.music_id is None:
+            warning = "Choose background music to synchronize cuts."
+        else:
+            ranges = cut_ranges(candidate, silence, cues, style, signals)
+            music = assets[request.music_id]
+            if not music.has_audio or not music.duration_us:
+                raise InvalidEdit("Choose imported music with a known duration.")
+            if len(ranges) < 2:
+                warning = "No sampled shot joins were available for beat sync."
+            else:
+                path = store.media_path(project.id, music.id)
+                identity = media_fingerprint(path)
+                result = analyze(
+                    path,
+                    (identity[3], identity[2]),
+                    os.environ.get("REELIO_FFMPEG", "ffmpeg"),
+                )
+                checks = {**checks, music.id: identity}
+                if len(result.beats_us) >= 4:
+                    ranges, matched = align_shot_cuts(
+                        ranges,
+                        result.beats_us,
+                        1_000_000 if style.opening else 0,
+                    )
+                if not matched:
+                    warning = "No recurring beat was close enough to a shot join. Source pacing kept."
     person = model_available()
 
     def build(child):
         timeline = build_short(
-            child, asset, candidate, cues, silence, signals, request, style, person
+            child,
+            asset,
+            candidate,
+            cues,
+            silence,
+            signals,
+            request,
+            style,
+            person,
+            ranges,
         )
         build_plan(child.model_copy(update={"timeline": timeline}))
         return timeline
@@ -734,7 +803,7 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
     snapshot = store.create_short(
         project.id, identifier, name, settings, tuple(asset_ids), checks, build
     )
-    return Short(
+    short = Short(
         project_id=identifier,
         candidate_id=candidate.id,
         name=snapshot.project.name,
@@ -743,6 +812,7 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
         description=recommendation.description if recommendation else "",
         output=request.output,
     )
+    return short, matched, warning
 
 
 def produce(store, repo: Repository, job: UUID, request: Produce) -> Production:
@@ -771,15 +841,22 @@ def produce(store, repo: Repository, job: UUID, request: Produce) -> Production:
         try:
             if asset is None:
                 raise InvalidEdit("Source media is missing.")
-            item = _one(
+            short, matched, warning = _one(
                 store, repo, job, candidate, project, asset, request, settings, checks
             )
             with repo.connect(write=True) as db:
                 db.execute(
                     "INSERT OR REPLACE INTO shorts VALUES (?,?)",
-                    (str(item.project_id), item.model_dump_json()),
+                    (str(short.project_id), short.model_dump_json()),
                 )
-            results.append(ProductionItem(candidate_id=identifier, short=item))
+            results.append(
+                ProductionItem(
+                    candidate_id=identifier,
+                    short=short,
+                    beat_aligned_cuts=matched,
+                    warning=warning,
+                )
+            )
         except (ProjectError, ValidationError) as error:
             message = (
                 error.errors()[0]["msg"]
