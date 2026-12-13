@@ -1043,7 +1043,7 @@ Example local scores were 0.716 for the meeting-agenda clip, with strong timed-w
 
 ## Production hardening and recovery
 
-Reelio is verified as a local Linux workstation application. Review the [release-readiness report](docs/release-readiness.md), [prioritized audit](docs/production-audit.md) and [dependency and asset inventory](docs/dependency-inventory.md) before distributing it.
+Reelio is verified as a local Linux workstation application. Follow the [development roadmap](docs/development-roadmap.md) for upcoming milestones. Review the [release-readiness report](docs/release-readiness.md), [prioritized audit](docs/production-audit.md) and [dependency and asset inventory](docs/dependency-inventory.md) before distributing it.
 
 Use **Download diagnostics** from the connected editor to save a redacted dependency and resource summary. Check a project with `GET /api/projects/{id}/integrity`. A legacy asset may lack a recorded import identity. A missing or modified asset needs operator review before rendering. Preserve the project directory and restore backups with the backend stopped.
 

@@ -1,5 +1,9 @@
 # Phase 13 CLI verification
 
+## Automatic runtime upgrade
+
+On Linux x64, a stopped Reelio 0.14.0 runtime upgraded to the bundled 0.15.0 runtime from a local npm tarball. The upgrade installed 32 locked Python packages from an existing cache. A running editor deferred the switch, and a deliberately damaged bundle opened the old runtime and reported the failed integrity check. The installed motion cache setting carried forward, and rollback survived a subsequent launch through the newer wrapper. The original project manifest matched by SHA-256 throughout.
+
 The npm tarball was installed from outside the repository on Ubuntu x64 with an AMD Ryzen 5 5600H and about 5.6 GiB of RAM visible to Linux. The isolated release home and test workspace used spaces and Unicode. The runtime used Node 22.23.4, CPython 3.12.3, uv 0.13.12, FFmpeg 6.1.1 and a preinstalled Chrome for Testing 153. The compatibility probe also exercised NVENC successfully on this host. The editor verification used Eco mode.
 
 ## Clean installation and editing

@@ -78,6 +78,8 @@ Codex uses its official MCP CLI and a stable launcher in Reelio home. Claude Cod
 
 ## Update and uninstall
 
+Install a newer launcher from your trusted Reelio npm package or local tarball. The next `reelio` or `reelio start` detects the newer bundled release after the editor stops. Reelio verifies the bundle, builds a separate runtime with your existing settings, and switches only after it can read your project manifests. Automatic staging uses the local cache by default. If dependencies are missing, the existing runtime still opens and you can retry after stopping it with `reelio start --approve-downloads`. A rollback holds the selected runtime until you install a launcher newer than the version you rolled back from and the launcher you used to roll back. Use explicit setup or a trusted tarball to override that threshold.
+
 ```sh
 reelio stop
 reelio update
@@ -86,7 +88,7 @@ reelio update --rollback --yes
 reelio uninstall --yes
 ```
 
-An update stages a local tarball of the same package name, verifies its digest and package contents, builds a versioned runtime, and checks existing project manifests before switching the selected installation. Obtain the SHA-512 from an independent trusted channel. `update --check-registry` only looks up the configured npm name. It reports registry metadata without establishing publisher ownership. Install or update using the trusted local tarball path. Explicit updates and rollback require a stopped editor. Failed setup or update preserves the previous runtime, and retry builds a fresh generation.
+The explicit tarball update requires a stopped editor, a package with the installed name, and its SHA-512 from an independent trusted channel. `update --check-registry` reports metadata for the configured npm name. Rollback also requires a stopped editor.
 
 Uninstall removes the app runtimes and preserves projects, source media, runtime preferences, setup caches, models, exports and logs. Run `reelio cache clean --yes` separately to clear dependency archives. Remove optional MCP entries separately using the same home and workspace. If installed globally, remove the npm wrapper with `npm uninstall --global NAME` using the package name you installed.
 
