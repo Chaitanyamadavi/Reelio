@@ -19,3 +19,13 @@ To regenerate the examples, install the workspace dependencies and use FFmpeg wi
 ```sh
 PYTHONPATH="$PWD/backend" REELIO_NODE="$(command -v node)" uv run --directory backend --locked python ../scripts/render_short_form_examples.py ../frontend/src/assets
 ```
+
+## Beat-synchronized cuts
+
+For video without source audio, choose a style that separates sampled shots, add background music, and enable **Sync cuts to music**. Reelio trims the tails of eligible shots by up to 400 ms to land their joins on recurring onsets. It keeps each shot’s source start and at least 800 ms per shot. If the music has no usable recurring onsets, the short keeps its previous pacing and reports why. Codex and Claude Code can request the same behavior through the scoped clipping tools using `Produce.beat_sync`.
+
+The [beat-synced recap](demos/recap-montage-beat-sync.mp4) uses the original percussion delayed by 290 ms. Its three timeline joins moved from 3.000, 6.000, and 9.000 s to 2.780, 5.780, and 8.780 s. Local onset detection on the exported AAC found an onset at each join in 20 ms analysis windows. FFprobe measured 283 frames at 24 fps, 288 × 512, and a duration of 11.792 s. The encoded picture follows the output frame clock.
+
+```sh
+PYTHONPATH="$PWD/backend" REELIO_NODE="$(command -v node)" uv run --directory backend --locked python ../scripts/render_short_form_examples.py /tmp/reelio-beat-demo --beat-sync
+```
