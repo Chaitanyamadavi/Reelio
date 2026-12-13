@@ -294,6 +294,11 @@ input[type="range"] { accent-color: var(--primary); }
 .agent-edit .project-authorization, .edit-dialog .project-authorization { display: flex; align-items: flex-start; gap: .55rem; font-weight: 400; color: #5d5768; }
 .project-authorization input { flex: none; margin-top: .22rem; accent-color: var(--primary); }
 .review-step { display: grid; gap: .45rem; padding: .8rem; border: 1px solid #e0daf7; border-radius: .65rem; background: #f7f4ff; }
+.cut-review { display: grid; gap: .4rem; min-width: 0; font-size: .8rem; }
+.cut-review summary { cursor: pointer; font-weight: 600; }
+.cut-review ol { padding-left: 1.15rem; list-style: decimal; max-height: 12rem; overflow: auto; }
+.cut-review li { border-top: 1px solid #e0daf7; padding: .4rem 0; overflow-wrap: anywhere; }
+.cut-review li span { display: block; color: #5d5768; font-variant-numeric: tabular-nums; }
 .review-step button, .edit-brief > button { justify-self: start; }
 .brief-error { color: #a32739; }
 .download-result { display: inline-flex; align-items: center; gap: .4rem; color: #4e41bc; font-weight: 650; text-decoration: underline; }

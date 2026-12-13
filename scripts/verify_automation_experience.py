@@ -141,13 +141,18 @@ def verify(origin, chrome, output, footage=None, footage_start=105):
             page.get_by_role("button", name="Approve edit", exact=True)
         ).to_be_visible(timeout=180_000)
         assert page.request.get(project_api + "/snapshot").json()["revision"] == 0
+        review = page.get_by_role("region", name="Proposed edit")
+        expect(review).to_contain_text("First Light")
+        review.locator("summary").click()
+        expect(review.get_by_text(fixture.name).first).to_be_visible()
+        page.screenshot(path=output / "proposed-cuts.png")
         page.get_by_role("button", name="Approve edit", exact=True).click()
         expect(
             page.get_by_role("button", name="Approve and export", exact=True)
         ).to_be_visible(timeout=100_000)
         expect(page.get_by_label("Edited preview video")).to_be_visible()
         page.wait_for_function(
-            "document.querySelector('video[aria-label=\"Edited preview video\"]').readyState >= 2"
+            "() => document.querySelector('video[aria-label=\"Edited preview video\"]').readyState >= 2"
         )
         page.screenshot(path=output / "desktop-editor.png")
         page.get_by_label("Request a change").fill(
@@ -159,6 +164,7 @@ def verify(origin, chrome, output, footage=None, footage_start=105):
         expect(
             page.get_by_role("button", name="Approve edit", exact=True)
         ).to_be_visible(timeout=180_000)
+        expect(review).to_contain_text("Gold Horizon")
         page.get_by_role("button", name="Approve edit", exact=True).click()
         expect(
             page.get_by_role("button", name="Approve and export", exact=True)
@@ -205,10 +211,10 @@ def verify(origin, chrome, output, footage=None, footage_start=105):
             mobile.get_by_role("link", name="Download finished video")
         ).to_be_visible(timeout=15_000)
         assert mobile.evaluate(
-            "document.documentElement.scrollWidth <= window.innerWidth"
+            "() => document.documentElement.scrollWidth <= window.innerWidth"
         )
         mobile.wait_for_function(
-            "document.querySelector('video[aria-label=\"Edited preview video\"]').readyState >= 2"
+            "() => document.querySelector('video[aria-label=\"Edited preview video\"]').readyState >= 2"
         )
         mobile.screenshot(path=output / "mobile-editor.png")
         page.get_by_label("Request a change").fill(

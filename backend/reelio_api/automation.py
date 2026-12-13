@@ -65,6 +65,20 @@ class Instruction(BaseModel):
     authorized: Literal[True]
 
 
+class ProposedCut(BaseModel):
+    asset_id: UUID
+    source_start_us: int
+    source_end_us: int
+
+
+class EditReview(BaseModel):
+    plan_id: UUID
+    aspect: str
+    title: str | None
+    captions: bool
+    cuts: Annotated[tuple[ProposedCut, ...], Field(max_length=12)]
+
+
 class Job(BaseModel):
     id: UUID
     project: UUID
@@ -74,6 +88,80 @@ class Job(BaseModel):
     style: agent.Style = "custom"
     summary: str = ""
     warning: str = ""
+    review: EditReview | None = None
+
+
+def _review(plan):
+    operations = plan.stages[0].action.operations
+    return EditReview(
+        plan_id=plan.id,
+        aspect=plan.brief.format.aspect,
+        title=next(
+            (
+                op.element.text
+                for op in operations
+                if isinstance(op, Text) and op.element
+            ),
+            None,
+        ),
+        captions=any(isinstance(op, Captions) for op in operations),
+        cuts=tuple(
+            ProposedCut.model_validate(op.edit, from_attributes=True)
+            for op in operations
+            if isinstance(op, Cut) and isinstance(op.edit, AddClip)
+        ),
+    )
+
+
+def _current_shots(project, saved, videos):
+    """Only share cut timing that still matches an applied, session-owned edit."""
+    timeline = project.timeline
+    if timeline.scenes or any(track.clips for track in timeline.tracks[1:]):
+        return None
+    clips = (
+        sorted(timeline.tracks[0].clips, key=lambda clip: clip.timeline_start_us)
+        if timeline.tracks
+        else []
+    )
+    if not clips:
+        return []
+    indices = {item.id: index for index, item in enumerate(videos, 1)}
+    for version in reversed(saved.versions):
+        if not version.receipts or version.receipts[0].status != "succeeded":
+            continue
+        action = version.plan.stages[0].action
+        if not isinstance(action, EditAction):
+            continue
+        added = [
+            op.edit
+            for op in action.operations
+            if isinstance(op, Cut) and isinstance(op.edit, AddClip)
+        ]
+        if not added:
+            continue
+        if len(added) != len(clips) or len(added) > 12:
+            return None
+        rows = []
+        for i, (clip, edit) in enumerate(zip(clips, added, strict=True)):
+            if (
+                clip.id != uuid5(saved.id, f"shot-{i}")
+                or clip.id != edit.clip_id
+                or clip.asset_id not in indices
+                or clip.asset_id != edit.asset_id
+                or clip.source_start_us != edit.source_start_us
+                or clip.source_end_us != edit.source_end_us
+                or clip.timeline_start_us != edit.timeline_start_us
+            ):
+                return None
+            rows.append(
+                {
+                    "source": indices[clip.asset_id],
+                    "start": clip.source_start_us / 1e6,
+                    "end": clip.source_end_us / 1e6,
+                }
+            )
+        return rows
+    return None
 
 
 def _shots(direction, videos):
@@ -88,7 +176,7 @@ def _shots(direction, videos):
             start, end = round(shot.start * 1e6), round(shot.end * 1e6)
             if (
                 not 0 <= start < end <= asset.duration_us + 20_000
-                or end - start < 100_000
+                or min(end, asset.duration_us) - start < 100_000
             ):
                 raise InvalidEdit(
                     "The proposed cut was outside the source duration. Ask for a new edit."
@@ -109,11 +197,8 @@ def _shots(direction, videos):
 def _plan(snapshot, saved, brief, direction, style, videos, transcript_ids):
     project = snapshot.project
     look, camera, font, position = STYLES[style]
-    owned = {uuid5(saved.id, f"shot-{index}") for index in range(12)}
     clips = [clip for track in project.timeline.tracks for clip in track.clips]
-    has_manual = any(clip.id not in owned for clip in clips) or bool(
-        project.timeline.scenes
-    )
+    has_manual = _current_shots(project, saved, videos) is None
     operations = []
     total = max(
         (
@@ -462,6 +547,7 @@ class Automation:
                 ],
                 "reference_traits": [],
                 "refining": bool(saved.versions),
+                "current_shots": _current_shots(snapshot.project, saved, videos),
                 "previous_direction": saved.brief.objective if saved.versions else None,
                 "active_frame": saved.brief.format.aspect if saved.versions else None,
             }
@@ -488,6 +574,17 @@ class Automation:
                 )
             self._update(key, stage="Checking the proposed edit")
             plan = _plan(snapshot, saved, brief, direction, style, videos, transcripts)
+            review = _review(plan)
+            if direction.shots and not review.cuts:
+                warning = " ".join(
+                    filter(
+                        None,
+                        (
+                            "Manual edits are present. Reelio will keep the current cuts and apply only the treatment.",
+                            warning,
+                        ),
+                    )
+                )
             feedback = Feedback(text=brief.objective) if saved.versions else None
             with self.lock:
                 if cancelled.is_set():
@@ -504,6 +601,7 @@ class Automation:
                         "stage": "Ready for your approval",
                         "style": style,
                         "summary": direction.summary,
+                        "review": review,
                         "warning": warning,
                     }
                 )

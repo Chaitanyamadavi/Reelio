@@ -4,13 +4,18 @@ import { Button } from "@/components/ui/button"
 import { directorRequest, type Render, type Status } from "@/lib/director"
 import { createProject, importAsset, type Project } from "@/lib/projects"
 import { uploadLongRecording } from "@/lib/clipping"
+import { seconds } from "@/lib/time"
 import { recipes, type Style } from "@/lib/skills"
 
 type Provider = "codex" | "claude"
 type Connections = Record<Provider, "missing" | "sign-in" | "ready">
+type EditReview = {
+  plan_id: string; aspect: string; title: string | null; captions: boolean
+  cuts: { asset_id: string; source_start_us: number; source_end_us: number }[]
+}
 type Job = {
   id: string; session: string; status: "working" | "ready" | "cancelled" | "failed"
-  stage: string; style: Style; summary: string; warning: string
+  stage: string; style: Style; summary: string; warning: string; review?: EditReview | null
 }
 const providerNames = { codex: "Codex", claude: "Claude Code" }
 const sessionKey = (project: string) => `reelio.director.${project}`
@@ -72,7 +77,7 @@ function Authorization({ provider, checked, change, disabled }: {
 }) {
   return <label className="project-authorization"><input type="checkbox" checked={checked} disabled={disabled}
     onChange={event => change(event.target.checked)} />
-    <span>Allow {providerNames[provider]} to use this project’s instructions and measured editing traits. Video and audio stay on this device.</span>
+    <span>Allow {providerNames[provider]} to use this project’s instructions, agent cut timings and measured editing traits. Video and audio stay on this device.</span>
   </label>
 }
 
@@ -165,6 +170,23 @@ export function NewEdit({ style, open, close }: { style: Style; open: (project: 
   </dialog>
 }
 
+function ProposedEdit({ review, project }: { review: EditReview; project: Project }) {
+  const duration = review.cuts.reduce((sum, cut) => sum + cut.source_end_us - cut.source_start_us, 0)
+  return <section className="cut-review" aria-label="Proposed edit">
+    <p>{review.aspect} · {review.captions ? "Generate captions" : "No new captions"}</p>
+    {review.title && <p>Opening title “{review.title}”</p>}
+    {review.cuts.length ? <details>
+      <summary>{review.cuts.length} {review.cuts.length === 1 ? "shot" : "shots"} · {seconds(duration)} s of footage</summary>
+      <ol aria-label="Source ranges in playback order">
+        {review.cuts.map((cut, index) => <li key={index}>
+          <bdi>{project.assets.find(asset => asset.id === cut.asset_id)?.filename ?? "Source video"}</bdi>
+          <span>{seconds(cut.source_start_us)}–{seconds(cut.source_end_us)} s</span>
+        </li>)}
+      </ol>
+    </details> : <p>Keep existing cuts</p>}
+  </section>
+}
+
 function renderUrl(root: string, render: Render) {
   return `/api${root}/renders/${render.id}/content`
 }
@@ -216,7 +238,8 @@ export default function AgentEdit({ project, onEdited, onPreview }: {
     return () => { alive = false; window.clearTimeout(timer) }
   }, [root, session])
 
-  const pending = status?.status === "approval" ? status.receipts.find(item => item.status !== "succeeded") : undefined
+  const currentPlan = status?.session_id === session && (!job?.review || job.review.plan_id === status?.plan_id)
+  const pending = currentPlan && status?.status === "approval" ? status.receipts.find(item => item.status !== "succeeded") : undefined
   const isExport = status?.receipts.at(-1)?.stage_id === pending?.stage_id
   const preview = status?.renders.findLast(render => render.preview && render.status === "succeeded")
   const final = status?.renders.findLast(render => !render.preview && render.status === "succeeded")
@@ -269,11 +292,12 @@ export default function AgentEdit({ project, onEdited, onPreview }: {
     {status?.status === "running" && job?.status !== "working" && <p role="status">Preparing your video…</p>}
     {job?.status === "failed" && <p role="alert" className="brief-error">{job.stage}</p>}
     {job?.status === "cancelled" && <p role="status">Edit cancelled.</p>}
-    {job?.summary && job.status === "ready" && <p className="direction-summary">{job.summary}</p>}
-    {job?.warning && <p role="status">{job.warning}</p>}
+    {currentPlan && job?.summary && job.status === "ready" && <p className="direction-summary">{job.summary}</p>}
+    {currentPlan && job?.warning && <p role="status">{job.warning}</p>}
     {status?.status === "failed" && <p role="alert" className="brief-error">The video could not be prepared. Try again or request a revised edit.</p>}
     {pending && job?.status !== "working" && <div className="review-step">
       <strong>{isExport ? "Preview ready" : "Your edit is ready to apply"}</strong>
+      {!isExport && job?.review && <ProposedEdit review={job.review} project={project} />}
       <p>{isExport ? "Watch the preview, request a change, or approve the final export." : "Approve the proposed changes to see your preview."}</p>
       <Button type="button" disabled={busy} onClick={approve}>{isExport ? "Approve and export" : "Approve edit"}</Button>
     </div>}
