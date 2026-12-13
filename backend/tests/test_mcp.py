@@ -15,6 +15,7 @@ import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from reelio_core.visual import COLOR_PRESETS
 from reelio_mcp.client import loopback_origin
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -628,7 +629,7 @@ def test_stdio_end_to_end_export_resumes_after_client_disconnect(
             assert first_page["effects"][0]["start_us"] == 150_000
             assert len(first_page["keyframes"]) == 1 and first_page["next_offset"] == 1
             presets = await call(session, "list_color_presets")
-            assert len(presets["result"]) == 10
+            assert {item["id"] for item in presets["result"]} == set(COLOR_PRESETS)
             grade = await call(
                 session,
                 "apply_color_grade",
