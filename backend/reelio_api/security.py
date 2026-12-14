@@ -14,6 +14,28 @@ RAW_LIMIT = 16 * 1024**3
 INPUTS_LIMIT = 16 * 1024**2
 CHUNK_LIMIT = 8 * 1024**2
 READ_METHODS = {"GET", "HEAD", "OPTIONS"}
+BROWSER_HEADERS = (
+    (b"x-content-type-options", b"nosniff"),
+    (b"cross-origin-resource-policy", b"same-origin"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"x-frame-options", b"DENY"),
+)
+EDITOR_CSP = b"; ".join(
+    (
+        b"default-src 'self'",
+        b"script-src 'self'",
+        b"style-src 'self' 'unsafe-inline'",
+        b"img-src 'self' data: blob:",
+        b"media-src 'self' blob:",
+        b"worker-src 'self' blob:",
+        b"frame-src 'none'",
+        b"object-src 'none'",
+        b"base-uri 'none'",
+        b"form-action 'self'",
+        b"frame-ancestors 'none'",
+    )
+)
+EDITOR_PERMISSIONS = b"camera=(), microphone=(), geolocation=(), payment=(), usb=()"
 
 
 def editor_request(request: Request) -> bool:
@@ -70,13 +92,6 @@ class LocalBoundary:
             elif int(lengths[0]) > limit:
                 error = (413, "This request exceeds Reelio's size limit.")
 
-        if error:
-            status, detail = error
-            await JSONResponse({"detail": detail}, status_code=status)(
-                scope, receive, send
-            )
-            return
-
         async def protected_send(message):
             if message["type"] == "http.response.start":
                 if (
@@ -85,16 +100,24 @@ class LocalBoundary:
                     and scope["path"].startswith("/api/projects")
                 ):
                     scope["app"].state.mcp_activity = monotonic()
-                message.setdefault("headers", [])
-                message["headers"].extend(
-                    (
-                        (b"x-content-type-options", b"nosniff"),
-                        (b"cross-origin-resource-policy", b"same-origin"),
-                        (b"referrer-policy", b"no-referrer"),
-                        (b"x-frame-options", b"DENY"),
+                content_type = Headers(scope=message).get("content-type", "")
+                response_headers = message.setdefault("headers", [])
+                response_headers.extend(BROWSER_HEADERS)
+                if content_type.split(";", 1)[0].lower() == "text/html":
+                    response_headers.extend(
+                        (
+                            (b"content-security-policy", EDITOR_CSP),
+                            (b"permissions-policy", EDITOR_PERMISSIONS),
+                        )
                     )
-                )
             await send(message)
+
+        if error:
+            status, detail = error
+            await JSONResponse({"detail": detail}, status_code=status)(
+                scope, receive, protected_send
+            )
+            return
 
         await RequestBodyLimitMiddleware(self.app, max_body_size=limit)(
             scope, receive, protected_send
