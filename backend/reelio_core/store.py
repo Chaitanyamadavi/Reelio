@@ -94,6 +94,9 @@ class ProjectStore:
         self.root = root.resolve()
         self.ffprobe = ffprobe
         self._write_lock = Lock()
+        # Project discovery should not parse every unchanged timeline and undo stack.
+        # Only immutable summaries are retained, never media or working documents.
+        self._summaries: dict[UUID, tuple[tuple[int, ...], ProjectSummary]] = {}
 
     def create(self, name: str, settings: ProjectSettings) -> Project:
         now = datetime.now(UTC)
@@ -113,7 +116,7 @@ class ProjectStore:
         return project
 
     def list_projects(self) -> list[ProjectSummary]:
-        summaries = []
+        summaries = {}
         try:
             if not self.root.exists():
                 return []
@@ -125,27 +128,39 @@ class ProjectStore:
                 if directory.name != str(project_id):
                     continue
                 try:
+                    manifest = self._project_directory(project_id) / "project.json"
+                    if manifest.is_symlink() or not manifest.is_file():
+                        continue
+                    identity = media_fingerprint(manifest)
+                    cached = self._summaries.get(project_id)
+                    if cached and cached[0] == identity:
+                        summaries[project_id] = cached
+                        continue
                     project = self.load(project_id)
-                except ProjectNotFound:
+                except (ProjectNotFound, FileNotFoundError, NotADirectoryError):
                     continue
-                except StorageError:
+                except (StorageError, OSError):
                     logger.warning(
                         "Skipped an unreadable project manifest",
                         extra={"project_id": str(project_id)},
                     )
                     continue
-                summaries.append(
+                summaries[project_id] = (
+                    identity,
                     ProjectSummary(
                         id=project.id,
                         name=project.name,
                         created_at=project.created_at,
                         updated_at=project.updated_at,
-                    )
+                    ),
                 )
         except OSError as error:
             raise StorageError("Could not list the projects.") from error
+        self._summaries = summaries
         return sorted(
-            summaries, key=lambda item: (item.updated_at, item.id), reverse=True
+            (summary for _, summary in summaries.values()),
+            key=lambda item: (item.updated_at, item.id),
+            reverse=True,
         )
 
     def load(self, project_id: UUID) -> Project:

@@ -108,3 +108,6 @@ Thumbs.db
 !/frontend/src/assets/recap-montage.mp4
 !/docs/demos/recap-montage-beat-sync.mp4
 !/docs/demos/kinetic-caption-reel-broll.mp4
+
+# Rendered verification sample, separate from the gallery
+!/docs/prototype/gold-horizon.mp4

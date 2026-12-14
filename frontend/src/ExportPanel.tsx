@@ -11,22 +11,23 @@ const labels = {
 }
 
 export default function ExportPanel({
-  projectId, revision, enabled, preview = false, mode, label, audioPreview = false, startPreview = startMotionPreview,
-}: { projectId: string; revision: number; enabled: boolean; preview?: boolean; mode?: RenderMode; label?: string; audioPreview?: boolean; startPreview?: typeof startMotionPreview }) {
+  projectId, revision, enabled, visible = true, preview = false, mode, label, audioPreview = false, startPreview = startMotionPreview,
+}: { projectId: string; revision: number; enabled: boolean; visible?: boolean; preview?: boolean; mode?: RenderMode; label?: string; audioPreview?: boolean; startPreview?: typeof startMotionPreview }) {
   const [job, setJob] = useState<ExportStatus | null>(null)
   const [cancelling, setCancelling] = useState(false)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState("")
+  const kind = preview ? "preview" : "export"
   const active = job?.status === "queued" || job?.status === "running"
 
   useEffect(() => {
-    if (preview || !mode) return
+    if (!visible || preview || !mode) return
     const controller = new AbortController()
     void latestExport(projectId, controller.signal).then((current) => {
       if (!controller.signal.aborted) setJob((job) => job ?? current)
     }).catch(() => {})
     return () => controller.abort()
-  }, [projectId, preview, mode])
+  }, [projectId, preview, mode, visible])
 
   useEffect(() => {
     if (!active || !job) return
@@ -88,31 +89,32 @@ export default function ExportPanel({
   const heading = useId()
 
   return (
-    <section aria-labelledby={heading} className="space-y-3 border-t pt-4">
+    <section aria-labelledby={heading} className="space-y-3 border-t pt-4" aria-busy={starting || active}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h4 id={heading} className="text-sm font-semibold">{label ?? (preview ? "Motion preview" : "Export")}</h4>
-        <Button type="button" disabled={!enabled || starting || active} onClick={() => void handleExport()}>
+        <h4 id={heading} className="text-sm font-semibold">{label ?? (preview ? "Timeline preview" : "Final video")}</h4>
+        <Button type="button" variant={preview ? "outline" : "default"} disabled={!enabled || starting || active} onClick={() => void handleExport()}>
           {starting || active ? (preview ? "Rendering preview…" : "Exporting…") : (label ?? (preview ? "Render preview" : "Export MP4"))}
         </Button>
       </div>
       {mode && preview && !audioPreview && <p className="text-xs text-muted-foreground">Up to {({ eco: 640, balanced: 1280, performance: 1920 })[mode]} px on the longest edge.</p>}
-      {active && <Button size="sm" variant="outline" type="button" disabled={cancelling || job?.stage === "Cancelling export"} onClick={() => void cancel()}>Cancel {preview ? "preview" : "export"}</Button>}
+      {active && <Button size="sm" variant="outline" type="button" disabled={cancelling || job?.stage === "Cancelling export"} onClick={() => void cancel()}>{cancelling ? "Cancelling…" : `Cancel ${kind}`}</Button>}
       {job && (
         <p role="status" className="text-sm text-muted-foreground">
-          {job.stage && job.status === "running" ? job.stage + " · " + (job.progress ?? 0) + "%" : labels[job.status]} {job.revision !== revision && `Timeline revision ${job.revision}.`}
+          {job.stage && job.status === "running" ? job.stage + " · " + (job.progress ?? 0) + "%" : preview ? labels[job.status].replace("Export", "Preview") : labels[job.status]}
+          {job.revision !== revision && ` Earlier version (revision ${job.revision}). Current timeline is revision ${revision}.`}
         </p>
       )}
       {(error || job?.error) && <p role="alert" className="text-sm text-destructive">{error || job?.error}</p>}
-      {job?.status === "succeeded" && (
+      {visible && job?.status === "succeeded" && (
         <>
         {audioPreview ? <audio controls preload="metadata" className="w-full" aria-label="Mixed audio preview"
           src={exportVideoUrl(projectId, job.id)} /> : <video
           aria-label={label ? label + " video" : preview ? "Motion preview video" : "Exported video"}
-          className="w-full max-h-96 rounded-lg bg-black"
-          controls playsInline preload="metadata"
+          className="w-full max-h-56 rounded-lg bg-black"
+          controls playsInline preload="metadata" onError={() => setError("Playback failed. Download the file to check it in a local player.")}
           src={exportVideoUrl(projectId, job.id)}
         />}
-        <Button asChild variant="outline" size="sm"><a href={exportVideoUrl(projectId, job.id)} download={preview ? "reelio-preview.mp4" : "reelio-export.mp4"}>Download MP4</a></Button>
+        <Button asChild variant="secondary" size="sm"><a href={exportVideoUrl(projectId, job.id)} download={preview ? "reelio-preview.mp4" : "reelio-export.mp4"}>Download {job.revision !== revision ? `revision ${job.revision}` : preview ? "preview" : "MP4"}</a></Button>
         </>
       )}
     </section>

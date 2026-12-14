@@ -47,3 +47,42 @@ it("makes preservation of existing cuts explicit", async () => {
   expect(await screen.findByText("Keep existing cuts")).toBeTruthy()
   expect(screen.queryByRole("list")).toBeNull()
 })
+
+it("blocks an outdated preview approval and identifies a previous export after a manual edit", async () => {
+  const project = { id: "edit", assets: [] } as unknown as Project
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/agents")) return Response.json({ codex: "ready", claude: "missing" })
+    if (url.endsWith("/automation")) return Response.json({ status: "ready", session: "s1", review: { plan_id: "plan" } })
+    return Response.json({
+      session_id: "s1", plan_id: "plan", status: "approval",
+      receipts: [{stage_id: "export", status: "waiting"}],
+      renders: [
+        {id: "old", preview: false, revision: 1, status: "succeeded"},
+        {id: "draft", preview: true, revision: 2, status: "succeeded"},
+      ],
+    })
+  }))
+  const props = { project, onEdited: vi.fn(), onPreview: vi.fn() }
+  const view = render(<AgentEdit {...props} revision={2} />)
+  await screen.findByRole("button", {name: "Approve and export"})
+  expect(props.onPreview).toHaveBeenCalledWith(expect.stringContaining("/draft/content"), 2)
+  view.rerender(<AgentEdit {...props} revision={3} />)
+  expect(screen.queryByRole("button", {name: "Approve and export"})).toBeNull()
+  expect(screen.getByText(/timeline changed after this preview/i)).toBeTruthy()
+  expect(screen.getByRole("link", {name: "Download earlier export (revision 1)"})).toBeTruthy()
+})
+
+it("keeps the download but removes the unusable refinement form after finalization", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/agents")) return Response.json({ codex: "ready", claude: "missing" })
+    if (url.endsWith("/automation")) return Response.json({ status: "ready", session: "s1" })
+    return Response.json({
+      session_id: "s1", status: "finalized", receipts: [],
+      renders: [{id: "export", preview: false, revision: 1, status: "succeeded"}],
+    })
+  }))
+  render(<AgentEdit project={{ id: "finished", assets: [] } as unknown as Project} revision={1} onEdited={vi.fn()} onPreview={vi.fn()} />)
+  await screen.findByText(/session is finalized/i)
+  expect(screen.getByRole("link", {name: "Download finished video"})).toBeTruthy()
+  expect(screen.queryByRole("button", {name: "Send refinement"})).toBeNull()
+})
