@@ -377,6 +377,18 @@ def _encode_options(*, hardware_eligible: bool) -> list[str]:
     ]
 
 
+def _can_inline_captions(plan: RenderPlan) -> bool:
+    # A single source starting at zero shares the timeline clock after the fps
+    # and trim filters. Layered work still needs the final composite in order.
+    return (
+        bool(plan.text)
+        and len(plan.segments) == 1
+        and plan.segments[0].asset is not None
+        and plan.segments[0].start_frame == 0
+        and not (plan.visual or plan.motion or plan.behind_motion or plan.behind_text)
+    )
+
+
 def _render_segment(
     plan: RenderPlan,
     segment: Segment,
@@ -388,6 +400,8 @@ def _render_segment(
     on_time: Callable[[int], None] | None,
     visual_dir: Path | None = None,
     mask_path: Path | None = None,
+    *,
+    inline_captions: bool = False,
 ) -> None:
     width, height = plan.resolution.width, plan.resolution.height
     rate = f"{plan.rate.numerator}/{plan.rate.denominator}"
@@ -428,7 +442,6 @@ def _render_segment(
         f"force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,"
         f"tpad=stop_mode=clone:stop={segment.frames},trim=end_frame={segment.frames}"
     )
-    filter_options = ["-vf", video_filters]
     if segment.camera:
         source_size = segment.asset.resolution if segment.asset else None
         reframed = camera_filters(
@@ -443,6 +456,10 @@ def _render_segment(
             f"{video_trim}fps=fps={rate}:start_time=0:eof_action=pass,{reframed},"
             f"tpad=stop_mode=clone:stop={segment.frames},trim=end_frame={segment.frames}"
         )
+    if inline_captions:
+        video_filters += ",ass=captions.ass"
+    filter_options = ["-vf", video_filters]
+    if segment.camera:
         # Dense keyframe expressions can exceed the OS's per-argument limit.
         script = video.with_suffix(".filters")
         script.write_text(video_filters, encoding="ascii")
@@ -458,7 +475,7 @@ def _render_segment(
                 f",afade=t=in:ns={fade},afade=t=out:ss={samples - fade}:ns={fade}"
             )
     picture = "0:V:0"
-    work = None
+    work = video.parent if inline_captions else None
     if (
         plan.visual
         and segment.asset is not None
@@ -786,6 +803,14 @@ def render_mp4(
         manifest = ["ffconcat version 1.0"]
         mask_manifest = ["ffconcat version 1.0"]
         depth = bool(plan.behind_text or plan.behind_motion)
+        inline_captions = _can_inline_captions(plan)
+        if inline_captions:
+            (work / "captions.ass").write_text(
+                build_ass(plan.text, plan.resolution), encoding="utf-8"
+            )
+            # Keep the caller's plan intact for retries. The final mux can
+            # stream-copy the captioned picture and still mix audio normally.
+            plan = replace(plan, text=())
         with (work / "audio.pcm").open("xb") as audio:
             for index, segment in enumerate(plan.segments):
                 if control:
@@ -850,6 +875,7 @@ def render_mp4(
                     segment_progress if control else None,
                     visual_dir,
                     mask_path,
+                    inline_captions=inline_captions,
                 )
                 with pcm.open("rb") as samples:
                     shutil.copyfileobj(samples, audio)
