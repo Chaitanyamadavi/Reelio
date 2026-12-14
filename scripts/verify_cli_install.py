@@ -98,7 +98,7 @@ def verify(url: str, chrome: str, output: Path) -> dict:
             headless=True,
             args=["--disable-background-networking"],
         )
-        page = browser.new_page()
+        page = browser.new_page(viewport={"width": 1366, "height": 768})
         page.goto(url + "/#editor")
         expect(page.get_by_role("status", name="")).to_contain_text("Connected")
         page.get_by_text("Start with an empty canvas", exact=True).click()
@@ -110,19 +110,14 @@ def verify(url: str, chrome: str, output: Path) -> dict:
         project = page.get_by_label("Open project").input_value()
         page.get_by_label("Media file", exact=True).set_input_files(str(source))
         manual = page.get_by_text("Add clips manually", exact=True)
-        if manual.is_visible():
-            manual.click()
+        expect(manual).to_be_visible(timeout=15000)
+        manual.click()
         page.get_by_label("Media to add").select_option(label=source.name)
         page.get_by_role("button", name="Add to timeline").click()
         expect(
             page.get_by_role("button", name=re.compile("at 0 seconds"))
         ).to_be_visible()
-        workspace = page.locator("details.workspace-menu > summary")
-        if workspace.is_visible():
-            workspace.click()
         page.get_by_role("button", name="Export", exact=True).click()
-        if page.locator("details.workspace-menu[open]").is_visible():
-            workspace.click()
         results = {}
         for label, link in (
             ("Render preview", "reelio-preview.mp4"),

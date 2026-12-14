@@ -1,19 +1,6 @@
-import { useState } from "react"
-import { Clapperboard, Film, Layers3, Play, Scissors, Sparkles, Terminal } from "lucide-react"
+import { ArrowRight, Clapperboard, Sparkles, Terminal } from "lucide-react"
 import { recipes, type Style } from "@/lib/skills"
 import { Button } from "@/components/ui/button"
-import { example } from "./landing-examples"
-
-function SkillVideo({ title, src, poster }: { title: string; src: string; poster: string }) {
-  const [playing, setPlaying] = useState(false)
-  if (playing) return <video className="skill-video" controls playsInline muted autoPlay
-    aria-label={title + " rendered example"} src={src} poster={poster} onEnded={() => setPlaying(false)} />
-
-  return <button type="button" className="skill-video-start" aria-label={"Play " + title + " example"} onClick={() => setPlaying(true)}>
-    {poster ? <img src={poster} alt="" loading="lazy" /> : <video src={src + "#t=0.1"} muted playsInline preload="metadata" aria-hidden="true" />}
-    <span><Play size={17} fill="currentColor" /></span>
-  </button>
-}
 
 export function Brand() {
   return <span className="brand"><span className="brand-mark"><Clapperboard size={17} aria-hidden="true" /></span>Reelio</span>
@@ -41,47 +28,34 @@ export function AgentSetup() {
 }
 
 export default function Landing({ openEditor, startEdit }: { openEditor: () => void; startEdit: (style: Style) => void }) {
-  const demo = example("reelio-demo")
   return <>
     <header className="site-header">
       <a href="#" aria-label="Reelio home"><Brand /></a>
-      <nav aria-label="Main navigation"><a href="#skills">Skills</a>{demo && <a href="#demo">Demo</a>}<a href="#connect">AI setup</a></nav>
+      <nav aria-label="Main navigation"><a href="#skills">Skills</a><a href="#connect">AI setup</a></nav>
       <Button onClick={openEditor} className="site-nav-button">Open Editor</Button>
     </header>
     <main className="site-content">
       <section className="hero">
-        <p className="hero-kicker"><Sparkles size={15} /> AI video editing on your computer</p>
+        <p className="hero-kicker"><Sparkles size={15} /> Local video editing</p>
         <h1>Your footage. Your vision.<br/><em>AI does the editing.</em></h1>
-        <p className="hero-copy">Turn raw footage into polished videos with intelligent cuts, premium typography and motion graphics, powered by your AI agent and rendered on your computer.</p>
+        <p className="hero-copy">Describe the cut you want, review the preview, and refine it on the timeline. Your footage stays on this computer.</p>
         <div className="hero-actions">
-          <Button onClick={() => startEdit("custom")} size="lg">Start an edit</Button>
-          <Button asChild size="lg" variant="outline"><a href="#connect"><Terminal size={16}/>Connect AI Agent</a></Button>
+          <Button onClick={() => startEdit("custom")} size="lg">Start an edit <ArrowRight size={17} /></Button>
+          <Button asChild size="lg" variant="outline"><a href="#connect"><Terminal size={16}/>Set up your agent</a></Button>
         </div>
       </section>
-      {demo && <section id="demo" className="demo">
-        <div className="demo-title"><span><Film size={16}/> Reelio in action</span><span>Rendered in Reelio</span></div>
-        <div className="demo-stage"><video controls playsInline preload="none" poster={demo.poster} src={demo.src} aria-label="Reelio motion, transition and caption demo" /></div>
-        <div className="demo-caption"><span>Source clips</span><Scissors size={15}/><span>Cuts, titles and motion</span><Layers3 size={15}/><span>Editable timeline</span></div>
-      </section>}
       <section id="skills" className="marketing-section">
-        <div className="section-heading"><h2>Start with a skill.</h2><p>See how each style changes the footage, then make it your own.</p></div>
-        <div className="skill-showcase">{recipes.map(({ id, title, description }) => {
-          const video = example(id)
-          const before = example(id + "-before")
-          return <article key={id}>
-            {video && <SkillVideo title={title} {...video} />}
-            <div className="skill-description">
-              <h3>{title}</h3><p>{description}</p>
-              {before && <details className="skill-before"><summary>Watch original footage</summary>
-                <video controls playsInline preload="none" src={before.src} aria-label={title + " original footage"} />
-              </details>}
-              <Button variant="outline" type="button" onClick={() => startEdit(id)} aria-label={`Use this style: ${title}`}>Use this style</Button>
-            </div>
+        <div className="section-heading"><h2>Start with a skill.</h2><p>Choose a starting point for your edit. You can adjust the result before exporting.</p></div>
+        <div className="skill-showcase">{recipes.map(({ id, title, description, icon: Icon, color }) =>
+          <article key={id} className="skill-description">
+            <span className={`skill-icon skill-${color}`}><Icon size={20} aria-hidden="true" /></span>
+            <h3>{title}</h3><p>{description}</p>
+            <Button variant="outline" type="button" onClick={() => startEdit(id)} aria-label={`Use this style: ${title}`}>Use this style <ArrowRight size={15}/></Button>
           </article>
-        })}</div>
+        )}</div>
       </section>
       <section id="connect" className="marketing-section connect-section">
-        <div className="section-heading"><h2>Connect your AI agent.</h2><p>Use the Codex or Claude Code account you already signed in with. Choose what the agent can use for each edit, then approve what it makes.</p></div>
+        <div className="section-heading"><h2>Connect your AI agent.</h2><p>Install and sign in to Codex or Claude Code on this computer. Start an edit to check the connection and choose which project details to share.</p></div>
         <Button type="button" onClick={() => startEdit("custom")}>Start with your agent</Button>
       </section>
     </main>

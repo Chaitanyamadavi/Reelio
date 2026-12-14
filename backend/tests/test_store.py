@@ -170,3 +170,31 @@ def test_project_and_media_symlinks_are_rejected(tmp_path, wav_bytes):
         asyncio.run(store.import_media(project.id, "audio.wav", chunks(wav_bytes)))
     assert list(external.iterdir()) == []
     assert [summary.id for summary in store.list_projects()] == [project.id]
+
+
+def test_discovery_only_parses_changed_manifests(tmp_path, monkeypatch):
+    store = ProjectStore(tmp_path)
+    first = store.create("One", ProjectSettings())
+    second = store.create("Two", ProjectSettings())
+    assert len(store.list_projects()) == 2
+    reads = []
+    load = store.load
+
+    def counted(identifier):
+        reads.append(identifier)
+        return load(identifier)
+
+    monkeypatch.setattr(store, "load", counted)
+    assert len(store.list_projects()) == 2
+    assert not reads
+    manifest = tmp_path / str(first.id) / "project.json"
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(manifest.read_bytes().replace(b'"One"', b'"New"'))
+    replacement.replace(manifest)
+    assert {item.name for item in store.list_projects()} == {"New", "Two"}
+    assert reads == [first.id]
+    manifest.write_bytes(b"broken")
+    assert [item.id for item in store.list_projects()] == [second.id]
+    manifest.unlink()
+    manifest.symlink_to(tmp_path / str(second.id) / "project.json")
+    assert [item.id for item in store.list_projects()] == [second.id]

@@ -4,20 +4,20 @@ import { Slot } from "@radix-ui/react-slot"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex max-w-full items-center justify-center gap-2 rounded-md text-sm font-semibold text-center leading-tight transition-colors border focus-visible:ring-[3px] focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:shadow-none disabled:bg-[#eceef4] disabled:border-[#d3d7e2] disabled:text-[#646878] [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
-        ghost: "hover:bg-secondary",
-        outline: "border bg-card hover:bg-secondary",
-        secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
+        default: "bg-primary border-primary shadow-sm text-primary-foreground enabled:hover:bg-[#3925bc] enabled:hover:border-[#3925bc]",
+        ghost: "bg-card border-[#c4c9da] enabled:hover:bg-secondary enabled:hover:border-primary",
+        outline: "bg-card text-[#403594] border-[#a19acd] hover:bg-secondary hover:border-primary",
+        secondary: "bg-secondary border-[#b9b3e8] text-secondary-foreground hover:bg-[#dfdbff] hover:border-primary",
       },
       size: {
-        default: "h-9 px-4",
-        sm: "h-8 px-3",
-        lg: "h-11 px-5",
-        "icon-sm": "size-8",
+        default: "min-h-10 py-2 px-4",
+        sm: "min-h-9 py-1.5 px-3",
+        lg: "min-h-12 py-2 px-6",
+        "icon-sm": "size-9 shrink-0",
       },
     },
     defaultVariants: { variant: "default", size: "default" },

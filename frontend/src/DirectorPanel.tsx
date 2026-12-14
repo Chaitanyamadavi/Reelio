@@ -270,7 +270,7 @@ export default function DirectorPanel({ project, mode, onEdited, children }: {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
-  return <section className="grid gap-4 p-3" aria-label="Director production">
+  return <section data-production className="grid gap-4 p-3" aria-label="Director production">
     <header className="flex flex-wrap items-center justify-between gap-1">
       <h2 className="text-sm font-semibold">Production sessions</h2>
       <span className="text-xs text-muted-foreground">{agent ? "MCP activity in the past minute" : "No recent MCP activity"}</span>
@@ -466,7 +466,10 @@ export default function DirectorPanel({ project, mode, onEdited, children }: {
         value={`Use Reelio MCP for project ${project.id}, Director session ${session.id}. Read compact project context, then propose and dry-run an editing plan. Wait at approval checkpoints.`} />}
       <AgentSetup />
     </Details>
-    <Details title="Individual editing skills">{children}</Details>
+    <details className={stack} data-skills>
+      <summary className="cursor-pointer text-sm font-semibold">Individual editing skills</summary>
+      {children}
+    </details>
     {error && <p role="alert" className="break-words rounded-md border border-destructive p-2 text-xs">{error}</p>}
   </section>
 }

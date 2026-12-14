@@ -78,7 +78,7 @@ export default function App() {
   }
 
   if (editor) return <Suspense fallback={<p className="editor-loading" role="status">Opening editor…</p>}>
-    <Projects connection={connection} initialProject={route?.[1]} automation home={() => {
+    <Projects key={route?.[1]} connection={connection} initialProject={route?.[1]} automation home={() => {
       window.location.hash = ""
       setRoute(null)
     }} />

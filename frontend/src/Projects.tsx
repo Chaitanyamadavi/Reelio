@@ -69,9 +69,18 @@ export default function Projects({ connection, home, initialProject, automation 
   const [project, setProject] = useState<Project | null>(null)
   const [name, setName] = useState("")
   const [loading, setLoading] = useState(true)
+  const projectId = project?.id
+  function showProject(next: Project | null) {
+    setClipping(false)
+    setSearch("")
+    setKind("all")
+    setUploadLabel("")
+    setProject(next)
+    if (home) window.history.replaceState(null, "", next ? `#editor/${next.id}` : "#editor")
+  }
   const [listError, setListError] = useState("")
   const [listAttempt, setListAttempt] = useState(0)
-  const [busy, setBusy] = useState<"create" | "open" | "import" | null>(null)
+  const [busy, setBusy] = useState<"create" | "open" | "import" | null>(initialProject ? "open" : null)
   const [error, setError] = useState("")
   const fileInput = useRef<HTMLInputElement>(null)
   const audioInput = useRef<HTMLInputElement>(null)
@@ -83,10 +92,10 @@ export default function Projects({ connection, home, initialProject, automation 
 
     async function fetchProjects(initial = false) {
       try {
+        if (!initial && document.hidden) return
         const fresh = await listProjects(controller.signal)
         if (!controller.signal.aborted) {
-          const known = new Set(fresh.map(({ id }) => id))
-          setProjects((previous) => [...fresh, ...previous.filter(({ id }) => !known.has(id))])
+          setProjects(fresh)
           setListError("")
         }
       } catch (error) {
@@ -94,7 +103,7 @@ export default function Projects({ connection, home, initialProject, automation 
       } finally {
         if (!controller.signal.aborted) {
           setLoading(false)
-          timer = window.setTimeout(() => void fetchProjects(), 2000)
+          timer = window.setTimeout(() => void fetchProjects(), 10000)
         }
       }
     }
@@ -112,10 +121,9 @@ export default function Projects({ connection, home, initialProject, automation 
     void loadProject(initialProject, controller.signal).then(value => {
       if (!controller.signal.aborted) setProject(value)
     }).catch(error => { if (!controller.signal.aborted) setError(describeError(error)) })
+      .finally(() => { if (!controller.signal.aborted) setBusy(null) })
     return () => controller.abort()
   }, [initialProject])
-
-  const projectId = project?.id
 
   useEffect(() => {
     if (!projectId) return
@@ -125,6 +133,7 @@ export default function Projects({ connection, home, initialProject, automation 
 
     async function refreshProject() {
       try {
+        if (document.hidden) return
         const fresh = await loadProject(id, controller.signal)
         if (!controller.signal.aborted) {
           setProject((current) => {
@@ -135,11 +144,11 @@ export default function Projects({ connection, home, initialProject, automation 
       } catch {
         // Keep the current project visible during a temporary connection failure.
       } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(() => void refreshProject(), 2000)
+        if (!controller.signal.aborted) timer = window.setTimeout(() => void refreshProject(), 6000)
       }
     }
 
-    timer = window.setTimeout(() => void refreshProject(), 2000)
+    timer = window.setTimeout(() => void refreshProject(), 6000)
     return () => {
       controller.abort()
       window.clearTimeout(timer)
@@ -154,7 +163,7 @@ export default function Projects({ connection, home, initialProject, automation 
     try {
       const created = await createProject(name.trim())
       setProjects((previous) => [created, ...previous.filter(({ id }) => id !== created.id)])
-      setProject(created)
+      showProject(created)
       setName("")
     } catch (error) {
       setError(describeError(error))
@@ -166,12 +175,12 @@ export default function Projects({ connection, home, initialProject, automation 
   async function handleOpen(id: string) {
     setError("")
     if (!id) {
-      setProject(null)
+      showProject(null)
       return
     }
     setBusy("open")
     try {
-      setProject(await loadProject(id))
+      showProject(await loadProject(id))
     } catch (error) {
       setError(describeError(error))
     } finally {
@@ -188,9 +197,9 @@ export default function Projects({ connection, home, initialProject, automation 
     setError("")
     const errors: string[] = []
     try {
-      const target = project ?? await createProject("Untitled project")
+      const target = project ?? await createProject(files[0].name.replace(/\.[^.]+$/, "").trim().slice(0, 100) || "Untitled project")
       setProjects((previous) => [target, ...previous.filter(({ id }) => id !== target.id)])
-      setProject(target)
+      if (!project) showProject(target)
       let initialize = !project
       for (const [index, file] of files.entries()) {
         if (controller.signal.aborted) break
@@ -246,6 +255,8 @@ export default function Projects({ connection, home, initialProject, automation 
     fileInput.current?.click()
   }
 
+  const visibleAssets = project?.assets.filter(asset => (kind === "all" || kind === asset.kind) &&
+    asset.filename.toLowerCase().includes(search.trim().toLowerCase())) ?? []
   const library = <div className="library">
     <h2>Media library</h2>
     <div className={`drop-media ${dragOver ? "is-dragging" : ""}`}
@@ -253,7 +264,7 @@ export default function Projects({ connection, home, initialProject, automation 
       onDragLeave={() => setDragOver(false)}
       onDrop={(event) => { event.preventDefault(); setDragOver(false); void handleImport(Array.from(event.dataTransfer.files)) }}>
       <Upload size={20} aria-hidden="true" />
-      <Button type="button" variant="secondary" disabled={busy !== null} onClick={() => void chooseFiles()}>Import media</Button>
+      <Button type="button" disabled={busy !== null} onClick={() => void chooseFiles()}>{busy === "import" ? "Importing…" : "Import media"}</Button>
       <small>or drop video, audio and images</small>
       <input ref={fileInput} aria-label="Media file" type="file" multiple className="sr-only" tabIndex={-1}
         accept="video/*,audio/*,image/*,.mkv,.m4v,.tiff"
@@ -262,25 +273,27 @@ export default function Projects({ connection, home, initialProject, automation 
     {uploadLabel && <p role="status" className="text-xs break-all">{uploadLabel}</p>}
     {busy === "import" && <Button variant="outline" size="sm" onClick={() => upload.current?.abort()}>Cancel import</Button>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    <div className="library-filters">
+    {!!project?.assets.length && <div className="library-filters">
       <input aria-label="Search media" placeholder="Search media" className={inputClass} value={search} onChange={(event) => setSearch(event.target.value)} />
       <select aria-label="Filter media" value={kind} onChange={(event) => setKind(event.target.value)} className={inputClass}>
         <option value="all">All</option><option value="video">Video</option><option value="audio">Audio</option><option value="image">Image</option>
       </select>
-    </div>
+    </div>}
     {!project?.assets.length ? <p className="text-xs text-muted-foreground">No media imported yet.</p> :
-      <ul className="space-y-2">{project.assets.filter((asset) => (kind === "all" || kind === asset.kind) && asset.filename.toLowerCase().includes(search.toLowerCase()))
+      !visibleAssets.length ? <p role="status" className="text-sm">No matching media.</p> :
+      <ul className="space-y-2">{visibleAssets
         .map((asset) => <MediaMetadata key={asset.id} asset={asset} projectId={project.id} />)}</ul>}
   </div>
 
-  return <main className="editor">
+  return <main className="editor" aria-busy={busy !== null}>
     <header className="editor-header">
       <button type="button" onClick={home} className="editor-brand" aria-label="Reelio home"><Brand /></button>
       <div className="project-switcher">
-        <h1>{project?.name || "Untitled project"}</h1>
+        <h1 title={project?.name}>{project?.name || "Untitled project"}</h1>
         <select aria-label="Open project" value={project?.id ?? ""} disabled={loading || busy !== null}
           onChange={(event) => void handleOpen(event.target.value)} className={inputClass}>
           <option value="">{loading ? "Loading projects…" : "Select a project"}</option>
+          {project && !projects.some(item => item.id === project.id) && <option value={project.id}>{project.name}</option>}
           {projects.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
         </select>
       </div>
@@ -290,7 +303,7 @@ export default function Projects({ connection, home, initialProject, automation 
       <div id="editor-actions" />
       {connection}
     </header>
-    {(listError || (!project && busy === "open")) && <div className="editor-notice">
+    {(listError || busy === "open") && <div className="editor-notice">
       {listError ? <><span role="alert">{listError}</span><Button variant="secondary" onClick={() => setListAttempt((previous) => previous + 1)}>Reload projects</Button></> : "Opening project…"}
     </div>}
     {project ? (clipping ? <ClippingWorkspace key={project.id} project={project} library={library}
@@ -305,7 +318,7 @@ export default function Projects({ connection, home, initialProject, automation 
           <form onSubmit={handleCreate} className="grid gap-2">
             <label htmlFor="project-name">Project name</label>
             <input id="project-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={120} className={inputClass} required />
-            <Button disabled={busy !== null || !name.trim()}>Create project</Button>
+            <Button disabled={busy !== null || !name.trim()}>{busy === "create" ? "Creating…" : "Create project"}</Button>
           </form>
         </details>
       </aside>

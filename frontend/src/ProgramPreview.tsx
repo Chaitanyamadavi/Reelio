@@ -110,15 +110,20 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
     const start = performance.now()
     const origin = at.current >= span ? 0 : at.current
     let frame: number
+    const rate = project.settings.frame_rate
+    const interval = 1000 / Math.min(rate.numerator / rate.denominator, mode === "eco" ? 30 : 60)
+    let lastFrame = -1
     function tick(now: number) {
       const next = Math.min(span, origin + Math.round((now - start) * 1000))
-      setTime(next)
+      const index = Math.floor((now - start) / interval)
+      if (next === span || index !== lastFrame) setTime(next)
+      lastFrame = index
       if (next < span) frame = requestAnimationFrame(tick)
       else setPlaying(false)
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [playing, setPlaying, setTime, span])
+  }, [playing, setPlaying, setTime, span, mode, project.settings.frame_rate])
 
   useEffect(() => {
     const element = video.current
@@ -136,9 +141,16 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
   useEffect(() => {
     const element = video.current
     if (!element) return
-    if (playing) void element.play().catch(() => {})
+    if (playing) void element.play().then(() => {
+      if (element === video.current) setError({ message: "" })
+    }).catch(error => {
+      if (element === video.current && error.name !== "AbortError") {
+        setPlaying(false)
+        setError({ source, message: "Playback failed. Check the source or try a preview proxy." })
+      }
+    })
     else if (!element.paused) element.pause()
-  }, [playing, source])
+  }, [playing, source, setPlaying])
 
   useEffect(() => {
     if (video.current) video.current.volume = Math.min(1, 10 ** ((mix?.source_gain_db ?? 0) / 20))

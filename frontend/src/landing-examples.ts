@@ -1,6 +1,14 @@
-const examples = import.meta.glob<string>("@/assets/*.{mp4,webp}", { eager: true, query: "?url", import: "default" })
+// Only explicitly approved clips belong here. Import their local URLs individually.
+// Historical fixtures in assets/ are never discovered or shipped automatically.
+export type GalleryMedia = {
+  kind: "reference" | "render"
+  src: string
+  poster?: string
+  credit: string
+}
 
-export function example(name: string) {
-  const src = examples[`/src/assets/${name}.mp4`]
-  return src ? { src, poster: examples[`/src/assets/${name === "reelio-demo" ? "demo-poster" : name}.webp`] } : undefined
+const media: Partial<Record<string, GalleryMedia>> = {}
+
+export function example(id: string) {
+  return media[id]
 }

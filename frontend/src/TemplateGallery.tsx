@@ -17,12 +17,12 @@ export default function TemplateGallery({ styles, selected, onSelect }: Props) {
   const [query, setQuery] = useState("")
   const [limit, setLimit] = useState("")
   const player = useRef<HTMLVideoElement | null>(null)
-  const templates = styles.flatMap(({ id, style }) => {
+  // Project-saved styles have UUIDs and remain available in the style selector.
+  const templates = styles.filter(({ id }) => !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)).map(({ id, style }) => {
     const video = example(id)
-    if (!video) return []
     const captions = style.captions ? style.captions.replaceAll("_", " ") + " captions" : "No captions"
     const description = [pacing[style.cut], captions].join(" · ")
-    return [{ id, video, description, name: style.name, seconds: style.target_duration_us / 1_000_000 }]
+    return { id, video, description, name: style.name, seconds: style.target_duration_us / 1_000_000 }
   })
   if (!templates.length) return null
 
@@ -61,15 +61,18 @@ export default function TemplateGallery({ styles, selected, onSelect }: Props) {
         onClick={() => { stopPreview(); setQuery(""); setLimit("") }}>Clear filters</Button>}
     </div>
     <div className="short-form-examples">
-      {visible.map(({ id, name, seconds, description, video }) => <article key={id}>
+      {visible.map(({ id, name, seconds, description, video }) => <article key={id} className={selected === id ? "is-selected" : undefined}>
         <h3>{name}</h3>
-        <video src={video.src} poster={video.poster} controls playsInline preload="none"
-          aria-label={name + " rendered example"} onPlay={event => {
+        {video && <figure>
+          <figcaption>{video.kind === "reference" ? "Reference video" : "Rendered in Reelio"} · {video.credit}</figcaption>
+          <video src={video.src} poster={video.poster} controls playsInline preload="none"
+          aria-label={name + (video.kind === "reference" ? " reference video" : " Reelio render")} onPlay={event => {
             if (player.current !== event.currentTarget) stopPreview()
             player.current = event.currentTarget
           }} />
+        </figure>}
         <p>{seconds} s target · {description}</p>
-        <Button type="button" size="sm" variant="outline" aria-pressed={selected === id}
+        <Button type="button" size="sm" variant={selected === id ? "default" : "outline"} aria-pressed={selected === id}
           onClick={() => { stopPreview(); onSelect(id) }} aria-label={"Use " + name}>
           {selected === id ? "Selected" : "Use template"}
         </Button>

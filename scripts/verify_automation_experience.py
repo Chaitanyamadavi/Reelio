@@ -1,4 +1,4 @@
-"""Exercise the authenticated Reelio browser workflow with synthetic footage."""
+"""Exercise the authenticated Reelio browser workflow with synthetic or authorized footage."""
 
 import argparse
 import json
@@ -26,7 +26,7 @@ def verify(origin, chrome, output, footage=None, footage_start=105):
                 "-f",
                 "lavfi",
                 "-i",
-                "sine=f=440:d=4",
+                "aevalsrc=0.09*sin(2*PI*146.83*t)+0.05*sin(2*PI*220*t)+0.03*sin(2*PI*293.66*t):d=4,afade=t=in:d=0.3,afade=t=out:st=1.2:d=0.8",
                 "-map",
                 "0:v:0",
                 "-map",
@@ -34,7 +34,7 @@ def verify(origin, chrome, output, footage=None, footage_start=105):
                 "-t",
                 "4",
                 "-vf",
-                "scale=640:-2,fps=30",
+                "scale=1280:-2,fps=30",
                 "-c:v",
                 "libx264",
                 "-pix_fmt",
@@ -93,7 +93,7 @@ def verify(origin, chrome, output, footage=None, footage_start=105):
             executable_path=chrome, headless=True, args=["--disable-dev-shm-usage"]
         )
         page = browser.new_page(
-            viewport={"width": 1440, "height": 1024}, device_scale_factor=1
+            viewport={"width": 1366, "height": 768}, device_scale_factor=1
         )
         page.goto(origin)
         expect(
@@ -109,8 +109,7 @@ def verify(origin, chrome, output, footage=None, footage_start=105):
             "(section) => section.scrollIntoView({block: 'start', behavior: 'instant'})"
         )
         page.screenshot(path=output / "desktop-skills.png")
-        page.get_by_role("button", name="Play Clean Cut example").click()
-        expect(page.get_by_label("Clean Cut rendered example")).to_be_visible()
+        expect(page.locator("video")).to_have_count(0)
         page.get_by_role("button", name="Use this style: Cinematic Intro").click()
         dialog = page.get_by_role("dialog")
         expect(dialog.get_by_text("Signed in", exact=True)).to_be_visible(
@@ -122,6 +121,7 @@ def verify(origin, chrome, output, footage=None, footage_start=105):
         dialog.get_by_label("Source footage").set_input_files(str(fixture))
         dialog.get_by_label("Reference video").set_input_files(str(reference))
         dialog.get_by_role("checkbox").check()
+        page.screenshot(path=output / "new-edit.png", animations="disabled")
         dialog.get_by_role("button", name="Start editing").click()
         expect(page.get_by_role("heading", name="AI Director")).to_be_visible(
             timeout=30_000
@@ -154,6 +154,9 @@ def verify(origin, chrome, output, footage=None, footage_start=105):
         page.wait_for_function(
             "() => document.querySelector('video[aria-label=\"Edited preview video\"]').readyState >= 2"
         )
+        assert page.evaluate(
+            "document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight"
+        )
         page.screenshot(path=output / "desktop-editor.png")
         page.get_by_label("Request a change").fill(
             "Keep the same two-second selection and cinematic style. Replace the opening title with Gold Horizon and make the accent a brighter gold."
@@ -172,6 +175,10 @@ def verify(origin, chrome, output, footage=None, footage_start=105):
         page.get_by_role("button", name="Approve and export", exact=True).click()
         download = page.get_by_role("link", name="Download finished video")
         expect(download).to_be_visible(timeout=100_000)
+        page.wait_for_function(
+            """() => document.querySelector('video[aria-label="Edited preview video"]').readyState >= 2"""
+        )
+        page.screenshot(path=output / "finished.png")
         href = download.get_attribute("href")
         exported = output / "authenticated-edit.mp4"
         exported.write_bytes(page.request.get(origin + href).body())
@@ -182,13 +189,36 @@ def verify(origin, chrome, output, footage=None, footage_start=105):
                     "-v",
                     "error",
                     "-show_entries",
-                    "stream=codec_type,codec_name,width,height,avg_frame_rate,nb_frames:format=duration",
+                    "stream=codec_type,codec_name,width,height,avg_frame_rate,nb_frames,start_time,duration:format=duration",
                     "-of",
                     "json",
                     str(exported),
                 ],
                 text=True,
             )
+        )
+        video, audio = probe["streams"]
+        assert video["codec_name"] == "h264" and audio["codec_name"] == "aac"
+        assert (video["width"], video["height"]) == (1920, 1080)
+        assert video["avg_frame_rate"] == "30/1" and int(video["nb_frames"]) == 60
+        for stream in (video, audio):
+            assert float(stream["start_time"]) == 0
+            assert abs(float(stream["duration"]) - 2) < 1 / 30
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-xerror",
+                "-threads",
+                "1",
+                "-i",
+                exported,
+                "-f",
+                "null",
+                "-",
+            ],
+            check=True,
         )
         snapshot = page.request.get(project_api + "/snapshot").json()
         assert snapshot["revision"] == 2, snapshot["revision"]
@@ -229,12 +259,30 @@ def verify(origin, chrome, output, footage=None, footage_start=105):
             timeout=15_000
         )
         assert page.request.get(project_api + "/snapshot").json()["revision"] == 2
+        latest = page.request.get(project_api + "/automation").json()
+        session_api = project_api + "/director/sessions/" + latest["session"]
+        completed = page.request.get(session_api + "/status").json()
+        assert completed["status"] == "succeeded"
+        report = completed["renders"][-1]["report"]
+        assert report["clipped_samples"] == 0 and report["audio_offset_us"] == 0
+        finalized = page.request.post(
+            session_api + "/finalize", data={"revision": completed["revision"]}
+        )
+        assert finalized.ok and finalized.json()["status"] == "finalized"
+        page.reload()
+        expect(
+            page.get_by_text("This Director session is finalized.", exact=False)
+        ).to_be_visible(timeout=15000)
+        expect(download).to_be_visible()
+        expect(page.get_by_role("button", name="Send refinement")).to_have_count(0)
         browser.close()
     evidence = {
         "project": project,
         "agent": "authenticated Codex",
         "revision": snapshot["revision"],
         "cancelled_refinement_preserved_revision": True,
+        "finalized": True,
+        "quality": report,
         "export": probe,
     }
     (output / "verification.json").write_text(

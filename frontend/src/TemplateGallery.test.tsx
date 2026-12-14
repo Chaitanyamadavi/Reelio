@@ -1,7 +1,10 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
+import { example } from "./landing-examples"
 import TemplateGallery from "./TemplateGallery"
 import type { Style } from "@/lib/clipping"
+
+vi.mock("./landing-examples", () => ({ example: vi.fn() }))
 
 const base: Style = {
   name: "Clean Podcast", target_duration_us: 30_000_000, captions: "podcast", caption_y: 79,
@@ -12,7 +15,7 @@ const base: Style = {
 const styles = [
   { id: "clean-podcast", style: base },
   { id: "recap-montage", style: { ...base, name: "Recap Montage", cut: "shots", captions: null, target_duration_us: 20_000_000 } },
-  { id: "custom-uuid", style: { ...base, name: "Saved custom" } },
+  { id: "3c464c72-1b5d-4c94-a21e-1cf7d44ff269", style: { ...base, name: "Saved custom" } },
 ]
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
@@ -21,6 +24,7 @@ it("combines treatment search with duration and preserves the selection across f
   render(<TemplateGallery styles={styles} selected="clean-podcast" onSelect={choose} />)
   fireEvent.click(screen.getByText("Short-form templates"))
   expect(screen.getByText("2 of 2 templates")).toBeTruthy()
+  expect(document.querySelector("video")).toBeNull()
   expect(screen.queryByText("Saved custom")).toBeNull()
   fireEvent.change(screen.getByLabelText("Find a template"), {target: {value: "  No  SHOT "}})
   expect(screen.queryByText("Clean Podcast")).toBeNull()
@@ -35,12 +39,18 @@ it("combines treatment search with duration and preserves the selection across f
 })
 
 it("pauses the active example on switching, filtering and closing", () => {
+  vi.mocked(example).mockImplementation(id => ({
+    src: id + ".mp4", poster: id + ".webp", credit: "Studio",
+    kind: id === "clean-podcast" ? "reference" : "render",
+  }))
   const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
   render(<TemplateGallery styles={styles} selected="clean-podcast" onSelect={vi.fn()} />)
   const summary = screen.getByText("Short-form templates")
   fireEvent.click(summary)
-  const first = screen.getByLabelText("Clean Podcast rendered example")
-  const second = screen.getByLabelText("Recap Montage rendered example")
+  const first = screen.getByLabelText("Clean Podcast reference video")
+  const second = screen.getByLabelText("Recap Montage Reelio render")
+  expect(screen.getByText("Reference video · Studio")).toBeTruthy()
+  expect(screen.getByText("Rendered in Reelio · Studio")).toBeTruthy()
   expect(first.getAttribute("preload")).toBe("none")
   expect(first.getAttribute("poster")).toContain("clean-podcast")
   fireEvent.play(first)

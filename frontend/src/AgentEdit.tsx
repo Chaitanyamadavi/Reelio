@@ -36,11 +36,12 @@ function AgentPicker({ provider, select, disabled, report }: {
   provider: Provider; select: (next: Provider) => void; disabled: boolean; report: (ready: boolean) => void
 }) {
   const [connections, setConnections] = useState<Connections>()
-  const [checking, setChecking] = useState(false)
+  const [checking, setChecking] = useState(true)
   const [error, setError] = useState("")
   async function check() {
     setChecking(true)
     setError("")
+    setConnections(undefined)
     try { setConnections(await directorRequest<Connections>("/editor/agents")) }
     catch (error) { setError(errorText(error)) }
     finally { setChecking(false) }
@@ -49,6 +50,7 @@ function AgentPicker({ provider, select, disabled, report }: {
     let active = true
     void directorRequest<Connections>("/editor/agents").then(value => { if (active) setConnections(value) })
       .catch(error => { if (active) setError(errorText(error)) })
+      .finally(() => { if (active) setChecking(false) })
     return () => { active = false }
   }, [])
   const connection = connections?.[provider]
@@ -64,7 +66,7 @@ function AgentPicker({ provider, select, disabled, report }: {
     <div className="agent-connection">
       {connection === "ready" ? <span className="connected"><Check size={14} /> Signed in</span> :
         <span>{checking || !connections && !error ? "Checking your agents…" : connection === "missing" ? "Agent not installed" : "Sign in to connect"}</span>}
-      {connection !== "ready" && <Button variant="outline" size="sm" type="button" disabled={disabled || checking} onClick={() => void check()}>Check again</Button>}
+      {!checking && connection !== "ready" && <Button variant="outline" size="sm" type="button" disabled={disabled || checking} onClick={() => void check()}>Check again</Button>}
     </div>
     {connections && connection !== "ready" && <p>Install and sign in to {providerNames[provider]}, then return here.
       {" "}<a href={provider === "codex" ? "https://developers.openai.com/codex/cli" : "https://code.claude.com/docs/en/quickstart"} target="_blank" rel="noreferrer">Setup guide</a></p>}
@@ -108,7 +110,7 @@ export function NewEdit({ style, open, close }: { style: Style; open: (project: 
 
   async function begin(event: FormEvent) {
     event.preventDefault()
-    if (controller.current || !ready || !allowed || !files.length || (!instruction.trim() && style === "custom")) return
+    if (controller.current || !ready || !allowed || !files.length || files.length > 12 || (!instruction.trim() && style === "custom")) return
     const pending = new AbortController()
     controller.current = pending
     setError("")
@@ -133,6 +135,7 @@ export function NewEdit({ style, open, close }: { style: Style; open: (project: 
       const sources = []
       for (const file of files) sources.push(await add(file))
       const references = reference ? [await add(reference)] : []
+      if (pending.signal.aborted) throw new DOMException("Import cancelled", "AbortError")
       setProgress("Starting your edit…")
       const job = await submitEdit(current.project.id, provider, style, instruction, sources, references)
       remember(sessionKey(current.project.id), job.session)
@@ -153,7 +156,8 @@ export function NewEdit({ style, open, close }: { style: Style; open: (project: 
         required={style === "custom"} onChange={event => setInstruction(event.target.value)} /></label>
       <label className="upload-choice"><FileVideo size={18} /> Source footage
         <input type="file" accept="video/*,.mkv,.m4v" multiple required disabled={!!progress}
-          onChange={event => setFiles(Array.from(event.target.files ?? []).slice(0, 12))} /></label>
+          onChange={event => setFiles(Array.from(event.target.files ?? []))} /></label>
+      {files.length > 12 && <p role="alert">Choose up to 12 source videos per edit.</p>}
       <label className="upload-choice">Reference video <span>Optional</span>
         <input type="file" accept="video/*,.mkv,.m4v" disabled={!!progress}
           onChange={event => setReference(event.target.files?.[0])} /></label>
@@ -162,8 +166,8 @@ export function NewEdit({ style, open, close }: { style: Style; open: (project: 
       {progress && <p role="status">{progress}</p>}
       {error && <p role="alert" className="brief-error">{error}</p>}
       <div className="brief-actions">
-        <Button type="submit" disabled={!!progress || !ready || !allowed || !files.length}>Start editing <ArrowRight size={15} /></Button>
-        {progress && <Button type="button" variant="outline" onClick={() => controller.current?.abort()}>Pause import</Button>}
+        <Button type="submit" disabled={!!progress || !ready || !allowed || !files.length || files.length > 12 || (!instruction.trim() && style === "custom")}>Start editing <ArrowRight size={15} /></Button>
+        {progress && progress !== "Starting your edit…" && <Button type="button" variant="outline" onClick={() => controller.current?.abort()}>Pause import</Button>}
         {error && stagedProjectId && <Button type="button" variant="ghost" onClick={() => open(stagedProjectId)}>Open project</Button>}
       </div>
     </form>
@@ -191,8 +195,8 @@ function renderUrl(root: string, render: Render) {
   return `/api${root}/renders/${render.id}/content`
 }
 
-export default function AgentEdit({ project, onEdited, onPreview }: {
-  project: Project; onEdited: () => void; onPreview: (url: string) => void
+export default function AgentEdit({ project, revision, onEdited, onPreview }: {
+  project: Project; revision?: number; onEdited: () => void; onPreview: (url: string, revision: number) => void
 }) {
   const [provider, setProvider] = useState(savedProvider)
   const [connected, setConnected] = useState(false)
@@ -211,48 +215,60 @@ export default function AgentEdit({ project, onEdited, onPreview }: {
     let alive = true
     let timer: number
     async function refresh() {
+      let delay = 5000
       try {
+        if (document.hidden) return
         const next = await directorRequest<Job | null>(`/projects/${project.id}/automation`)
         if (!alive) return
+        if (next?.status === "working") delay = 1200
         setJob(next)
         if (next) { setSession(next.session); remember(sessionKey(project.id), next.session) }
       } catch { /* Keep the current edit visible across temporary connection issues. */ }
-      finally { if (alive) timer = window.setTimeout(() => void refresh(), 1200) }
+      finally { if (alive) timer = window.setTimeout(() => void refresh(), delay) }
     }
     void refresh()
     return () => { alive = false; window.clearTimeout(timer) }
-  }, [project.id])
+  }, [project.id, job?.id])
 
   useEffect(() => {
     if (!session) return
     let alive = true
     let timer: number
     async function refresh() {
+      let delay = 4000
       try {
+        if (document.hidden) return
         const next = await directorRequest<Status>(`${root}/status`)
+        if (next.status === "running" || next.status === "queued") delay = 950
         if (alive) setStatus(next)
       } catch { /* A legacy or removed session can be replaced with a new edit. */ }
-      finally { if (alive) timer = window.setTimeout(() => void refresh(), 950) }
+      finally { if (alive) timer = window.setTimeout(() => void refresh(), delay) }
     }
     void refresh()
     return () => { alive = false; window.clearTimeout(timer) }
-  }, [root, session])
+  }, [root, session, job?.status, status?.status])
 
   const currentPlan = status?.session_id === session && (!job?.review || job.review.plan_id === status?.plan_id)
-  const pending = currentPlan && status?.status === "approval" ? status.receipts.find(item => item.status !== "succeeded") : undefined
-  const isExport = status?.receipts.at(-1)?.stage_id === pending?.stage_id
-  const preview = status?.renders.findLast(render => render.preview && render.status === "succeeded")
-  const final = status?.renders.findLast(render => !render.preview && render.status === "succeeded")
+  const finalized = status?.session_id === session && status.status === "finalized"
+  const waiting = currentPlan && status?.status === "approval" ? status.receipts.find(item => item.status !== "succeeded") : undefined
+  const isExport = !!waiting && status?.receipts.at(-1)?.stage_id === waiting.stage_id
+  // A cancelled refinement leaves the previously reviewed preview available.
+  const pending = job?.status === "ready" || (isExport && job?.status !== "working") ? waiting : undefined
+  const renders = status?.session_id === session ? status.renders : []
+  const preview = renders.findLast(render => render.preview && render.status === "succeeded")
+  const final = renders.findLast(render => !render.preview && render.status === "succeeded")
   // Show the last completed preview during a refinement, including if the new run fails.
   const previewUrl = preview ? renderUrl(root, preview) : ""
   const announced = useRef("")
   useEffect(() => {
-    if (previewUrl && previewUrl !== announced.current) {
+    if (preview && previewUrl && previewUrl !== announced.current) {
       announced.current = previewUrl
-      onPreview(previewUrl)
+      onPreview(previewUrl, preview.revision)
       onEdited()
     }
-  }, [previewUrl, onEdited, onPreview])
+  }, [preview, previewUrl, onEdited, onPreview])
+  const stalePreview = isExport && preview && revision !== undefined && revision > preview.revision
+  const hasVideo = project.assets.some(asset => asset.kind === "video" && asset.duration_us)
   const working = job?.status === "working" || status?.status === "running" || status?.status === "queued"
 
   async function run(operation: () => Promise<void>) {
@@ -265,7 +281,7 @@ export default function AgentEdit({ project, onEdited, onPreview }: {
 
   function send(event: FormEvent) {
     event.preventDefault()
-    if (!allowed || !connected || working || !(style !== "custom" || instruction.trim())) return
+    if (!allowed || !connected || !hasVideo || working || !(style !== "custom" || instruction.trim())) return
     void run(async () => {
       const next = await submitEdit(project.id, provider, style, instruction, undefined, undefined, session ?? undefined)
       remember(sessionKey(project.id), next.session)
@@ -274,7 +290,7 @@ export default function AgentEdit({ project, onEdited, onPreview }: {
   }
 
   function approve() {
-    if (!pending || !status?.plan_id) return
+    if (!pending || stalePreview || !status?.plan_id) return
     void run(async () => {
       if (!pending.approved) {
         const path = `${root}/stages/${pending.stage_id}`
@@ -289,23 +305,25 @@ export default function AgentEdit({ project, onEdited, onPreview }: {
   return <section className="agent-edit" aria-labelledby="agent-edit-heading">
     <div className="director-heading"><span aria-hidden="true"><Sparkles size={17} /></span><h2 id="agent-edit-heading">AI Director</h2></div>
     {job?.status === "working" && <p role="status">{job.stage}…</p>}
-    {status?.status === "running" && job?.status !== "working" && <p role="status">Preparing your video…</p>}
+    {(status?.status === "running" || status?.status === "queued") && job?.status !== "working" && <p role="status">Preparing your video…</p>}
     {job?.status === "failed" && <p role="alert" className="brief-error">{job.stage}</p>}
     {job?.status === "cancelled" && <p role="status">Edit cancelled.</p>}
     {currentPlan && job?.summary && job.status === "ready" && <p className="direction-summary">{job.summary}</p>}
     {currentPlan && job?.warning && <p role="status">{job.warning}</p>}
-    {status?.status === "failed" && <p role="alert" className="brief-error">The video could not be prepared. Try again or request a revised edit.</p>}
-    {pending && job?.status !== "working" && <div className="review-step">
+    {status?.status === "failed" && <p role="alert" className="brief-error">{status.detail || "The video could not be prepared."} Try again or request a revised edit.</p>}
+    {pending && stalePreview && <p role="status">The timeline changed after this preview. Use Export for your current timeline or request a new edit.</p>}
+    {pending && !stalePreview && <div className="review-step">
       <strong>{isExport ? "Preview ready" : "Your edit is ready to apply"}</strong>
       {!isExport && job?.review && <ProposedEdit review={job.review} project={project} />}
       <p>{isExport ? "Watch the preview, request a change, or approve the final export." : "Approve the proposed changes to see your preview."}</p>
       <Button type="button" disabled={busy} onClick={approve}>{isExport ? "Approve and export" : "Approve edit"}</Button>
     </div>}
-    {final && <a className="download-result" href={renderUrl(root, final)} download="reelio-export.mp4">Download finished video <ArrowRight size={15} /></a>}
+    {final && <a className="download-result" href={renderUrl(root, final)} download="reelio-export.mp4">{revision !== undefined && final.revision < revision ? `Download earlier export (revision ${final.revision})` : "Download finished video"} <ArrowRight size={15} /></a>}
     {(working || pending) && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void run(async () => {
       if (job?.status === "working") await directorRequest(`/projects/${project.id}/automation/${job.id}/cancel`, "POST")
       else setStatus(await directorRequest<Status>(`${root}/cancel`, "POST"))
     })}>{working ? "Cancel current edit" : "Cancel this version"}</Button>}
+    {finalized ? <p role="status">This Director session is finalized. Use manual controls to keep editing, or start a new edit from the homepage.</p> :
     <form className="edit-brief" onSubmit={send}>
       <label>{session ? "Request a change" : "Describe your edit"}
         <textarea className={field} rows={3} maxLength={1400} value={instruction} disabled={working || busy}
@@ -314,14 +332,15 @@ export default function AgentEdit({ project, onEdited, onPreview }: {
       <label>Style<select aria-label="Style" className={field} value={style} disabled={working || busy} onChange={event => setStyle(event.target.value as Style)}>
         {recipes.map(recipe => <option key={recipe.id} value={recipe.id}>{recipe.title}</option>)}
       </select></label>
-      <details open={!connected || undefined}><summary>Connected agent</summary>
+      <details open={!connected || undefined}><summary>{connected ? "Connected agent" : "Agent setup"}</summary>
         <AgentPicker provider={provider} select={next => { setProvider(next); setAllowed(false) }} disabled={busy || !!working} report={setConnected} />
       </details>
       <Authorization provider={provider} checked={allowed} change={setAllowed} disabled={busy || !!working} />
-      <Button type="submit" disabled={busy || !!working || !connected || !allowed || !project.assets.length || !instruction.trim() && style === "custom"}>
+      {!hasVideo && <p>Import a video with a readable duration to start an AI edit.</p>}
+      <Button type="submit" disabled={busy || !!working || !connected || !allowed || !hasVideo || !instruction.trim() && style === "custom"}>
         {session ? "Send refinement" : "Start editing"} <ArrowRight size={15} />
       </Button>
-    </form>
+    </form>}
     {error && <p role="alert" className="brief-error">{error}</p>}
   </section>
 }
