@@ -14,6 +14,12 @@ An authorized request sends the user's instruction, numerical details about the 
 
 Reelio can build timed captions locally when the optional speech runtime and cached model are available. It reports when captions cannot be generated. Manual content and user approval requirements remain in effect. A failed or cancelled proposal does not edit the timeline. Saved plans and the project’s last agent session can be reopened. The provider quota applies to the existing account. Usage-limit failures appear in the Director and can be retried later or with the other client.
 
+## Source and reference sampling
+
+The browser planner measures up to three sources and two references. For videos shorter than 16 seconds it analyzes up to eight seconds from the beginning. Longer recordings use four seconds at the opening, two around the midpoint, and two at the end. The agent can select shots in the first hour, so longer recordings use that hour for sampling. The eight-second budget applies separately to each video.
+
+Each interval has its own source-relative start and absolute cut times in seconds. Gaps between samples contribute no cuts. The local analyzer compares all three color channels. The planner can use contrast, saturation, movement, silence, audio activity, candidate beats and the number of nearby cuts to guide an edit. These measurements are estimates. The client receives no filenames or video frames from this analysis. Earlier cached reports remain available by ID. A new request measures the footage with the updated color comparison.
+
 ## Design and media
 
 The interaction was informed by OrionEdits' public homepage, before/after skill demos, and editor and agent walkthroughs. The layout builds on Reelio’s existing homepage and editing workspace. [OrionEdits homepage](https://orionedits.com/) · [Editor walkthrough](https://orionedits.com/docs/tutorial/editor/) · [Agent walkthrough](https://orionedits.com/docs/tutorial/mcp/)
