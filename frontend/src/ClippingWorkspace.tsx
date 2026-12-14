@@ -475,7 +475,7 @@ export default function ClippingWorkspace({ project, library, openProject }: {
                 ...acceptedStyle, grade: event.target.value || null,
               })}>
                 <option value="">Style default</option><option value="natural">Natural</option><option value="cinematic">Cinematic</option>
-                <option value="warm-film">Warm film</option><option value="clean-product">Clean product</option><option value="monochrome">Monochrome</option>
+                <option value="warm-film">Warm film</option><option value="clean-product">Clean product</option><option value="monochrome">Monochrome</option><option value="silver-print">Silver print</option>
               </select></Field>
               {(["opening", "closing", "normalize", "denoise", "background_blur", "behind_subject", "transitions", "sound_effects"] as const).map((option) =>
                 <label key={option}><input type="checkbox" checked={acceptedStyle[option]}

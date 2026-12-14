@@ -47,6 +47,13 @@ COLOR_PRESETS: dict[ColorPreset, dict[str, float]] = {
         "temperature": 0.10,
     },
     "monochrome": {"saturation": -1, "contrast": 0.22},
+    "silver-print": {
+        "saturation": -0.68,
+        "contrast": 0.24,
+        "highlights": -0.30,
+        "shadows": 0.12,
+        "temperature": -0.17,
+    },
     "clean-product": {
         "contrast": 0.12,
         "saturation": 0.12,
