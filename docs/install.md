@@ -11,7 +11,7 @@ Reelio runs in your browser. The editor, projects and rendering run on your comp
 - A local filesystem, 4 GiB of RAM recommended at minimum, and free space for the runtime and your media. Higher-resolution work needs additional RAM and space.
 - Ubuntu Linux x64 is the verification platform. macOS and Windows, and all ARM64 combinations, require verification. Some optional Python packages may lack wheels for your platform.
 
-Use packages from your OS or the vendor. Reelio does not download Python, uv, FFmpeg, or Chromium. Run `reelio doctor` for a version, codec, free-space, memory and NVENC report. GPU encoding is optional. Pass an absolute executable to `--python`, `--uv`, `--ffmpeg`, `--ffprobe`, or `--chrome` to use a specific installation. Cache and executable selections are stored with the active runtime generation.
+Use packages from your OS or the vendor. Reelio does not download Python, uv, FFmpeg, or Chromium. Run `reelio doctor` for a version, codec, free-space, memory and NVENC report. The report also lists which optional agent executables are on PATH. Use your client’s sign-in flow before opening a natural-language edit. GPU encoding is optional. Pass an absolute executable to `--python`, `--uv`, `--ffmpeg`, `--ffprobe`, or `--chrome` to use a specific installation. Cache and executable selections are stored with the active runtime generation.
 
 ## Install a local tarball
 

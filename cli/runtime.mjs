@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { cp, lstat, mkdir, readFile, readdir, rm, statfs, writeFile } from "node:fs/promises"
+import { cp, lstat, mkdir, readFile, readdir, realpath, rm, statfs, writeFile } from "node:fs/promises"
 import { arch, freemem, platform, totalmem } from "node:os"
 import { dirname, isAbsolute, join, sep } from "node:path"
 import { active, atomic, cleanEnv, directory, executable, file, installationId, json, packageName, run, windows } from "./common.mjs"
@@ -69,7 +69,8 @@ export async function npmPath() {
   if (npm?.endsWith("npm-cli.js")) return npm
   for (const path of candidates.filter(Boolean)) {
     if (!isAbsolute(path) || !path.endsWith("npm-cli.js")) continue
-    if ((await lstat(path).catch(() => null))?.isFile()) return path
+    const resolved = await realpath(path).catch(() => null)
+    if (resolved && (await lstat(resolved).catch(() => null))?.isFile()) return resolved
   }
   return null
 }

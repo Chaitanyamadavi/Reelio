@@ -109,12 +109,20 @@ def verify(url: str, chrome: str, output: Path) -> dict:
         ).to_be_visible()
         project = page.get_by_label("Open project").input_value()
         page.get_by_label("Media file", exact=True).set_input_files(str(source))
+        manual = page.get_by_text("Add clips manually", exact=True)
+        if manual.is_visible():
+            manual.click()
         page.get_by_label("Media to add").select_option(label=source.name)
         page.get_by_role("button", name="Add to timeline").click()
         expect(
             page.get_by_role("button", name=re.compile("at 0 seconds"))
         ).to_be_visible()
+        workspace = page.locator("details.workspace-menu > summary")
+        if workspace.is_visible():
+            workspace.click()
         page.get_by_role("button", name="Export", exact=True).click()
+        if page.locator("details.workspace-menu[open]").is_visible():
+            workspace.click()
         results = {}
         for label, link in (
             ("Render preview", "reelio-preview.mp4"),
@@ -146,13 +154,33 @@ def verify(url: str, chrome: str, output: Path) -> dict:
             )
             verified = json.loads(probe)
             video, audio = verified["streams"]
+            assert video["codec_name"] == "h264"
+            if target.stem == "export":
+                assert (video["width"], video["height"]) == (1920, 1080)
+            else:
+                assert (video["width"], video["height"]) == (640, 360)
             assert video["avg_frame_rate"] == "30/1" and int(video["nb_frames"]) == 60
             assert (
                 audio["codec_name"] == "aac"
                 and float(verified["format"]["duration"]) == 2
             )
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-xerror",
+                    "-i",
+                    str(target),
+                    "-f",
+                    "null",
+                    "-",
+                ],
+                check=True,
+            )
             results[target.stem] = {
                 "probe": verified,
+                "decoded": True,
                 "seconds": round(monotonic() - start, 2),
             }
         page.screenshot(path=output / "editor.png")

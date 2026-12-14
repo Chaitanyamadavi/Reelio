@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { parse } from "./bin.mjs"
-import { active, atomic, executable, locked, paths, windows } from "./common.mjs"
+import { active, atomic, cleanEnv, executable, locked, paths, run, windows } from "./common.mjs"
 import { mcp, scope } from "./mcp.mjs"
 import { bundledUpgrade, compareVersions, supportedNode, verifyPackage } from "./runtime.mjs"
 import { backendHealthy } from "./supervisor.mjs"
@@ -78,6 +78,19 @@ test("runtime detection permits stable engine ranges and rejects relative execut
   await assert.rejects(executable([], "./ffmpeg"), /absolute/)
   assert.equal(await executable(["reelio-impossible-test-executable"]), null)
   assert(await executable([], process.execPath))
+})
+
+test("npm discovery resolves an npm CLI symlink on hosts using executable shims", { skip: windows }, async t => {
+  const p = await home(t)
+  const script = join(p.config, "npm-entry.mjs")
+  const link = join(p.config, "npm-cli.js")
+  await writeFile(script, "", { mode: 0o600 })
+  await symlink(script, link)
+  const result = run(process.execPath, ["--input-type=module", "-e",
+    'import { npmPath } from "./cli/runtime.mjs"; console.log(await npmPath())'],
+  { env: { ...cleanEnv(), PATH: "", npm_execpath: link } })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout.trim(), script)
 })
 
 test("installation state requires a ready generation and preserves existing projects", async t => {
