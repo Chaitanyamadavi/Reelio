@@ -4,7 +4,7 @@ import shutil
 import subprocess
 from collections import Counter
 from pathlib import Path
-from statistics import mean
+from statistics import mean, median
 from struct import iter_unpack
 from tempfile import TemporaryDirectory, TemporaryFile
 from time import monotonic
@@ -31,6 +31,7 @@ from .models import (
 SAMPLE_RATES = {"eco": 3, "balanced": 4, "performance": 6}
 REFERENCE_NOTES = (
     "Shot durations and cut counts are estimates from sampled abrupt picture changes.",
+    "The median shot duration excludes shots cut off by the analysis window.",
     "Balanced and Performance estimate camera movement and zoom when OpenCV is available. Subject motion can influence these estimates.",
     "Audio loudness is sampled RMS and peak in dBFS. Beat candidates are inferred from transients.",
     "Dialogue coverage and speech density require an attached timed transcript.",
@@ -212,6 +213,10 @@ def _optical_pair(cv2, np, previous, current, shifts, zooms, time_us):
     return shifts, zooms
 
 
+def _median_complete_shot(shots):
+    return round(median(shots[1:-1])) if len(shots) >= 4 else None
+
+
 def analyze_reference(
     asset, path, request, transcript, control: RenderControl, ffmpeg, report
 ):
@@ -308,6 +313,7 @@ def analyze_reference(
             cuts=tuple(cuts),
             shots_us=shots,
             average_shot_us=round(mean(shots)),
+            median_shot_us=_median_complete_shot(shots),
             cuts_per_minute=round(len(cuts) * 60_000_000 / max(1, length), 2),
             movement=_fraction((mean(motion) if motion else 0) * 4),
             camera_shift=_fraction(mean(shifts)) if shifts else None,
@@ -335,9 +341,27 @@ def reference_profile(project_id, reference: Reference, name: str) -> Profile:
             "Wait for a completed reference analysis before deriving a style."
         )
     metrics = reference.metrics
+    typical_shot = metrics.median_shot_us or _median_complete_shot(metrics.shots_us)
+    speech_rate = metrics.words_per_minute
+    caption_density = None
+    if (
+        speech_rate is not None
+        and metrics.sampled_us >= 6_000_000
+        and (metrics.dialogue or 0) >= 0.30
+        and speech_rate * metrics.sampled_us >= 12 * 60_000_000
+    ):
+        if speech_rate >= 165:
+            caption_density = "dense"
+        elif speech_rate < 110:
+            caption_density = "sparse"
+        else:
+            caption_density = "balanced"
     return Profile(
         name=name,
-        average_shot_us=max(500_000, min(900_000_000, metrics.average_shot_us)),
+        average_shot_us=max(
+            500_000, min(900_000_000, typical_shot or metrics.average_shot_us)
+        ),
+        caption_density=caption_density,
         cut_aggressiveness=_fraction(metrics.cuts_per_minute / 36),
         palette=metrics.colours,
         contrast=round(max(-0.35, min(0.35, (metrics.contrast - 0.5) * 0.6)), 3),
@@ -356,14 +380,14 @@ def reference_profile(project_id, reference: Reference, name: str) -> Profile:
         reference_id=reference.id,
         reference_project_id=project_id,
         confidence={
-            "pacing": 0.68 if metrics.cuts else 0.35,
+            "pacing": 0.68 if typical_shot else 0.45 if metrics.cuts else 0.35,
             "camera": 0.52 if metrics.camera_shift is not None else 0,
             "palette": 0.77,
             "audio": 0.82 if metrics.audio_rms_dbfs is not None else 0,
             "speech": 0.7 if metrics.dialogue is not None else 0,
             "transitions": 0.32,
         },
-        notes="Derived from sampled appearance and timing. Caption, layout, transition and brand choices remain editable.",
+        notes="Derived from sampled appearance and timing. Transcript pace can suggest caption grouping. Layout, typography and transition choices remain editable.",
     )
 
 
@@ -387,7 +411,7 @@ def compatibility(profile: Profile) -> Compatibility:
         "Transitions are represented by supported edits, with no reconstruction of transition shapes.",
     ]
     unsupported = [
-        "Reference fonts, caption placement, text density and animation curves are not inferred.",
+        "Reference fonts, caption placement, on-screen text density and animation curves are not inferred.",
         "Rendered reference assets, logos, creator graphics and music are not copied.",
         "Music separation, creator workflow reconstruction and exact reference matching are unavailable.",
     ]

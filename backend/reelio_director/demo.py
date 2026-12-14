@@ -122,11 +122,19 @@ class Demo:
             "-f",
             "lavfi",
             "-i",
-            "smptebars=s=320x180:r=30:d=2",
+            "color=c=0xE7C18C:s=320x180:r=30:d=0.333333",
             "-f",
             "lavfi",
             "-i",
-            "testsrc2=s=320x180:r=30:d=2",
+            "color=c=0x163843:s=320x180:r=30:d=0.666667",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0xE7C18C:s=320x180:r=30:d=0.666667",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x180:r=30:d=2.333333",
             "-f",
             "lavfi",
             "-i",
@@ -134,11 +142,11 @@ class Demo:
             "-filter_complex_threads",
             1,
             "-filter_complex",
-            "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+            "[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0[v]",
             "-map",
             "[v]",
             "-map",
-            "2:a",
+            "4:a",
             "-c:v",
             "libx264",
             "-threads",
@@ -225,7 +233,11 @@ class Demo:
                 project_id=project,
                 reference_id=measured["id"],
             )
-            assert measured["metrics"]["cuts"]
+            assert measured["metrics"]["median_shot_us"]
+            assert (
+                measured["metrics"]["median_shot_us"]
+                < measured["metrics"]["average_shot_us"]
+            )
             cache_start = monotonic()
             cached = await call(
                 "analyze_reference_style",
@@ -326,9 +338,18 @@ class Demo:
             )
             second_plan = revised["versions"][-1]["plan"]
             await call("execute_editing_plan", **args, plan_id=second_plan["id"])
-        second = await_status(
-            lambda: completed(self.request("GET", f"{root}/status")), timeout=75
-        )
+            second = await poll("get_plan_status", {"running", "queued"}, **args)
+            for _ in second_plan["stages"]:
+                if second["status"] != "approval":
+                    break
+                stage = next(
+                    receipt["stage_id"]
+                    for receipt in second["receipts"]
+                    if receipt["status"] == "waiting"
+                )
+                self.approval(root, stage)
+                await call("resume_editing_plan", **args, plan_id=second_plan["id"])
+                second = await poll("get_plan_status", {"running", "queued"}, **args)
         assert second["status"] == "succeeded", second
         revised_preview = self.save(
             root, second["renders"][-2], "reference-guided-revised-preview"

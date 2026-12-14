@@ -13,13 +13,15 @@ from reelio_api.projects import get_project_store
 from reelio_clipping.demo import ffmpeg, sha
 from reelio_core.cut import AddClip
 from reelio_core.errors import EditConflict, InvalidEdit
-from reelio_core.models import ProjectSettings, TextStyle
+from reelio_core.models import MediaAsset, ProjectSettings, TextStyle
 from reelio_core.store import ProjectStore
 from reelio_director.models import (
     CreativeBrief,
     Format,
     Moment,
     Profile,
+    Reference,
+    ReferenceMetrics,
     ReferenceRequest,
 )
 from reelio_director.plans import (
@@ -30,6 +32,7 @@ from reelio_director.plans import (
     Stage,
     recipe_plan,
 )
+from reelio_director.reference import reference_profile
 from reelio_director.sessions import Director
 from reelio_render.jobs import ExportJobs
 
@@ -350,3 +353,138 @@ def test_reference_cache_style_roles_and_context_pagination(project, video):
             assert response.status_code == 422
     finally:
         app.dependency_overrides.clear()
+
+
+def test_reference_style_uses_complete_shots_and_suggests_grouping_from_speech():
+    project = uuid4()
+    metrics = ReferenceMetrics(
+        aspect="9:16",
+        duration_us=8_000_000,
+        sampled_us=8_000_000,
+        cadence_fps=3,
+        frames=24,
+        cuts=(500_000, 2_500_000, 4_500_000, 6_500_000),
+        shots_us=(500_000, 2_000_000, 2_000_000, 2_000_000, 1_500_000),
+        average_shot_us=1_600_000,
+        cuts_per_minute=30,
+        movement=0.1,
+        colours=(),
+        contrast=0.3,
+        saturation=0.4,
+        words_per_minute=180,
+        dialogue=0.65,
+    )
+    # Old cached analyses omit the median field. The complete intervals are still available.
+    reference = Reference(
+        id=uuid4(),
+        request=ReferenceRequest(asset_id=uuid4()),
+        status="succeeded",
+        metrics=metrics,
+    )
+    profile = reference_profile(project, reference, "Fast delivery")
+    assert profile.average_shot_us == 2_000_000
+    assert profile.caption_density == "dense"
+    assert profile.reference_id == reference.id
+
+    weak_metrics = metrics.model_copy(
+        update={
+            "dialogue": 0.1,
+            "shots_us": (1_000_000, 7_000_000),
+            "average_shot_us": 4_000_000,
+        }
+    )
+    weak_profile = reference_profile(
+        project,
+        reference.model_copy(update={"metrics": weak_metrics}),
+        "Few observations",
+    )
+    assert weak_profile.average_shot_us == 4_000_000
+    assert weak_profile.caption_density is None
+
+
+@pytest.mark.parametrize("durations", [(1_000_000, 5_000_000), (5_000_000, 1_000_000)])
+def test_reference_recipe_fills_duration_with_uneven_source_lengths(project, durations):
+    store, identifier, brief, _, _ = project
+    assets = tuple(
+        MediaAsset(filename=f"{index}.mp4", kind="video", duration_us=duration)
+        for index, duration in enumerate(durations)
+    )
+    snapshot = store.project_snapshot(identifier)
+    fresh = snapshot.project.model_copy(update={"assets": assets})
+    intent = brief.model_copy(
+        update={
+            "sources": tuple(asset.id for asset in assets),
+            "references": (),
+            "duration_us": 5_000_000,
+        }
+    )
+    profile = Profile(average_shot_us=1_000_000, caption_density="dense")
+    plan = recipe_plan(
+        fresh,
+        snapshot.revision,
+        intent,
+        Recipe(
+            workflow="reference-guided",
+            profile_id=profile.id,
+            transcript_id=uuid4(),
+            preview=False,
+        ),
+        profile,
+    )
+    operations = plan.stages[0].action.operations
+    cuts = [operation.edit for operation in operations if isinstance(operation, Cut)]
+    assert [(cut.asset_id, cut.source_end_us) for cut in cuts] == [
+        (assets[0].id, 1_000_000 if durations[0] == 1_000_000 else 4_000_000),
+        (assets[1].id, 1_000_000 if durations[1] == 1_000_000 else 4_000_000),
+    ]
+    assert any(
+        getattr(operation, "density", None) == "dense" for operation in operations
+    )
+
+
+def test_reference_analysis_reports_median_from_complete_shots(project, tmp_path):
+    store, identifier, _, director, _ = project
+    reference = tmp_path / "Alternating study.mp4"
+    ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=160x90:r=30:d=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=white:s=160x90:r=30:d=2",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=160x90:r=30:d=2",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=white:s=160x90:r=30:d=1",
+        "-filter_complex_threads",
+        1,
+        "-filter_complex",
+        "[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0[video]",
+        "-map",
+        "[video]",
+        "-c:v",
+        "libx264",
+        "-threads",
+        1,
+        reference,
+    )
+    (asset,) = store.import_generated(identifier, (reference,), lambda: None)
+    request = ReferenceRequest(asset_id=asset.id, sample_us=6_000_000)
+    job = director.analyze(store, identifier, request)
+    result = wait(lambda: director.reference(store, identifier, job.id))
+    assert result.status == "succeeded", result
+    assert result.metrics.shots_us == (1_000_000, 2_000_000, 2_000_000, 1_000_000)
+    assert result.metrics.average_shot_us == 1_500_000
+    assert result.metrics.median_shot_us == 2_000_000
+    assert (
+        director.save_profile(
+            store, source=(identifier, result.id), name="Alternating study"
+        ).average_shot_us
+        == 2_000_000
+    )
