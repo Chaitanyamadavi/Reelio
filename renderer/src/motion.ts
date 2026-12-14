@@ -26,7 +26,7 @@ export type MotionElement = {
 }
 
 export type Transition = {
-  kind: "crossfade" | "slide" | "wipe" | "fade_through_colour" | "scale"
+  kind: "crossfade" | "slide" | "wipe" | "fade_through_colour" | "scale" | "iris"
   direction: Direction; colour: string
   start_us: number; cut_us: number; end_us: number
   outgoing: string; incoming: string
@@ -141,4 +141,11 @@ export function transitionFrame(transition: Transition, time: number) {
     ? .5 * (time - transition.start_us) / (transition.cut_us - transition.start_us)
     : .5 * (transition.end_us - time) / (transition.end_us - transition.cut_us)
   return { before, progress, image: before ? transition.incoming : transition.outgoing }
+}
+
+export function irisMask(before: boolean, progress: number) {
+  const radius = 100 * (before ? progress : 1 - progress)
+  const inside = before ? "#000" : "transparent"
+  const outside = before ? "transparent" : "#000"
+  return `radial-gradient(circle farthest-corner, ${inside} ${radius}%, ${outside} ${radius}%)`
 }

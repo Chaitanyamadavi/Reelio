@@ -108,6 +108,7 @@ class SoundDesign(Command):
     )
     max_effects: Annotated[int, Field(strict=True, ge=1, le=40)] = 16
     gain_db: Gain = -13
+    include_scenes: bool = False
 
 
 AudioOperation = Annotated[
@@ -203,8 +204,10 @@ def extract(project: Project, mix: AudioMix, video_id: UUID) -> AudioMix:
 
 def add_effects(timeline: Timeline, mix: AudioMix, options: SoundDesign) -> AudioMix:
     span = picture_span(timeline)
+    if options.include_scenes:
+        span = max(span, max((scene.end_us for scene in timeline.scenes), default=0))
     if not span:
-        raise InvalidEdit("Add a picture clip before placing sound effects.")
+        raise InvalidEdit("Add a picture clip or scene before placing sound effects.")
     events: dict[int, Sound] = {
         item.start_us: "pop"
         if item.kind in ("callout", "image_overlay", "counter")
@@ -213,6 +216,12 @@ def add_effects(timeline: Timeline, mix: AudioMix, options: SoundDesign) -> Audi
     }
     for _start, cut, _end in timeline.transition_windows().values():
         events[cut] = "transition"
+    if options.include_scenes:
+        for scene in timeline.scenes:
+            if scene.start_us and any(
+                layer.kind in {"text", "motion"} for layer in scene.layers
+            ):
+                events.setdefault(scene.start_us, "rise")
     occupied = [
         clip
         for track in mix.tracks

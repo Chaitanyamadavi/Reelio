@@ -4,6 +4,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from pydantic import ValidationError
@@ -26,6 +27,7 @@ from reelio_core.models import (
 )
 from reelio_core.motion import (
     PRESETS,
+    PresetName,
     add_motion,
     add_transition,
     delete_transition,
@@ -128,7 +130,7 @@ def test_schemas_preserve_old_timeline_and_reject_invalid_motion_data():
 def test_presets_are_parameterized_and_motion_shares_the_undo_history(tmp_path):
     store = ProjectStore(tmp_path)
     project = store.create("Motion history", ProjectSettings())
-    assert len(PRESETS) == 7
+    assert set(PRESETS) == set(get_args(PresetName))
     first = make_preset(
         "cinematic_title",
         100_000,
@@ -451,3 +453,19 @@ def test_combined_render_preserves_caption_timing_audio_and_resolution(
         render_mp4(build_plan(project), output_asset_paths.__getitem__, failed, ffmpeg)
     assert not failed.exists()
     assert not list(tmp_path.glob(".render-*"))
+
+
+@pytest.mark.parametrize(
+    ("name", "entrance"),
+    [("editorial_chapter", "reveal"), ("portrait_credit", "slide")],
+)
+def test_editorial_presets_keep_their_exit_inside_short_elements(name, entrance):
+    element = make_preset(name, 50_000, 290_000)
+    assert element.properties.font_family == "DejaVu Serif"
+    assert [(animation.kind, animation.edge) for animation in element.animations] == [
+        (entrance, "start"),
+        ("fade_out", "end"),
+    ]
+    assert sum(animation.duration_us for animation in element.animations) <= 240_000
+    short = make_preset(name, 0, 1)
+    assert short.animations[0].duration_us == 1

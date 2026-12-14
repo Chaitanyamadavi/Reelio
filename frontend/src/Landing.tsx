@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Clapperboard, Film, Layers3, Play, Scissors, Sparkles, Terminal } from "lucide-react"
-import { recipes } from "@/lib/skills"
+import { recipes, type Style } from "@/lib/skills"
 import { Button } from "@/components/ui/button"
 import { example } from "./landing-examples"
 
@@ -10,7 +10,7 @@ function SkillVideo({ title, src, poster }: { title: string; src: string; poster
     aria-label={title + " rendered example"} src={src} poster={poster} onEnded={() => setPlaying(false)} />
 
   return <button type="button" className="skill-video-start" aria-label={"Play " + title + " example"} onClick={() => setPlaying(true)}>
-    <img src={poster} alt="" loading="lazy" />
+    {poster ? <img src={poster} alt="" loading="lazy" /> : <video src={src + "#t=0.1"} muted playsInline preload="metadata" aria-hidden="true" />}
     <span><Play size={17} fill="currentColor" /></span>
   </button>
 }
@@ -40,7 +40,7 @@ export function AgentSetup() {
   </div>
 }
 
-export default function Landing({ openEditor }: { openEditor: () => void }) {
+export default function Landing({ openEditor, startEdit }: { openEditor: () => void; startEdit: (style: Style) => void }) {
   const demo = example("reelio-demo")
   return <>
     <header className="site-header">
@@ -54,7 +54,7 @@ export default function Landing({ openEditor }: { openEditor: () => void }) {
         <h1>Your footage. Your vision.<br/><em>AI does the editing.</em></h1>
         <p className="hero-copy">Turn raw footage into polished videos with intelligent cuts, premium typography and motion graphics, powered by your AI agent and rendered on your computer.</p>
         <div className="hero-actions">
-          <Button onClick={openEditor} size="lg">Open Editor</Button>
+          <Button onClick={() => startEdit("custom")} size="lg">Start an edit</Button>
           <Button asChild size="lg" variant="outline"><a href="#connect"><Terminal size={16}/>Connect AI Agent</a></Button>
         </div>
       </section>
@@ -64,19 +64,25 @@ export default function Landing({ openEditor }: { openEditor: () => void }) {
         <div className="demo-caption"><span>Source clips</span><Scissors size={15}/><span>Cuts, titles and motion</span><Layers3 size={15}/><span>Editable timeline</span></div>
       </section>}
       <section id="skills" className="marketing-section">
-        <div className="section-heading"><h2>Start with a skill.</h2><p>Apply a focused editing recipe, then refine its cuts and layers on the timeline.</p></div>
-        <div className="skill-showcase">{recipes.map(({ id, title, description, color, icon: Icon, sample }) => {
+        <div className="section-heading"><h2>Start with a skill.</h2><p>See how each style changes the footage, then make it your own.</p></div>
+        <div className="skill-showcase">{recipes.map(({ id, title, description }) => {
           const video = example(id)
+          const before = example(id + "-before")
           return <article key={id}>
-          {video ? <SkillVideo title={title} {...video} /> :
-            <div className={`skill-art skill-${color}`}><Icon size={26} strokeWidth={1.5}/><strong>{sample}</strong></div>}
-          <h3>{title}</h3><p>{description}</p>
-        </article>
+            {video && <SkillVideo title={title} {...video} />}
+            <div className="skill-description">
+              <h3>{title}</h3><p>{description}</p>
+              {before && <details className="skill-before"><summary>Watch original footage</summary>
+                <video controls playsInline preload="none" src={before.src} aria-label={title + " original footage"} />
+              </details>}
+              <Button variant="outline" type="button" onClick={() => startEdit(id)} aria-label={`Use this style: ${title}`}>Use this style</Button>
+            </div>
+          </article>
         })}</div>
       </section>
       <section id="connect" className="marketing-section connect-section">
-        <div className="section-heading"><h2>Connect your AI agent.</h2><p>Claude Code or Codex can direct the edit over MCP. Reelio reads the footage and renders the video locally. Open the same project in the editor to take over at any point.</p></div>
-        <AgentSetup />
+        <div className="section-heading"><h2>Connect your AI agent.</h2><p>Use the Codex or Claude Code account you already signed in with. Choose what the agent can use for each edit, then approve what it makes.</p></div>
+        <Button type="button" onClick={() => startEdit("custom")}>Start with your agent</Button>
       </section>
     </main>
     <footer className="site-footer"><Brand/><a href="#connect">AI agent setup</a></footer>

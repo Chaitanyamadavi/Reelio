@@ -20,6 +20,7 @@ class Enhancement(SchemaV1):
     normalize: bool = False
     compress: bool = False
     denoise: bool = False
+    speech_focus: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class GainPoint(SchemaV1):

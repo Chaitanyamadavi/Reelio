@@ -588,3 +588,7 @@ The POSIX project root holds a writer lease for the API process lifetime. Projec
 Playback and proxy identity comes from probed media and source file identity. Motion caching includes render inputs, renderer code and locked dependency metadata. Provably static artwork renders one image and reuses its bytes for every frame. Preview reuse keys include output settings and file identities. The motion and mask caches have adjustable MiB budgets. Finished renders and source assets remain available independently from cache eviction.
 
 The `/api/diagnostics` endpoint shares a redacted JSON snapshot of resource and dependency availability. Job completion logs include the operation kind, identifier, terminal status and elapsed time. No source names, transcript text or project paths are included in the diagnostic download. See the [audit](production-audit.md), [dependency inventory](dependency-inventory.md) and [release-readiness report](release-readiness.md).
+
+### Local audio analysis performance
+
+The PCM analyzer decodes fixed-size blocks with Python's binary unpacker and scans activity intervals without copying the full list of window measurements. In five alternating runs on a Linux x64 workstation, the median analysis pass for a synthetic eight-minute mono 8 kHz pulsed recording fell from 0.343 s to 0.238 s. The before and after reports matched field for field. This measures the PCM analysis pass after decoding. FFmpeg decode and render times were outside the measurement.

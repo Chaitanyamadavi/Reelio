@@ -38,3 +38,13 @@ The equivalent-edit microbenchmark used three cuts, an aspect change and one gra
 The Python MCP SDK demo initialized stdio, discovered typed tools, executed the reference plan, continued after an explicit approval, inspected the comparison and submitted a revision. The client disconnected during the final encode and reconnected to finalize the session.
 
 A separately authenticated Codex CLI run created a synthetic session, saved and dry-ran a plan, executed its edit and export, read the quality report and finalized the session. That run used 13 MCP calls including validation retries. Its 640 × 360 output was verified independently. A prior full-HD Codex attempt reached the existing memory guard before export. The successful integration run used the smaller explicit fixture and a per-launch allowlist for the authorized synthetic test. No personal media or images were sent. Claude Code was unavailable on the machine.
+
+## Reference-paced recipes
+
+Reference analysis reports the median of complete shot intervals when the sample contains at least two. The derived profile uses that duration for guidance and retains support for cached analyses written before the field was added. If a sufficiently long attached transcript contains enough speech, the profile suggests short caption groups for faster delivery and longer groups for slower delivery. The suggestion uses speaking rate and can be edited. A reference-guided recipe adjusts source windows to use the requested runtime when the available source footage permits it, while retaining required and excluded range handling.
+
+The [generated source reference](demos/study-reference.mp4) measured 0.333, 0.667, 0.667 and 2.333 s shot intervals at three picture samples per second. Reelio measured a 1.000 s mean and a 0.667 s complete-shot median. The [generated final export](demos/reference-guided-final.mp4) passed through a saved plan, dry run, per-stage approvals for the fixture, preview, caption revision, and final export. FFprobe measured four seconds at 1920 × 1080 and 30 fps with 120 frames. Both inputs matched their original SHA-256 hashes. The quality report measured audio and sampled pictures for black frames and caption placement.
+
+```sh
+REELIO_NODE="$(command -v node)" uv run --directory backend --locked python -m reelio_director.demo style --output /tmp/reelio-reference-demo
+```

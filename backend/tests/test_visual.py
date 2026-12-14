@@ -6,6 +6,7 @@ from fractions import Fraction
 from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
+from typing import get_args
 from uuid import uuid4
 
 import pytest
@@ -31,6 +32,7 @@ from reelio_core.store import ProjectStore
 from reelio_core.visual import COLOR_PRESETS, VISUAL_PRESETS, color_preset, parse_cube
 from reelio_core.visual_models import (
     ColorControls,
+    ColorPreset,
     ElementDepth,
     Grade,
     VisualEffect,
@@ -60,9 +62,11 @@ LUT_3D_SIZE 2
 
 def test_visual_schema_and_lut_validation():
     assert "visual" not in Timeline.model_validate({"schema_version": 1}).model_dump()
-    assert len(COLOR_PRESETS) == 10 and len(VISUAL_PRESETS) == 7
+    assert set(COLOR_PRESETS) == set(get_args(ColorPreset))
+    assert len(VISUAL_PRESETS) == 7
     assert color_preset("teal-and-orange", 0) == ColorControls()
     assert color_preset("monochrome", 0.5).saturation == -0.5
+    assert color_preset("silver-print", 0.5).saturation == -0.34
     with pytest.raises(ValidationError):
         ColorControls(saturation=2)
     with pytest.raises(ValidationError):

@@ -95,9 +95,9 @@ export async function stop(p, options) {
   throw new Error("Reelio is still shutting down. Inspect reelio logs.")
 }
 
-export async function browser(port) {
+export async function browser(port, route = "") {
   if (!validPort(port)) throw new Error("Invalid editor port.")
-  const url = origin(port) + "/#editor"
+  const url = origin(port) + "/" + route
   const command = await executable(windows ? ["rundll32"] : process.platform === "darwin" ? ["/usr/bin/open"] : ["xdg-open"])
   if (!command) throw new Error(`Open ${url} in your browser.`)
   const child = spawn(command, windows ? ["url.dll,FileProtocolHandler", url] : [url],

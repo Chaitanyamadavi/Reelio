@@ -303,7 +303,7 @@ export default function MotionEditor({ project, timeline, span, revision, onEdit
               {name(left.asset_id)} → {name(right.asset_id)} at {seconds(right.timeline_start_us)} s
             </option>)}
           </select></label>
-          <label className="grid gap-1 text-xs">Effect<select name="kind" className={field}>{["crossfade", "slide", "wipe", "fade_through_colour", "scale"].map((type) => <option key={type} value={type}>{label(type)}</option>)}</select></label>
+          <label className="grid gap-1 text-xs">Effect<select name="kind" className={field}>{["crossfade", "slide", "wipe", "fade_through_colour", "scale", "iris"].map((type) => <option key={type} value={type}>{label(type)}</option>)}</select></label>
           <label className="grid gap-1 text-xs">Duration (s)<input name="duration" required className={field} defaultValue="0.5" /></label>
           <label className="grid gap-1 text-xs">Direction<select name="direction" className={field}>{directions.map((value) => <option key={value}>{value}</option>)}</select></label>
           <label className="grid gap-1 text-xs">Fade colour<input name="colour" className={field} type="color" defaultValue="#000000" /></label>

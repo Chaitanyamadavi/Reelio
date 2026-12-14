@@ -55,7 +55,9 @@ function MediaMetadata({ asset, projectId }: { asset: MediaAsset; projectId: str
   )
 }
 
-export default function Projects({ connection, home }: { connection?: ReactNode; home?: () => void }) {
+export default function Projects({ connection, home, initialProject, automation }: {
+  connection?: ReactNode; home?: () => void; initialProject?: string; automation?: boolean
+}) {
   const [clipping, setClipping] = useState(false)
   const [search, setSearch] = useState("")
   const [kind, setKind] = useState("all")
@@ -103,6 +105,15 @@ export default function Projects({ connection, home }: { connection?: ReactNode;
       window.clearTimeout(timer)
     }
   }, [listAttempt])
+
+  useEffect(() => {
+    if (!initialProject) return
+    const controller = new AbortController()
+    void loadProject(initialProject, controller.signal).then(value => {
+      if (!controller.signal.aborted) setProject(value)
+    }).catch(error => { if (!controller.signal.aborted) setError(describeError(error)) })
+    return () => controller.abort()
+  }, [initialProject])
 
   const projectId = project?.id
 
@@ -283,7 +294,7 @@ export default function Projects({ connection, home }: { connection?: ReactNode;
       {listError ? <><span role="alert">{listError}</span><Button variant="secondary" onClick={() => setListAttempt((previous) => previous + 1)}>Reload projects</Button></> : "Opening project…"}
     </div>}
     {project ? (clipping ? <ClippingWorkspace key={project.id} project={project} library={library}
-      openProject={(id) => {setClipping(false); void handleOpen(id)}} /> : <TimelineEditor key={project.id} project={project} library={library} importAudio={<>
+      openProject={(id) => {setClipping(false); void handleOpen(id)}} /> : <TimelineEditor key={project.id} project={project} library={library} automation={automation} importAudio={<>
       <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => audioInput.current?.click()}>Import audio or music</Button>
       <input ref={audioInput} aria-label="Audio files" type="file" multiple className="sr-only" tabIndex={-1}
         accept="audio/*,.flac,.ogg,.wav,.mp3,.m4a,.opus" disabled={busy !== null}

@@ -1,3 +1,4 @@
+import AgentEdit from "@/AgentEdit"
 import SceneEditor from "@/SceneEditor"
 import VisualEditor from "@/VisualEditor"
 import { nameOf } from "@/lib/visual"
@@ -69,7 +70,7 @@ function ClipControls({
   )
 }
 
-export default function TimelineEditor({ project, library, importAudio }: { project: Project; library?: ReactNode; importAudio?: ReactNode }) {
+export default function TimelineEditor({ project, library, importAudio, automation }: { project: Project; library?: ReactNode; importAudio?: ReactNode; automation?: boolean }) {
   const { id, assets } = project
   const [state, setState] = useState<TimelineState | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -85,6 +86,8 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
   const [panel, setPanel] = useState<"director" | "inspector" | "scenes">("director")
   const [directorOpened, setDirectorOpened] = useState(false)
   function openDirector() { setDirectorOpened(true); setPanel("director") }
+  const [renderedPreview, setRenderedPreview] = useState("")
+  const [seePreview, setSeePreview] = useState(true)
   const [showExport, setShowExport] = useState(false)
   const [mode, setMode] = useState<"eco" | "balanced" | "performance">("eco")
   const [scenesOpened, setScenesOpened] = useState(false)
@@ -184,14 +187,17 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
           )
 
   const menu = document.getElementById("editor-actions")
+  const outputControls = <>
+    <select aria-label="Performance mode" value={mode} onChange={(event) => setMode(event.target.value as typeof mode)}>
+      <option value="eco">Eco</option><option value="balanced">Balanced</option><option value="performance">Performance</option>
+    </select>
+    <Button size="sm" variant={automation ? "outline" : "default"} onClick={() => setShowExport(!showExport)} aria-expanded={showExport}>Export</Button>
+  </>
   const history = <div className="editor-toolbar">
     <Button type="button" size="icon-sm" variant="ghost" aria-label="Undo" disabled={busy || !state?.can_undo} onClick={() => void submit(() => "undo")}><Undo2 size={16}/></Button>
     <Button type="button" size="icon-sm" variant="ghost" aria-label="Redo" disabled={busy || !state?.can_redo} onClick={() => void submit(() => "redo")}><Redo2 size={16}/></Button>
     <span className="save-state">{busy ? "Saving…" : state ? "Saved locally" : "Loading…"}</span>
-    <select aria-label="Performance mode" value={mode} onChange={(event) => setMode(event.target.value as typeof mode)}>
-      <option value="eco">Eco</option><option value="balanced">Balanced</option><option value="performance">Performance</option>
-    </select>
-    <Button size="sm" onClick={() => setShowExport(!showExport)} aria-expanded={showExport}>Export</Button>
+    {automation ? <details className="workspace-menu"><summary>Workspace</summary><div>{outputControls}</div></details> : outputControls}
   </div>
 
   const sourceAudio = clips.filter((clip) => assets.find(({ id }) => id === clip.asset_id)?.has_audio && !state?.timeline.audio?.detached.includes(clip.id))
@@ -242,31 +248,41 @@ export default function TimelineEditor({ project, library, importAudio }: { proj
   return <div className="editor-workspace">
     {menu ? createPortal(history, menu) : history}
     {library && <aside className="editor-library">
-      <nav className="library-shortcuts" aria-label="Editing tools">
+      <details className="manual-shortcuts" open={automation ? undefined : true}><summary>Manual tools</summary><nav className="library-shortcuts" aria-label="Editing tools">
         <Button variant="ghost" size="sm" onClick={openDirector}>Skills</Button>
         <Button variant="ghost" size="sm" onClick={openScenes}>Scenes</Button>
         <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setTypographyOpen(true) }}>Captions</Button>
         <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setMotionOpen(true) }}>Motion</Button>
         <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setAudioOpen(true) }}>Audio</Button>
         <Button variant="ghost" size="sm" onClick={() => { setPanel("inspector"); setCameraOpen(true) }}>Camera</Button>
-      </nav>
+      </nav></details>
       {library}
-      {addMedia}
+      {automation ? <details className="manual-shortcuts"><summary>Add clips manually</summary>{addMedia}</details> : addMedia}
     </aside>}
-    <ProgramPreview project={project} timeline={state?.timeline} clips={tracks[0]?.clips ?? []} time={Math.min(time, Math.max(span, audioSpan))} span={Math.max(span, audioSpan)} setTime={setTime} playing={playing} setPlaying={setPlaying} revision={state?.revision} mode={mode} />
+    {renderedPreview && seePreview ? <section className="program review-program" aria-label="Review preview">
+      <div className="program-heading"><h2>Edited preview</h2><Button type="button" variant="outline" size="sm" onClick={() => setSeePreview(false)}>Timeline playback</Button></div>
+      <video key={renderedPreview} src={renderedPreview} controls playsInline preload="metadata" aria-label="Edited preview video" />
+    </section> :
+      <ProgramPreview project={project} timeline={state?.timeline} clips={tracks[0]?.clips ?? []} time={Math.min(time, Math.max(span, audioSpan))} span={Math.max(span, audioSpan)} setTime={setTime} playing={playing} setPlaying={setPlaying} revision={state?.revision} mode={mode} onReview={renderedPreview ? () => setSeePreview(true) : undefined} />}
+
     <aside className="editor-inspector">
       <div className="inspector-tabs">
-        <Button size="sm" variant={panel === "director" ? "secondary" : "ghost"} onClick={openDirector}>AI Director</Button>
+        <Button size="sm" variant={panel === "director" ? "secondary" : "ghost"} onClick={() => automation ? setPanel("director") : openDirector()}>AI Director</Button>
         <Button size="sm" variant={panel === "scenes" ? "secondary" : "ghost"} onClick={openScenes}>Scenes</Button>
-        <Button size="sm" variant={panel === "inspector" ? "secondary" : "ghost"} onClick={() => setPanel("inspector")}>Inspector</Button>
+        <Button size="sm" variant={panel === "inspector" ? "secondary" : "ghost"} onClick={() => setPanel("inspector")}>{automation ? "Manual controls" : "Inspector"}</Button>
       </div>
       <div hidden={!showExport} className="export-controls">
         <ExportPanel projectId={id} revision={state?.revision ?? 0} enabled={!!state && (clips.length > 0 || audioSpan > 0 || sceneSpan > 0) && !busy} mode={library ? mode : undefined} />
         <ExportPanel projectId={id} revision={state?.revision ?? 0} enabled={!!state && (clips.length > 0 || audioSpan > 0 || sceneSpan > 0) && !busy} mode={library ? mode : undefined} preview />
       </div>
-      <div hidden={panel !== "director"}>{directorOpened ? <DirectorPanel project={project} mode={mode} onEdited={() => setAttempt((current) => current + 1)}>
-        <SkillPanel project={project} state={state} onEdited={() => setAttempt((current) => current + 1)} />
-      </DirectorPanel> : <div className="p-3"><Button size="sm" variant="outline" onClick={openDirector}>Open production sessions</Button></div>}</div>
+      <div hidden={panel !== "director"}>
+        {automation && <AgentEdit project={project}
+          onPreview={url => { setRenderedPreview(url); setSeePreview(true) }}
+          onEdited={() => setAttempt(current => current + 1)} />}
+        {directorOpened ? <DirectorPanel project={project} mode={mode} onEdited={() => setAttempt((current) => current + 1)}>
+          <SkillPanel project={project} state={state} onEdited={() => setAttempt((current) => current + 1)} />
+        </DirectorPanel> : <div className="p-3"><Button size="sm" variant="outline" onClick={openDirector}>Open production sessions</Button></div>}
+      </div>
       <div hidden={panel !== "scenes"}>{state && scenesOpened && <SceneEditor project={project} state={state} mode={mode} selectedId={sceneId}
         select={(id) => { setSceneId(id); const scene = scenes.find((item) => item.id === id); if (scene) { setPlaying(false); setTime(scene.start_us) } }}
         onEdited={() => setAttempt((current) => current + 1)} />}</div>

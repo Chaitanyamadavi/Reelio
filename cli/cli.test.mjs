@@ -5,9 +5,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { parse } from "./bin.mjs"
-import { active, atomic, executable, locked, paths, windows } from "./common.mjs"
+import { active, atomic, cleanEnv, executable, locked, paths, run, windows } from "./common.mjs"
 import { mcp, scope } from "./mcp.mjs"
-import { supportedNode, verifyPackage } from "./runtime.mjs"
+import { bundledUpgrade, compareVersions, supportedNode, verifyPackage } from "./runtime.mjs"
 import { backendHealthy } from "./supervisor.mjs"
 
 const project = "abcd1234-1234-4321-1111-abcd1234abcd"
@@ -26,12 +26,50 @@ test("default launch, repeated scopes, numbers and command-specific flags", () =
   assert.equal(parsed.options.home, "/test/a b")
   assert.equal(parsed.options.projects.length, 2)
   assert.equal(parse(["start", "--port", "0"]).options.port, 0)
+  assert.equal(parse(["start", "--approve-downloads"]).options.approveDownloads, true)
+  assert.equal(parse(["--offline"]).options.offline, true)
+  assert.equal(parse(["--editor"]).options.editor, true)
+  assert.equal(parse(["--project", project]).options.project, project)
+  assert.throws(() => parse(["--project", "invalid"]), /project UUID/)
+  assert.throws(() => parse(["--editor", "--project", project]), /project UUID/)
   assert.equal(parse(["setup", "--motion-cache-mib", "0"]).options.motionCache, 0)
   for (const args of [["start", "--port", "65536"], ["stop", "--port", "8"], ["--port", "foo"],
     ["mcp", "setup"], ["setup", "--offline", "--approve-downloads"], ["update", "--from", "/test/a"],
-    ["update", "--rollback", "--check-registry"], ["status", "--home", "/a", "--home", "/b"]]) {
+    ["update", "--rollback", "--check-registry"], ["status", "--home", "/a", "--home", "/b"],
+    ["start", "--approve-downloads", "--offline"]]) {
     assert.throws(() => parse(args))
   }
+})
+
+test("bundled releases use numeric version order and respect the rollback threshold", async t => {
+  for (const [older, newer] of [["0.9.0", "0.10.0"], ["1.0.0-rc.2", "1.0.0-rc.11"],
+    ["1.0.0-rc.11", "1.0.0"], ["1.0.0", "1.0.1-alpha-1"], ["1.0.1-1", "1.0.1-alpha"]]) {
+    assert.equal(compareVersions(older, newer), -1)
+    assert.equal(compareVersions(newer, older), 1)
+    assert.equal(compareVersions(newer, newer), 0)
+  }
+  assert.throws(() => compareVersions("invalid", "1.0.0"), /Invalid Reelio version/)
+
+  const p = await home(t)
+  const current = { id: "unused", name: "@local/reelio", version: "0.9.0" }
+  const pointer = join(p.state, "current.json")
+  const writeLauncher = (name, version) => writeFile(join(p.config, "package.json"), JSON.stringify({ name, version }))
+  await atomic(pointer, JSON.stringify({ id: current.id }))
+  await writeLauncher(current.name, "0.10.0")
+  assert.equal(await bundledUpgrade(p, p.config, current), null)
+
+  await writeFile(join(p.config, "manifest.json"), "{}")
+  assert.equal(await bundledUpgrade(p, p.config, current), "0.10.0")
+  await writeLauncher("reelio", "0.10.0")
+  assert.equal(await bundledUpgrade(p, p.config, current), null)
+  await writeLauncher(current.name, "0.9.0")
+  assert.equal(await bundledUpgrade(p, p.config, current), null)
+
+  await atomic(pointer, JSON.stringify({ id: current.id, automaticUpgradeAfter: "0.10.0" }))
+  await writeLauncher(current.name, "0.10.0")
+  assert.equal(await bundledUpgrade(p, p.config, current), null)
+  await writeLauncher(current.name, "0.11.0")
+  assert.equal(await bundledUpgrade(p, p.config, current), "0.11.0")
 })
 
 test("runtime detection permits stable engine ranges and rejects relative executables", async () => {
@@ -40,6 +78,19 @@ test("runtime detection permits stable engine ranges and rejects relative execut
   await assert.rejects(executable([], "./ffmpeg"), /absolute/)
   assert.equal(await executable(["reelio-impossible-test-executable"]), null)
   assert(await executable([], process.execPath))
+})
+
+test("npm discovery resolves an npm CLI symlink on hosts using executable shims", { skip: windows }, async t => {
+  const p = await home(t)
+  const script = join(p.config, "npm-entry.mjs")
+  const link = join(p.config, "npm-cli.js")
+  await writeFile(script, "", { mode: 0o600 })
+  await symlink(script, link)
+  const result = run(process.execPath, ["--input-type=module", "-e",
+    'import { npmPath } from "./cli/runtime.mjs"; console.log(await npmPath())'],
+  { env: { ...cleanEnv(), PATH: "", npm_execpath: link } })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout.trim(), script)
 })
 
 test("installation state requires a ready generation and preserves existing projects", async t => {

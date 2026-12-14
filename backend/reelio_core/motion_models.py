@@ -32,7 +32,9 @@ Primitive = Literal[
     "pop_in",
     "mask_reveal",
 ]
-TransitionKind = Literal["crossfade", "slide", "wipe", "fade_through_colour", "scale"]
+TransitionKind = Literal[
+    "crossfade", "slide", "wipe", "fade_through_colour", "scale", "iris"
+]
 Property = Literal["x", "y", "scale", "rotation", "opacity"]
 MotionText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=280)]
 Percent = Annotated[float, Field(strict=True, ge=0, le=100)]

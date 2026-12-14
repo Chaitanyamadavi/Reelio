@@ -1169,7 +1169,7 @@ class Director:
             if not path.is_symlink()
         )
 
-    def analyze(self, store, project, request):
+    def analyze(self, store, project, request, *, cancelled=None):
         asset = next(
             (
                 item
@@ -1196,7 +1196,7 @@ class Director:
         if transcript and transcript.asset_id != asset.id:
             raise InvalidEdit("The transcript must belong to the reference recording.")
         metadata = path.stat()
-        data = f"reelio-reference-v1:{project}:{metadata.st_size}:{metadata.st_mtime_ns}:{request.model_dump_json()}"
+        data = f"reelio-reference-v2:{project}:{metadata.st_size}:{metadata.st_mtime_ns}:{request.model_dump_json()}"
         if transcript:
             data += hashlib.sha256(transcript.model_dump_json().encode()).hexdigest()
         identifier = uuid5(NAMESPACE_URL, data)
@@ -1217,7 +1217,7 @@ class Director:
                     "Reelio is processing media. Retry after the active job finishes."
                 )
             status = Reference(id=identifier, request=request, notes=REFERENCE_NOTES)
-            cancelled = Event()
+            cancelled = cancelled if cancelled is not None else Event()
             worker = Thread(
                 target=self._reference_work,
                 args=(target, status, asset, path, transcript, cancelled),

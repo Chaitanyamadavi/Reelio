@@ -30,6 +30,7 @@ from reelio_core.models import (
 )
 from reelio_core.motion import add_motion, add_transition, make_preset
 from reelio_core.motion_models import Transition
+from reelio_core.scene_models import Layer, Scene
 from reelio_core.store import ProjectStore
 from reelio_core.typography import add_text, caption_style
 
@@ -188,11 +189,34 @@ async def prepare(destination: Path):
             p,
             SourceSettings(
                 operation="source_settings",
-                enhancement=Enhancement(normalize=True, compress=True, denoise=True),
+                enhancement=Enhancement(
+                    normalize=True, compress=True, denoise=True, speech_focus=True
+                ),
             ),
         )
     )
-    edit(lambda p: apply_audio(p, SoundDesign(operation="sound_design")))
+    edit(
+        lambda p: p.timeline.model_copy(
+            update={
+                "scenes": (
+                    Scene(
+                        name="Mix chapter",
+                        start_us=4_000_000,
+                        duration_us=700_000,
+                        width=640,
+                        height=360,
+                        layers=(Layer(kind="text", text="Clear dialogue"),),
+                        background={"transparent": True},
+                    ),
+                )
+            }
+        )
+    )
+    edit(
+        lambda p: apply_audio(
+            p, SoundDesign(operation="sound_design", include_scenes=True)
+        )
+    )
     final_mix = edit(
         lambda p: apply_audio(
             p,

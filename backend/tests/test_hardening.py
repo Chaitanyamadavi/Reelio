@@ -4,9 +4,13 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.applications import Starlette
+from starlette.routing import Mount
+from starlette.staticfiles import StaticFiles
 
 from reelio_api.main import app
 from reelio_api.projects import get_project_store
+from reelio_api.security import LocalBoundary
 from reelio_capture.network import CaptureProxy
 from reelio_core.capture import CaptureRequest, Navigate, request_origins
 from reelio_core.cut import AddClip
@@ -41,6 +45,8 @@ def test_browser_boundary_rejects_foreign_requests_before_writes(local, headers,
     assert response.status_code == code
     assert store.list_projects() == []
     assert "access-control-allow-origin" not in response.headers
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["referrer-policy"] == "no-referrer"
 
 
 def test_same_origin_editor_and_redacted_diagnostics(local):
@@ -235,3 +241,25 @@ def test_director_only_launcher_hides_direct_edit_tools():
             await server.call_tool("add_clip", {})
 
     asyncio.run(exercise())
+
+
+def test_packaged_editor_gets_document_directives(tmp_path):
+    (tmp_path / "index.html").write_text("<html><title>Reelio fixture</title></html>")
+    (tmp_path / "entry.js").write_text("export {};")
+    fixture = Starlette(
+        routes=[Mount("/", app=StaticFiles(directory=tmp_path, html=True))]
+    )
+    fixture.add_middleware(LocalBoundary)
+    with TestClient(fixture, base_url="http://127.0.0.1") as client:
+        page = client.get("/")
+        js = client.get("/entry.js")
+    assert page.status_code == 200
+    policy = set(page.headers["content-security-policy"].split("; "))
+    assert "script-src 'self'" in policy
+    assert "frame-ancestors 'none'" in policy
+    assert "object-src 'none'" in policy
+    assert "base-uri 'none'" in policy
+    assert "media-src 'self' blob:" in policy
+    assert "camera=()" in page.headers["permissions-policy"]
+    assert js.status_code == 200 and "content-security-policy" not in js.headers
+    assert js.headers["x-content-type-options"] == "nosniff"

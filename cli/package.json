@@ -1,6 +1,6 @@
 {
   "name": "reelio",
-  "version": "0.13.0",
+  "version": "0.15.0",
   "description": "Local-first video editor and optional Reelio MCP server",
   "license": "Apache-2.0",
   "type": "module",

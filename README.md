@@ -5,10 +5,10 @@ transcribe speech, animate graphics, mix audio, and export a styled MP4 from the
 
 ## Local installation
 
-Use the npm CLI to run the compiled browser editor and backend from a single loopback address. The CLI uses an isolated Python environment and keeps projects outside npm caches. Codex and Claude Code are optional.
+Use the npm CLI to run the compiled browser editor and backend from a single loopback address. The CLI uses an isolated Python environment and keeps projects outside npm caches. Start from the homepage, choose a style or brief, and review an edit made with your installed Codex or Claude Code client. Manual editing is also available. [Browser-led editing guide](docs/automation-first.md)
 
 ```sh
-npm exec --ignore-scripts --package ./reelio-0.13.0.tgz -- reelio
+npm exec --ignore-scripts --package ./reelio-0.15.0.tgz -- reelio
 ```
 
 See the [installation guide](docs/install.md) for building or installing a local tarball, system requirements, optional engines, updates and MCP setup. The registry commands `npx reelio` and `npx --package @your-scope/reelio reelio` are proposed distribution forms. No package has been published. [Clean-install verification and benchmarks](docs/cli-verification.md)
@@ -998,6 +998,8 @@ Eight built-in recipes cover clean and dynamic podcasts, gaming, education, inte
 
 Platform labels identify output recipes for YouTube Shorts, Reels, TikTok and custom delivery. Each uses a configurable vertical resolution, frame rate and caption-safe position. Editorial titles and descriptions are suggestions, and a batch can save thumbnails beside its MP4s.
 
+See [how transcript context affects ranking](docs/story-context.md) for a rendered interview example.
+
 ### Clipping API and MCP
 
 Under `/api/projects/{project_id}/clipping` use `/uploads`, `/inputs`, `/analyses`, `/styles`, `/shorts` and `/batches`. An analysis exposes paginated transcript and candidate endpoints. Candidate changes require the analysis's candidate revision. Generated projects use their own timeline revision for preview and export.
@@ -1024,7 +1026,7 @@ for part in podcast education gameplay long30 long60 export-podcast export-educa
 done
 ```
 
-The generator stores editable projects, MP4s, thumbnails, representative frames and `verification.json` under the output directory. See [clipping architecture](docs/architecture.md#intelligent-clipping) for persisted state and source sharing.
+The generator stores editable projects, MP4s, thumbnails, representative frames and `verification.json` under the output directory. See [clipping architecture](docs/architecture.md#intelligent-clipping) for persisted state and source sharing. Play and select the [short-form templates](docs/short-form-examples.md) in Intelligent clipping.
 
 ### Phase 10 verification
 
@@ -1043,7 +1045,7 @@ Example local scores were 0.716 for the meeting-agenda clip, with strong timed-w
 
 ## Production hardening and recovery
 
-Reelio is verified as a local Linux workstation application. Review the [release-readiness report](docs/release-readiness.md), [prioritized audit](docs/production-audit.md) and [dependency and asset inventory](docs/dependency-inventory.md) before distributing it.
+Reelio is verified as a local Linux workstation application. Follow the [development roadmap](docs/development-roadmap.md) for upcoming milestones. Review the [release-readiness report](docs/release-readiness.md), [prioritized audit](docs/production-audit.md) and [dependency and asset inventory](docs/dependency-inventory.md) before distributing it.
 
 Use **Download diagnostics** from the connected editor to save a redacted dependency and resource summary. Check a project with `GET /api/projects/{id}/integrity`. A legacy asset may lack a recorded import identity. A missing or modified asset needs operator review before rendering. Preserve the project directory and restore backups with the backend stopped.
 

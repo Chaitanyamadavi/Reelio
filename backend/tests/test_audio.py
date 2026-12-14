@@ -39,8 +39,10 @@ from reelio_core.models import (
 )
 from reelio_core.motion import add_motion, make_preset
 from reelio_core.resources import heavy_work
+from reelio_core.scene_models import Layer, Scene
 from reelio_core.store import ProjectStore
 from reelio_render.analysis import analyze, analyze_pcm
+from reelio_render.audio import enhancements
 from reelio_render.ffmpeg import build_plan, render_mp4
 
 
@@ -57,6 +59,17 @@ def project(**kwargs):
 
 def with_timeline(source, timeline):
     return source.model_copy(update={"timeline": timeline})
+
+
+def test_pcm_analysis_keeps_signed_peak_and_partial_final_window(tmp_path):
+    pcm = tmp_path / "partial.pcm"
+    values = [0] * 160 + [-32768, 32767]
+    pcm.write_bytes(struct.pack(f"<{len(values)}h", *values))
+    result = analyze_pcm(pcm)
+    assert result.duration_us == 20_250
+    assert result.waveform == [0, 255]
+    assert result.peaks_us == [20_000]
+    assert result.transients_us == [20_000]
 
 
 def test_audio_model_and_legacy_timeline_compatibility():
@@ -336,3 +349,81 @@ def test_audio_api_undo_revision_cache_and_scheduler(tmp_path, monkeypatch, ffpr
             sound.headers["content-type"] == "audio/wav"
             and sound.content[:4] == b"RIFF"
         )
+
+
+def test_scene_sound_design_adds_one_rise_and_keeps_manual_effects():
+    scenes = (
+        Scene(
+            name="Opening",
+            start_us=0,
+            duration_us=1_000_000,
+            layers=(Layer(kind="text", text="Start"),),
+        ),
+        Scene(
+            name="Chapter",
+            start_us=1_000_000,
+            duration_us=1_200_000,
+            layers=(Layer(kind="text", text="Chapter"),),
+        ),
+        Scene(
+            name="Artwork",
+            start_us=2_200_000,
+            duration_us=1_000_000,
+            layers=(Layer(kind="shape"),),
+        ),
+    )
+    manual = AudioClip(sound="click", source_end_us=65_000)
+    audio = AudioMix(
+        tracks=(AudioTrack(name="Manual cue", role="effects", clips=(manual,)),)
+    )
+    original = project(timeline=Timeline(scenes=scenes, audio=audio))
+    recipe = SoundDesign(operation="sound_design", include_scenes=True)
+    adjusted = apply_audio(original, recipe)
+    assert adjusted.audio.tracks[0].clips == (manual,)
+    (rise,) = adjusted.audio.tracks[1].clips
+    assert (rise.sound, rise.timeline_start_us) == ("rise", 1_000_000)
+    assert apply_audio(with_timeline(original, adjusted), recipe) == adjusted
+
+
+def test_speech_focus_reduces_rumble_and_keeps_midrange():
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("FFmpeg is required for the audio filter check.")
+    rate = 48_000
+    tone = f"aevalsrc=0.2*sin(2*PI*40*t)+0.2*sin(2*PI*1000*t):s={rate}:d=2"
+    filters = enhancements(Enhancement(speech_focus=True))
+    output = subprocess.check_output(
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            tone,
+            "-af",
+            ",".join(filters),
+            "-f",
+            "s16le",
+            "-c:a",
+            "pcm_s16le",
+            "-",
+        ],
+        timeout=10,
+    )
+    steady = [value for (value,) in struct.iter_unpack("<h", output)][rate : 2 * rate]
+
+    def amplitude(hz):
+        cosine = sum(
+            value * math.cos(math.tau * hz * index / rate)
+            for index, value in enumerate(steady)
+        )
+        sine = sum(
+            value * math.sin(math.tau * hz * index / rate)
+            for index, value in enumerate(steady)
+        )
+        return 2 * math.hypot(cosine, sine) / (rate * 32768)
+
+    assert Enhancement().model_dump().get("speech_focus") is None
+    assert amplitude(40) < 0.05
+    assert amplitude(1000) == pytest.approx(0.2, abs=0.01)

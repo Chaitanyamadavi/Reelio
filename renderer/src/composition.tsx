@@ -3,7 +3,7 @@ import { Graphic } from "./graphic"
 import { SceneComposition } from "./scene"
 import { AbsoluteFill, Composition, Freeze, Img, OffthreadVideo, registerRoot, staticFile, useCurrentFrame } from "remotion"
 import {
-  activeElements, frameTime, revealInset, transitionFrame, vector,
+  activeElements, frameTime, irisMask, revealInset, transitionFrame, vector,
   type Manifest, type Transition,
 } from "./motion"
 
@@ -17,6 +17,7 @@ function CutTransition({ item, time }: { item: Transition; time: number }) {
   const style: CSSProperties = { width: "100%", height: "100%", position: "absolute", objectFit: "fill" }
   if (item.kind === "slide") style.transform = "translate(" + x * 100 * (1 - progress) + "%," + y * 100 * (1 - progress) + "%)"
   else if (item.kind === "wipe") style.clipPath = "inset(" + revealInset(direction, 100 * (1 - progress)) + ")"
+  else if (item.kind === "iris") style.maskImage = irisMask(before, progress)
   else if (item.kind === "scale") {
     style.transform = "scale(" + (.7 + .6 * progress) + ")"
     style.opacity = progress

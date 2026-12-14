@@ -1,11 +1,52 @@
 import { createHash, randomUUID } from "node:crypto"
-import { cp, lstat, mkdir, readFile, readdir, rm, statfs, writeFile } from "node:fs/promises"
+import { cp, lstat, mkdir, readFile, readdir, realpath, rm, statfs, writeFile } from "node:fs/promises"
 import { arch, freemem, platform, totalmem } from "node:os"
 import { dirname, isAbsolute, join, sep } from "node:path"
 import { active, atomic, cleanEnv, directory, executable, file, installationId, json, packageName, run, windows } from "./common.mjs"
 
 const mib = 1024 ** 2
 const registry = "https://registry.npmjs.org/"
+
+export function compareVersions(left, right) {
+  const parts = version => {
+    if (!installationId.test(`${version}_${"0".repeat(32)}`)) throw new Error("Invalid Reelio version.")
+    const [release, ...suffix] = version.split("-")
+    return [...release.split("."), ...(suffix.length ? suffix.join("-").split(".") : [])]
+  }
+  const a = parts(left)
+  const b = parts(right)
+  for (let index = 0; index < Math.max(a.length, b.length); index++) {
+    const x = a[index]
+    const y = b[index]
+    if (x === y) continue
+    if (x === undefined) return index === 3 ? 1 : -1
+    if (y === undefined) return index === 3 ? -1 : 1
+    const numericX = /^\d+$/.test(x)
+    const numericY = /^\d+$/.test(y)
+    if (numericX && numericY) {
+      if (BigInt(x) === BigInt(y)) continue
+      return BigInt(x) > BigInt(y) ? 1 : -1
+    }
+    if (numericX !== numericY) return numericX ? -1 : 1
+    return x > y ? 1 : -1
+  }
+  return 0
+}
+
+// The launcher comes from the operator's existing npm installation. Registry
+// metadata alone cannot authorize selecting a new application runtime.
+export async function bundledUpgrade(p, source, current) {
+  const manifest = await lstat(join(source, "manifest.json")).catch(error => {
+    if (error.code !== "ENOENT") throw error
+  })
+  if (!manifest) return null
+  const { name, version } = JSON.parse(await readFile(join(source, "package.json"), "utf8"))
+  if (name !== current.name || compareVersions(version, current.version) <= 0) return null
+  const { automaticUpgradeAfter } = await json(join(p.state, "current.json"))
+  if (automaticUpgradeAfter && compareVersions(version, automaticUpgradeAfter) <= 0) return null
+  return version
+}
+
 export const supportedNode = version => {
   const [major, minor] = version.replace(/^v/, "").split(".").map(Number)
   return major === 22 && minor >= 13 || major === 24 || major >= 26
@@ -28,7 +69,8 @@ export async function npmPath() {
   if (npm?.endsWith("npm-cli.js")) return npm
   for (const path of candidates.filter(Boolean)) {
     if (!isAbsolute(path) || !path.endsWith("npm-cli.js")) continue
-    if ((await lstat(path).catch(() => null))?.isFile()) return path
+    const resolved = await realpath(path).catch(() => null)
+    if (resolved && (await lstat(resolved).catch(() => null))?.isFile()) return resolved
   }
   return null
 }
