@@ -1,11 +1,21 @@
 # Short-form templates
 
-Open **Intelligent clipping** and expand **Short-form templates**. Each card plays a local example and selects the editing style and suggested candidate duration. Review candidate ranges before building and exporting the editable shorts. Creator Process, Rapid Product, and Recap Montage use scene-change samples taken once per second. They preserve the source range when there is no usable change. Title cards and animated hooks use the optional motion renderer.
+[Watch the 39-second comparison](demos/short-form-comparison.mp4) for three seconds of each style, with its caption treatment, pacing and suggested runtime. The comparison measured 936 frames at 24 fps, 960 × 540 with AAC. The source clips retain their portrait framing. Rebuild the compilation using FFmpeg with drawtext and DejaVu Sans by running `PYTHONPATH="$PWD/backend" uv run --directory backend --locked python ../scripts/render_template_showcase.py /tmp/reelio-comparison.mp4` with a fresh output path.
 
-The examples use original four-shot Fold Lamp footage and synthetic sound. The narration examples share a source so differences in caption style and timing are visible. The recap uses the silent footage and original synthesized percussion.
+Open **Intelligent clipping** and expand **Short-form templates**. Search the 13 built-in styles by name, pacing, or caption treatment. Filter by suggested duration to narrow the list. This duration is the target for ranking candidates. The example itself uses a shorter source. Play a local example, then choose **Use template** to apply its style and target. Playing another example, filtering, or closing the gallery pauses the previous video. Review candidate ranges before building and exporting the editable shorts. Creator Process, Rapid Product, and Recap Montage use scene-change samples taken once per second. They preserve the source range when there is no usable change. Title cards and animated hooks use the optional motion renderer.
+
+The examples use original four-shot Fold Lamp footage and synthetic sound. The narration examples share a source so differences in caption style and timing are visible. The recap uses the silent footage and original synthesized percussion. Dynamic Podcast highlights the supplied words “paper”, “fold”, “light”, and “glow”. Face framing falls back to centered framing on the generated graphics. These examples demonstrate editing treatments on the same footage across genres.
 
 | Example | Duration | Frames | Timeline cuts | Crossfades | Caption cues |
 | --- | ---: | ---: | ---: | ---: | ---: |
+| Clean Podcast | 10.917 s | 262 | 0 | 0 | 4 |
+| Dynamic Podcast | 10.917 s | 262 | 0 | 0 | 4 |
+| Gaming Highlights | 12.000 s | 288 | 0 | 0 | 4 |
+| Educational Short | 11.917 s | 286 | 0 | 0 | 4 |
+| Interview Highlights | 10.917 s | 262 | 0 | 0 | 4 |
+| Cinematic Story | 13.167 s | 316 | 0 | 0 | 4 |
+| Minimal Talking Head | 10.917 s | 262 | 0 | 0 | 4 |
+| Product Highlights | 12.167 s | 292 | 0 | 0 | 4 |
 | Kinetic Caption Reel | 10.917 s | 262 | 0 | 0 | 4 |
 | Creator Process Reel | 14.250 s | 342 | 3 | 3 | 4 |
 | Rapid Product Reel | 14.250 s | 342 | 3 | 3 | 4 |
@@ -13,6 +23,8 @@ The examples use original four-shot Fold Lamp footage and synthetic sound. The n
 | Recap Montage | 12.000 s | 288 | 3 | 3 | 0 |
 
 FFprobe measured H.264 at 288 × 512 and 24 frames per second with an AAC audio stream in each MP4. The timeline supplied the edit and caption counts. Caption placement was reviewed on sampled frames.
+
+Run `PYTHONPATH="$PWD/backend" uv run --directory backend --locked python ../scripts/verify_short_form_examples.py` to probe and fully decode each catalog video and poster.
 
 To regenerate the examples, install the workspace dependencies and use FFmpeg with `flite`, `drawtext`, and the runtime's required codecs. Select the supported Node installation for the motion renderer.
 

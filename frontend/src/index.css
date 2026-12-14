@@ -246,8 +246,10 @@ input[type="range"] { accent-color: var(--primary); }
 .clipping-card progress { width: 100%; accent-color: var(--primary); }
 .clipping-card video { max-height: 360px; max-width: 100%; justify-self: center; background: black; }
 .clipping-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 265px), 1fr)); gap: .65rem; }
-.short-form-examples { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: .75rem; }
-.short-form-examples article { display: grid; align-content: start; gap: .5rem; }
+.short-form-examples { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 184px), 1fr)); gap: .75rem; }
+.short-form-examples article { display: grid; grid-template-rows: auto auto 1fr auto; gap: .5rem; min-width: 0; }
+.short-form-examples h3 { font-size: .875rem; }
+.short-form-examples p { font-size: .75rem; }
 .short-form-examples video { width: 100%; aspect-ratio: 9 / 16; object-fit: contain; border-radius: .4rem; }
 .short-form-examples button[aria-pressed="true"] { border-color: var(--foreground); }
 .clipping-row { display: flex; gap: .65rem; align-items: end; flex-wrap: wrap; }
