@@ -1,9 +1,10 @@
 import math
 from collections import Counter
 from functools import lru_cache
+from itertools import chain
 from pathlib import Path
 from statistics import median
-from struct import iter_unpack
+from struct import Struct, unpack
 from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic
@@ -20,7 +21,8 @@ from .ffmpeg import _run
 
 RATE = 8_000
 BLOCK_US = 20_000
-BLOCK_SIZE = RATE // 50 * 2
+PCM_BLOCK = Struct(f"<{RATE // 50}h")
+BLOCK_SIZE = PCM_BLOCK.size
 MAX_EVENTS = 10_000
 MAX_DURATION_US = 7_200_000_000
 WAVEFORM_BINS = 192
@@ -45,7 +47,7 @@ class AudioAnalysis(BaseModel):
 def _intervals(windows: list[float], low: bool, duration: int) -> list[Interval]:
     runs = []
     start = None
-    for index, level in enumerate([*windows, 1.0 if low else 0.0]):
+    for index, level in enumerate(chain(windows, (1.0 if low else 0.0,))):
         matches = (level < (0.012 if low else 0.023)) == low
         if matches and start is None:
             start = index * BLOCK_US
@@ -90,8 +92,12 @@ def analyze_pcm(path: Path) -> AudioAnalysis:
     with path.open("rb") as pcm:
         index = 0
         while chunk := pcm.read(BLOCK_SIZE):
-            values = [value for (value,) in iter_unpack("<h", chunk)]
-            peak = max(map(abs, values))
+            values = (
+                PCM_BLOCK.unpack(chunk)
+                if len(chunk) == BLOCK_SIZE
+                else unpack(f"<{len(chunk) // 2}h", chunk)
+            )
+            peak = max(-min(values), max(values))
             level = (
                 math.sqrt(sum(value * value for value in values) / len(values)) / 32768
             )
