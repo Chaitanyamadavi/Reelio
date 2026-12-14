@@ -95,3 +95,78 @@ def test_latest_agent_session_survives_relaunch_and_interrupted_request(tmp_path
     result = Automation().latest(store, project.id)
     assert result.session == session and result.status == "cancelled"
     assert "interrupted" in result.stage
+
+
+def test_agent_review_tracks_applied_cuts_and_protects_manual_trims(tmp_path):
+    from reelio_api.automation import _current_shots, _review
+    from reelio_core.cut import TrimClip, apply_cut
+    from reelio_director.sessions import Receipt, Version
+
+    source = MediaAsset(filename="private.mp4", kind="video", duration_us=2_000_000)
+    project = (
+        ProjectStore(tmp_path)
+        .create("Review", ProjectSettings())
+        .model_copy(update={"assets": (source,)})
+    )
+    brief = CreativeBrief(objective="Make an opener", sources=(source.id,))
+    session = Session(project_id=project.id, brief=brief)
+    before = ProjectSnapshot(project=project, revision=0)
+    plan = _plan(before, session, brief, proposal(1), "cinematic-intro", [source], [])
+    review = _review(plan)
+    assert review.plan_id == plan.id
+    assert review.title == "First Light" and review.aspect == "16:9"
+    assert review.cuts[0].source_start_us == 200_000
+    assert review.cuts[0].source_end_us == 1_700_000
+    assert not review.captions
+    assert _current_shots(project, session, [source]) == []
+    cut = plan.stages[0].action.operations[0].edit
+    applied = project.model_copy(update={"timeline": apply_cut(project, cut)})
+    assert _current_shots(applied, session, [source]) is None
+    version = Version(
+        plan=plan,
+        cursor_revision=1,
+        receipts=(Receipt(stage_id=plan.stages[0].id, status="succeeded"),),
+    )
+    saved = session.model_copy(update={"versions": (version,)})
+    assert _current_shots(applied, saved, [source]) == [
+        {"source": 1, "start": 0.2, "end": 1.7}
+    ]
+    assert _current_shots(applied, saved, []) is None
+    trimmed = applied.model_copy(
+        update={
+            "timeline": apply_cut(
+                applied,
+                TrimClip(
+                    clip_id=cut.clip_id,
+                    source_start_us=400_000,
+                    source_end_us=1_600_000,
+                ),
+            )
+        }
+    )
+    assert _current_shots(trimmed, saved, [source]) is None
+    protected = _plan(
+        ProjectSnapshot(project=trimmed, revision=2),
+        saved,
+        brief,
+        proposal(1),
+        "cinematic-intro",
+        [source],
+        [],
+    )
+    assert not any(
+        isinstance(item, Cut) for item in protected.stages[0].action.operations
+    )
+    assert _review(protected).cuts == ()
+
+
+def test_agent_review_uses_clamped_end_and_validates_actual_length():
+    from reelio_api.automation import _shots
+
+    source = MediaAsset(filename="video.mp4", kind="video", duration_us=2_000_000)
+    direction = proposal(1)
+    direction.shots = [Shot(source=1, start=1.8, end=2.015)]
+    assert _shots(direction, [source]) == [(source, 1_800_000, 2_000_000)]
+    direction.shots = [Shot(source=1, start=1.91, end=2.015)]
+    with pytest.raises(InvalidEdit, match="outside"):
+        _shots(direction, [source])

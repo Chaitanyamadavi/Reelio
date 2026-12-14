@@ -252,6 +252,9 @@ def propose(provider: Provider, context: dict, cancel: Event) -> Direction:
         "colour, typography or pacing treatment, or to use the available footage in its original order "
         "on a first edit. Your direction is implemented as cuts, aspect, title, title accent, and the selected "
         "style's color, camera, sound, and caption treatment. Do not promise effects outside these controls. "
+        "current_shots gives the applied source ranges in playback order. When changing one shot, "
+        "return the complete revised sequence, preserving unaffected ranges. A null current_shots "
+        "means manual content is protected. In that case return no shots and describe only the treatment. "
         "Use measured reference traits when supplied without duplicating distinctive assets. "
         "You cannot access footage, tools, account details, local files, or the timeline directly.\n"
     )
