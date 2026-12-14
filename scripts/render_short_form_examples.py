@@ -176,7 +176,39 @@ def wait(load):
     raise TimeoutError("Reelio did not finish the example")
 
 
-def build(destination, selected, beat_sync):
+def broll_fixture(work):
+    """Make a close-up with a test tone that should never enter the main mix."""
+    detail = work / "Paper detail.mp4"
+    graphics = (
+        "drawgrid=w=19:h=19:t=1:c=white@0.18,"
+        "drawbox=x=54:y=133:w=251:h=322:c=0x342366:t=fill,"
+        "drawbox=x=80:y=165:w=199:h=258:c=0xF7DAA6:t=fill,"
+        "drawbox=x=176:y=165:w=3:h=258:c=0x765E59:t=fill,"
+        "drawtext=text=PAPER CLOSE-UP:x=(w-tw)/2:y=78:fontsize=23:fontcolor=white"
+    )
+    ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=0x6958A0:s=360x640:r=24:d=3",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=985:sample_rate=48000:duration=3",
+        "-vf",
+        graphics,
+        "-c:v",
+        "libx264",
+        "-threads",
+        "2",
+        "-c:a",
+        "aac",
+        detail,
+    )
+    return detail
+
+
+def build(destination, selected, beat_sync, broll):
     destination.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="reelio-short-demo-") as temporary:
         work = Path(temporary)
@@ -186,6 +218,12 @@ def build(destination, selected, beat_sync):
         video, montage, track = store.import_generated(
             project.id, (narrated, silent, music), lambda: None
         )
+        broll_ids = ()
+        if broll:
+            (detail,) = store.import_generated(
+                project.id, (broll_fixture(work),), lambda: None
+            )
+            broll_ids = (detail.id,)
         repo = Repository(store, project.id)
         store_input(repo, video, TranscriptInput(asset_id=video.id, cues=cues))
         analysis = AnalysisJobs("ffmpeg", work)
@@ -225,6 +263,7 @@ def build(destination, selected, beat_sync):
                         closing="Fold / Form Study",
                         music_id=track.id if recap else None,
                         beat_sync=beat_sync and recap,
+                        broll_ids=broll_ids if not recap else (),
                         output=Output(width=288, fps=24, target="instagram-reels"),
                     ),
                 ).items[0]
@@ -234,7 +273,12 @@ def build(destination, selected, beat_sync):
                 timeline = store.load(short.project_id).timeline
                 queued = exports.start(store, short.project_id, short.revision)
                 ready = wait(partial(exports.get, short.project_id, queued.id))
-                name = f"{key}-beat-sync" if beat_sync and recap else key
+                if broll and not recap:
+                    if not result.broll_placements:
+                        raise RuntimeError(result.warning)
+                    name = f"{key}-broll"
+                else:
+                    name = f"{key}-beat-sync" if beat_sync and recap else key
                 target = destination / f"{name}.mp4"
                 shutil.copyfile(
                     exports.output(store, short.project_id, ready.id), target
@@ -261,6 +305,15 @@ def build(destination, selected, beat_sync):
                     ],
                     "beat_aligned_cuts": result.beat_aligned_cuts,
                     "warning": result.warning,
+                    "broll": [
+                        {
+                            "name": scene.name,
+                            "start_us": scene.start_us,
+                            "duration_us": scene.duration_us,
+                        }
+                        for scene in timeline.scenes
+                        if scene.name.startswith("B-roll")
+                    ],
                     "transitions": len(timeline.transitions),
                     "captions": len(timeline.text),
                 }
@@ -274,10 +327,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--style", choices=tuple(EXAMPLES), action="append")
-    parser.add_argument("--beat-sync", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--beat-sync", action="store_true")
+    modes.add_argument("--broll", action="store_true")
     args = parser.parse_args()
-    build(
-        args.destination,
-        args.style or (("recap-montage",) if args.beat_sync else EXAMPLES),
-        args.beat_sync,
+    defaults = (
+        ("recap-montage",)
+        if args.beat_sync
+        else ("kinetic-caption-reel",)
+        if args.broll
+        else EXAMPLES
     )
+    build(args.destination, args.style or defaults, args.beat_sync, args.broll)

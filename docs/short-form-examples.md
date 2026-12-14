@@ -29,3 +29,13 @@ The [beat-synced recap](demos/recap-montage-beat-sync.mp4) uses the original per
 ```sh
 PYTHONPATH="$PWD/backend" REELIO_NODE="$(command -v node)" uv run --directory backend --locked python ../scripts/render_short_form_examples.py /tmp/reelio-beat-demo --beat-sync
 ```
+
+## Transcript-guided B-roll
+
+Choose up to eight imported videos or images with descriptive filenames under **Transcript-guided B-roll**. Reelio looks for matching words in the selected source transcript and places up to three inserts in retained speech spans. It keeps the primary picture at the opening and separates inserts by at least one second. Each insert is editable and uses only the linked picture from the selected asset. If the words or timing do not match, the short is built with its original picture and reports why. Scoped MCP clients can send the same asset choices in `Produce.broll_ids`.
+
+The [B-roll example](demos/kinetic-caption-reel-broll.mp4) uses the spoken word “paper” to select an original Paper detail clip. The timeline placed it from 1.574 to 2.905 s. A sampled frame showed the insert and the original caption together. FFprobe measured 262 frames at 24 fps, 288 × 512, and 10.917 s. SHA-256 of the fully decoded audio matched the version without B-roll, including while the insert's source played its own test tone.
+
+```sh
+PYTHONPATH="$PWD/backend" REELIO_NODE="$(command -v node)" uv run --directory backend --locked python ../scripts/render_short_form_examples.py /tmp/reelio-broll-demo --broll
+```

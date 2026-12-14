@@ -53,9 +53,10 @@ it.each([
       expect(body.style_id).toBe(style.id)
       expect(body.beat_sync).toBe(style.beat)
       expect(body.music_id).toBe(style.beat ? "music" : undefined)
+      expect(body.broll_ids).toEqual(style.beat ? [] : ["paper-detail"])
       expect(body.candidate_ids).toEqual(["candidate"])
       expect(body.output).toMatchObject({width: 1080, fps: 30})
-      return Response.json({items: [{short: {project_id: "new-short", candidate_id: "candidate", revision: 1, name: "New short"}, error: null, beat_aligned_cuts: style.beat ? 3 : null}]})
+      return Response.json({items: [{short: {project_id: "new-short", candidate_id: "candidate", revision: 1, name: "New short"}, error: null, beat_aligned_cuts: style.beat ? 3 : null, broll_placements: style.beat ? null : 1}]})
     }
     return Response.json({revision, items: revision ? [{...candidate, selected: revision === 2}] : [], next_offset: null})
   })
@@ -64,6 +65,9 @@ it.each([
   const withMusic = {...project, assets: [...project.assets, {
     id: "music", filename: "Beat.wav", kind: "audio" as const, duration_us: 20_000_000, has_audio: true,
     resolution: null, frame_rate: null, video_codec: null, audio_codec: "pcm_s16le",
+  }, {
+    id: "paper-detail", filename: "Paper detail.png", kind: "image" as const, duration_us: null, has_audio: false,
+    resolution: {width: 360, height: 640}, frame_rate: null, video_codec: null, audio_codec: null,
   }]}
   render(<ClippingWorkspace project={withMusic} library={<span>Media library</span>} openProject={open} />)
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4))
@@ -77,9 +81,12 @@ it.each([
   if (style.beat) {
     fireEvent.change(screen.getByRole("combobox", {name: "Music"}), {target: {value: "music"}})
     fireEvent.click(screen.getByRole("checkbox", {name: /Sync cuts to music/}))
+  } else {
+    fireEvent.click(screen.getByText("Transcript-guided B-roll"))
+    fireEvent.click(screen.getByRole("checkbox", {name: "Paper detail.png"}))
   }
   fireEvent.click(screen.getByRole("button", {name: "Generate 1 shorts"}))
   fireEvent.click(await screen.findByRole("button", {name: "Open editor"}))
   expect(open).toHaveBeenCalledWith("new-short")
-  if (style.beat) expect(screen.getByText(/Aligned 3 cuts to music/)).toBeTruthy()
+  expect(screen.getByText(style.beat ? /Aligned 3 cuts to music/ : /Inserted 1 B-roll shots/)).toBeTruthy()
 })
