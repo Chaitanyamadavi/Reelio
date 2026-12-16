@@ -27,7 +27,10 @@ it("accepts one drop, ranks before production, and waits for each playable previ
     routes.push(url)
     if (url === "/api/projects") return Response.json({ id: "source" })
     if (url.endsWith("/highlights/analysis")) return Response.json(analysis)
-    if (url.endsWith("/job/highlights")) return Response.json({ revision: 1, items })
+    if (url.endsWith("/job/highlights")) {
+      expect(JSON.parse(String(options.body)).mode).toBe("auto")
+      return Response.json({ revision: 1, items })
+    }
     if (url.endsWith("/job/shorts")) {
       expect(JSON.parse(String(options.body))).toMatchObject({
         candidate_ids: ["1", "2"], revision: 1, style: { cut: "off" }, output: { width: 720 },
@@ -58,6 +61,28 @@ it("accepts one drop, ranks before production, and waits for each playable previ
     "/api/projects/source/clipping/shorts/draft2/preview",
   ])
   expect(routes.some(url => /agents|automation|download/.test(url))).toBe(false)
+})
+
+it("offers Auto on the same recording when Voice reactions has no evidence", async () => {
+  const modes: string[] = []
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+    if (url === "/api/projects") return Response.json({ id: "source" })
+    if (url.endsWith("/highlights/analysis")) return Response.json(analysis)
+    if (url.endsWith("/job/highlights")) {
+      modes.push(JSON.parse(String(options.body)).mode)
+      return Response.json({ revision: 1, items: [] })
+    }
+    throw new Error(url)
+  }))
+  render(<GenerateShorts />)
+  fireEvent.click(screen.getByRole("radio", { name: "Voice reactions" }))
+  fireEvent.change(screen.getByLabelText("Local video"), { target: {files:[file]} })
+  await screen.findByText(/No clear changes in vocal delivery/)
+  expect(screen.queryByRole("article")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Run Auto" }))
+  await screen.findByText(/No sustained activity/)
+  expect(modes).toEqual(["voice_reactions", "auto"])
+  expect(uploadLongRecording).toHaveBeenCalledTimes(1)
 })
 
 it("cancels the analysis and resumes from the same recording without creating filler drafts", async () => {

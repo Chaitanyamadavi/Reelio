@@ -684,6 +684,37 @@ def test_highlights_dialogue_keeps_answers_and_rejects_repeats():
     assert picks[0].end_us <= picks[1].start_us or picks[1].end_us <= picks[0].start_us
 
 
+def test_voice_upgrade_refreshes_samples_but_reuses_timed_speech(
+    clipping, tmp_path, monkeypatch
+):
+    from reelio_clipping.analysis import SpeechWorker
+    from reelio_clipping.candidates import source_data
+    from reelio_core.models import TimedText
+
+    store, project, asset = clipping
+    jobs = AnalysisJobs("ffmpeg", tmp_path)
+    calls = []
+    cue = TimedText(text="Why save the transcript?", start_us=0, end_us=3_000_000)
+
+    def transcribe(*args):
+        calls.append(1)
+        return (cue,)
+
+    monkeypatch.setattr(SpeechWorker, "transcribe", transcribe)
+    repo, old = analyze(store, project, asset, jobs, speech="local")
+    repo.update(old.id, voice_version=0)
+    current = jobs.start(
+        store,
+        project.id,
+        AnalysisRequest(asset_ids=(asset.id,), speech="auto"),
+        reuse_samples=True,
+    )
+    assert current.reused_chunks == 0 and current.reused_transcript
+    wait(lambda: jobs.status(repo, current.id).status == "succeeded")
+    assert calls == [1]
+    assert source_data(repo, current.id, asset).cues[0].cue == cue
+
+
 def test_highlights_fallback_reuse_and_transcript_change(
     clipping, tmp_path, monkeypatch
 ):

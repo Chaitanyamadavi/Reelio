@@ -115,7 +115,17 @@ class AnalysisStatus(SchemaV1):
     elapsed_s: float = 0
     transcription_s: float = 0
     reused_chunks: int = 0
+    reused_transcript: bool = False
     speech_unavailable: bool = False
+    voice_version: int = 0
+
+
+class VoiceSample(SchemaV1):
+    voiced_ms: Annotated[int, Field(gt=0, le=1000)]
+    level_db: Annotated[float, Field(allow_inf_nan=False)]
+    pitch_hz: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    pitch_span_st: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+    modulation_db: Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
 class Signal(SchemaV1):
@@ -126,6 +136,7 @@ class Signal(SchemaV1):
     visual: Unit = 0
     peaks: int = 0
     transients: int = 0
+    voice: VoiceSample | None = None
     cuts: int = 0
     faces: int = 0
     face_x: Unit | None = None
@@ -177,7 +188,7 @@ class Candidate(SchemaV1):
     start_us: Timestamp
     end_us: Duration
     score: Unit
-    components: dict[Scores, Unit]
+    components: dict[Scores | Literal["voice_impact"], Unit]
     explanations: tuple[str, ...]
     excerpt: Copy = ""
     selected: bool = False

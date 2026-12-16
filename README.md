@@ -78,6 +78,10 @@ A standalone static host for the built frontend would need to route
 
 Choose a file or drag it onto **Generate Shorts**. Reelio copies the video to its local project store, analyzes the full duration in one-minute chunks and renders the picks one at a time in Eco mode. Keep the page open while it works. To try again with saved analysis, use **Resume generation** after cancelling or **Use a video from a project** on the homepage. Importing a new file creates a new project.
 
+**Auto** looks for action, complete dialogue and strong changes in vocal delivery. For streams, choose **Voice reactions** to focus on changes in voice level and pitch. Reelio includes setup and follow-through around each reaction. It can pick a laugh or shout without captions. Use **Run Auto** or **Find voice reactions** on the results page to switch modes using the same analysis.
+
+Voice measurements compare nearby speech without identifying speakers. A speaker change or music with voice-like harmonics can fool the detector. Check the measured changes and preview before posting. If no vocal change qualifies, try Auto.
+
 Each pick shows its source range, duration and evidence. Review the 360 × 640 preview, then use **Export MP4** for a 720 × 1280 file at 30 fps. **Open timeline** opens the editable project in another tab. Review the center crop, especially for action near the edges. After editing, export from the editor to include your changes.
 
 The local scorer uses one picture sample per second, audio activity, silence and timed speech. It looks for sustained changes and complete dialogue cues. Fast transitions can be missed, and a strong score does not establish what happened on screen. Reelio uses attached transcripts, saved project speech or an already installed local speech engine with cached weights. Without timed speech it shows that captions are unavailable. To add your own transcript, open the source project's **Intelligent clipping** workspace, import timed subtitles and choose the same video from the homepage.

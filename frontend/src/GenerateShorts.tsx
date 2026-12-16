@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { ArrowUpFromLine, Film, Scissors } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { listProjects, loadProject, type Project, type ProjectSummary } from "@/lib/projects"
-import { describe, generateShorts, renderShort, type Draft, type Progress, type Source } from "@/lib/shorts"
+import { describe, generateShorts, renderShort, type Draft, type Progress, type RankingMode, type Source } from "@/lib/shorts"
 
 function timestamp(time: number) {
   const seconds = Math.round(time / 1000) / 1000
@@ -53,6 +53,7 @@ export default function GenerateShorts() {
   const active = useRef<AbortController | null>(null)
   useEffect(() => () => active.current?.abort(), [])
   const [dragging, setDragging] = useState(false)
+  const [mode, setMode] = useState<RankingMode>("auto")
   const [source, setSource] = useState<Source>()
   const [drafts, setDrafts] = useState<Draft[]>([])
   const [progress, setProgress] = useState<{stage: string; percent?: number}>()
@@ -80,11 +81,12 @@ export default function GenerateShorts() {
     }
   }
 
-  function generate(next: Source) {
+  function generate(next: Source, selected = mode) {
+    setMode(selected)
     setSource(next)
     setDrafts([])
     setExports({})
-    void run("generate", (signal, report) => generateShorts(next, signal, report, setDrafts, setSource))
+    void run("generate", (signal, report) => generateShorts(next, selected, signal, report, setDrafts, setSource))
   }
   function choose(files: FileList | null) {
     const file = files?.[0]
@@ -103,6 +105,12 @@ export default function GenerateShorts() {
       onDragOver={e => { e.preventDefault(); setDragging(true) }}
       onDragLeave={e => { if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDragging(false) }}
       onDrop={e => { e.preventDefault(); setDragging(false); choose(e.dataTransfer.files) }}>
+      <fieldset className="shorts-mode">
+        <legend className="sr-only">Highlight ranking</legend>
+        <label><input type="radio" name="ranking" checked={mode === "auto"} onChange={() => setMode("auto")}/>Auto</label>
+        <label><input type="radio" name="ranking" checked={mode === "voice_reactions"} onChange={() => setMode("voice_reactions")}/>Voice reactions</label>
+      </fieldset>
+      <div className="shorts-mode-hint">{mode === "auto" ? "Action, dialogue and strong vocal changes" : "Focus on changes in voice level and pitch"}</div>
       <input ref={input} type="file" hidden aria-label="Local video" accept="video/*,.mkv,.mov,.webm,.mp4"
         onChange={e => { choose(e.target.files); e.target.value = "" }} />
       <Button size="lg" onClick={() => input.current?.click()}><ArrowUpFromLine size={18}/>Generate Shorts</Button>
@@ -116,8 +124,11 @@ export default function GenerateShorts() {
   return <section className="shorts-workspace" aria-label="Generate Shorts">
     <div className="shorts-heading">
       <div><h1>{drafts.length ? "Your Shorts" : "Generate Shorts"}</h1>
-        <p>{source.file?.name ?? source.asset?.filename}</p></div>
+        <p>{source.file?.name ?? source.asset?.filename} · {mode === "auto" ? "Auto" : "Voice reactions"}</p></div>
       {!busy && <div className="shorts-actions">
+        {source.asset && <Button variant="secondary" onClick={() => generate(source, mode === "auto" ? "voice_reactions" : "auto")}>
+          {mode === "auto" ? "Find voice reactions" : "Run Auto"}
+        </Button>}
         {source.project && <Button variant="outline" asChild><a href={`#editor/${source.project}/manual`}>Open source project</a></Button>}
         <Button variant="secondary" onClick={() => { setSource(undefined); setError(""); setCancelled(false) }}>Choose another video</Button>
       </div>}
@@ -142,6 +153,10 @@ export default function GenerateShorts() {
           <h2>#{index + 1} <span>{+duration.toFixed(3)} s</span></h2>
           <p className="short-range">Source {timestamp(candidate.start_us)} – {timestamp(candidate.end_us)}</p>
           <p>{candidate.explanations[0]}</p>
+          {candidate.explanations.length > 1 && <details className="short-evidence">
+            <summary>More evidence</summary>
+            <ul>{candidate.explanations.slice(1).map(reason => <li key={reason}>{reason}</li>)}</ul>
+          </details>}
           {!candidate.excerpt && <small>Captions unavailable · No timed dialogue for this pick</small>}
           {error && <p role="alert">{error}</p>}
           <div className="shorts-actions">

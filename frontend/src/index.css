@@ -390,6 +390,14 @@ input[type=file]:enabled:hover::file-selector-button { border-color: var(--prima
 .shorts-drop, .existing-video { width: min(100%, 36rem); min-width: 0; }
 .shorts-drop { margin-top: 1.55rem; padding: 1.8rem 1rem; border: 2px dashed #b4afe7; border-radius: 1rem; background: white; }
 .shorts-drop[data-dragging=true] { background: var(--secondary); border-color: var(--primary); }
+.shorts-mode { display: flex; justify-content: center; flex-wrap: wrap; gap: .5rem; }
+.shorts-mode label { display: inline-flex; align-items: center; gap: .4rem; padding: .42rem .75rem; border: 1px solid var(--border); border-radius: .5rem; cursor: pointer; font-size: .9rem; font-weight: 550; }
+.shorts-mode label:has(:checked) { color: var(--secondary-foreground); border-color: var(--primary); background: var(--secondary); }
+.shorts-mode input { accent-color: var(--primary); }
+.shorts-mode-hint { margin: .5rem 0 1rem; font-size: .85rem; color: var(--muted-foreground); }
+.short-evidence { color: var(--muted-foreground); font-size: .84rem; }
+.short-evidence summary { color: var(--primary); }
+.short-evidence ul { padding-left: 1.1rem; list-style: disc; }
 .shorts-drop button { font-size: 1rem; }
 .shorts-drop p { margin-top: .85rem; font-weight: 550; }
 .shorts-drop small, .shorts-heading p, .shorts-grid small { color: var(--muted-foreground); }

@@ -32,6 +32,7 @@ from .models import (
     TranscriptInput,
 )
 from .repository import Repository
+from .voice import VOICE_VERSION, voice_samples
 
 CHUNK_US = 60_000_000
 BIN_US = 1_000_000
@@ -388,6 +389,7 @@ def _count(values, left, right):
 
 def _signals(ffmpeg, asset, path, work, start, end, mode, detector):
     audio = None
+    voice = {}
     if asset.has_audio:
         pcm = work / "summary.pcm"
         extract(
@@ -412,6 +414,7 @@ def _signals(ffmpeg, asset, path, work, start, end, mode, detector):
         )
         if pcm.stat().st_size:
             audio = analyze_pcm(pcm)
+            voice = voice_samples(pcm)
     picture = _picture(ffmpeg, asset, path, work, start, end, mode, detector)
     items = []
     for position in range(start, end, BIN_US):
@@ -430,6 +433,7 @@ def _signals(ffmpeg, asset, path, work, start, end, mode, detector):
             )
             properties = dict(
                 activity=min(1.0, active / (right - left)),
+                voice=voice.get(left),
                 audio=audio.waveform[bucket] / 255,
                 peaks=_count(audio.peaks_us, left, right),
                 transients=_count(audio.transients_us, left, right),
@@ -485,8 +489,7 @@ def _reuse_samples(db, status, asset, fingerprints, transcript):
     """Seed a new Shorts analysis without touching a manual job's candidates."""
     source = str(asset.id)
     target = str(status.id)
-    old = None
-    reuse_text = False
+    samples_job = text_job = None
     identity = json.loads(fingerprints)[source]
     for row in db.execute(
         "SELECT id, fingerprints, status FROM analysis WHERE id != ? ORDER BY sequence DESC",
@@ -497,34 +500,40 @@ def _reuse_samples(db, status, asset, fingerprints, transcript):
         saved = AnalysisStatus.model_validate_json(row["status"])
         if saved.status != "succeeded":
             continue
-        if old is None:
-            old = row["id"]
-        if transcript:
-            break
+        if samples_job is None and saved.voice_version == VOICE_VERSION:
+            samples_job = row["id"]
+        # An older job may still have the only transcript on this machine.
         if (
-            not saved.speech_unavailable
+            not transcript
+            and text_job is None
+            and not saved.speech_unavailable
             and db.execute(
                 "SELECT 1 FROM transcript WHERE job=? AND asset=? LIMIT 1",
                 (row["id"], source),
             ).fetchone()
         ):
-            old = row["id"]
-            reuse_text = True
+            text_job = row["id"]
+        if samples_job and (transcript or text_job):
             break
-    if old is None:
+    if not samples_job and not text_job:
         return status
-    # A newly supplied or corrected transcript needs fresh cue indexing only.
-    if reuse_text:
+    if text_job:
         db.execute(
             "INSERT INTO transcript SELECT ?,asset,start,end,cue,search FROM transcript WHERE job=? AND asset=?",
-            (target, old, source),
+            (target, text_job, source),
         )
-    count = db.execute(
-        "INSERT INTO chunk SELECT ?,asset,start,end,signals,silence,? FROM chunk WHERE job=? AND asset=?",
-        (target, int(reuse_text), old, source),
-    ).rowcount
+    count = 0
+    if samples_job:
+        count = db.execute(
+            "INSERT INTO chunk SELECT ?,asset,start,end,signals,silence,? FROM chunk WHERE job=? AND asset=?",
+            (target, int(bool(text_job)), samples_job, source),
+        ).rowcount
     status = status.model_copy(
-        update={"reused_chunks": count, "completed_chunks": count if reuse_text else 0}
+        update={
+            "reused_chunks": count,
+            "reused_transcript": bool(text_job),
+            "completed_chunks": count if text_job else 0,
+        }
     )
     db.execute(
         "UPDATE analysis SET status=? WHERE id=?", (status.model_dump_json(), target)
@@ -610,6 +619,7 @@ class AnalysisJobs:
                         id=identifier,
                         project_id=project_id,
                         duration_us=sum(lengths),
+                        voice_version=VOICE_VERSION,
                         total_chunks=sum(
                             (size + CHUNK_US - 1) // CHUNK_US for size in lengths
                         ),
@@ -776,6 +786,7 @@ class AnalysisJobs:
             request.speech in {"local", "auto"}
             and asset.has_audio
             and not job.speech_unavailable
+            and not job.reused_transcript
         )
         cue_starts = [cue.start_us for cue in imported]
         previous = None

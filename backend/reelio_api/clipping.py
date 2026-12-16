@@ -13,7 +13,11 @@ from pydantic import BaseModel, ValidationError
 from reelio_clipping.analysis import AnalysisJobs, assets_for, store_input
 from reelio_clipping.batches import BatchExports
 from reelio_clipping.candidates import generate_candidates, mutate, page_candidates
-from reelio_clipping.highlights import distinct_picks, highlight_candidates
+from reelio_clipping.highlights import (
+    distinct_picks,
+    highlight_candidates,
+    reaction_candidates,
+)
 from reelio_clipping.models import (
     AnalysisRequest,
     AnalysisStatus,
@@ -38,6 +42,7 @@ from reelio_clipping.models import (
 )
 from reelio_clipping.production import STYLES, produce
 from reelio_clipping.repository import Repository
+from reelio_clipping.voice import VOICE_VERSION
 from reelio_core.errors import ExportNotFound, InvalidEdit, MediaTooLarge, ProjectError
 from reelio_core.models import MAX_TIMESTAMP_US
 from reelio_core.store import media_fingerprint
@@ -201,7 +206,9 @@ def analyze_highlights(
 
     # A dedicated job keeps the manual workspace's candidates and edits intact.
     identity = media_fingerprint(projects.media_path(project_id, asset.id))
-    key = sha256(f"shorts-v1:{identity}:{speech}:{options.model}".encode())
+    key = sha256(
+        f"shorts-v1:voice-{VOICE_VERSION}:{identity}:{speech}:{options.model}".encode()
+    )
     if transcript:
         key.update(transcript.model_dump_json().encode())
     elif speech == "auto":
@@ -223,9 +230,13 @@ def analyze_highlights(
     )
 
 
+class HighlightRank(RevisionRequest):
+    mode: Literal["auto", "voice_reactions"] = "auto"
+
+
 @router.post("/analyses/{job_id}/highlights")
 def rank_highlights(
-    project_id: UUID, job_id: UUID, body: RevisionRequest, projects: Store
+    project_id: UUID, job_id: UUID, body: HighlightRank, projects: Store
 ) -> Candidates:
     repo, assets = _sources(projects, project_id, job_id)
     if len(assets) != 1 or repo.status(job_id).status != "succeeded":
@@ -235,9 +246,16 @@ def rank_highlights(
         job_id,
         assets,
         CandidateRequest(revision=body.revision, duration_us=22_000_000, limit=40),
-        generator=highlight_candidates,
+        generator=reaction_candidates
+        if body.mode == "voice_reactions"
+        else highlight_candidates,
     )
-    picks = distinct_picks(item for item in pool.items if item.origin == "heuristic")
+    picks = distinct_picks(
+        item
+        for item in pool.items
+        if item.origin == "heuristic"
+        and (body.mode == "auto" or "voice_impact" in item.components)
+    )
     return Candidates(revision=pool.revision, items=tuple(picks))
 
 

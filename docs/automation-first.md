@@ -6,12 +6,19 @@
 
 The local ranking endpoint saves up to 40 scored candidates before selecting up to three non-overlapping picks. The stored pool includes IDs, scores, component scores and explanations. A future reranker can read the same pool through the clipping candidates endpoint and apply the same distinctness filter before sending chosen IDs and the candidate revision to the existing Shorts production endpoint. No agent takes part in this workflow.
 
+The highlights ranking request accepts `mode` set to `auto` (default) or `voice_reactions`. Both modes use the same cached analysis. Recordings analyzed before voice measurements were added need one fresh pass. The local detector uses NumPy on 40 ms frames of the existing 8 kHz audio. It checks periodicity, spectral peaks and changes in the spectrum before recording per-second voiced duration, level and pitch statistics.
+
+The scorer compares voiced seconds to nearby speech within 45 seconds, excluding the closest three seconds. It looks for a level rise of at least 5 dB with a pitch shift or increase in pitch variation of at least two semitones. With too little nearby speech, it requires sustained variation in both pitch and volume within the vocalization. Timed speech provides extra support. Generic peaks contribute only to the separate audio component. Consecutive bursts are grouped across analysis chunks. The scorer looks for pauses around the setup and payoff and extends cuts to cover intersecting transcript cues.
+
 To repeat the browser check, start a test instance of Reelio with a disposable project directory. With the optional Playwright dependency and local Chrome installed, run the following from the repository root. The script creates a synthetic 135-second fixture, plays both previews, exports the first timeline and checks cancellation and cache reuse. The second command takes a separate local recording.
 
 ```sh
 backend/.venv/bin/python scripts/verify_shorts.py --output artifacts/shorts-action
 backend/.venv/bin/python scripts/verify_shorts.py --dialogue /path/to/dialogue.mp4 --output artifacts/shorts-dialogue
+backend/.venv/bin/python scripts/verify_shorts.py --mixed --output artifacts/shorts-mixed
 ```
+
+The mixed check uses FFmpeg's `flite` filter to synthesize early Q&A, a loud electronic effect and a later vocal reaction spanning the first minute boundary. It checks both modes, their shared analysis, the ranking and the exported reaction. It runs with or without a cached speech model.
 
 ## Optional agent editing
 

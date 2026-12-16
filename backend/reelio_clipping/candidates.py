@@ -143,6 +143,8 @@ def score(
     job: UUID,
     identifier=None,
     origin="heuristic",
+    *,
+    voice_impact: float = 0,
 ):
     duration = end - start
     seconds = duration / 1e6
@@ -169,6 +171,7 @@ def score(
     movement = sum(item.visual * weight(item) for item in signals)
     if (
         not cues
+        and not voice_impact
         and activities < 0.07
         and loudness < 0.05
         and movement < 0.08
@@ -273,6 +276,8 @@ def score(
         reasons.append(
             "Ranked from available activity, transcript and duration signals."
         )
+    if voice_impact:
+        components["voice_impact"] = _unit(voice_impact)
     return Candidate(
         id=identifier or uuid5(job, f"{source.asset.id}/{start}/{end}"),
         asset_id=source.asset.id,

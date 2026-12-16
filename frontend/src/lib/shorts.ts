@@ -7,6 +7,7 @@ import {
   type ExportStatus, type MediaAsset,
 } from "@/lib/projects"
 
+export type RankingMode = "auto" | "voice_reactions"
 export type Source = { project?: string; file?: File; asset?: MediaAsset }
 export type Draft = { candidate: Candidate; short: Short; preview?: string; error?: string }
 export type Progress = (stage: string, percent?: number) => void
@@ -50,7 +51,7 @@ export async function renderShort(
 }
 
 export async function generateShorts(
-  source: Source, signal: AbortSignal, progress: Progress, show: (drafts: Draft[]) => void, save: (source: Source) => void,
+  source: Source, mode: RankingMode, signal: AbortSignal, progress: Progress, show: (drafts: Draft[]) => void, save: (source: Source) => void,
 ) {
   // Keep the same import and project on retry, including after a partial file copy.
   let { project, asset } = source
@@ -74,9 +75,12 @@ export async function generateShorts(
     () => clippingRequest<Analysis>(project, path, { signal: AbortSignal.timeout(15000) }),
     () => clippingSend(project, path + "/cancel", {}))
 
-  progress("Ranking distinct moments")
+  progress(mode === "voice_reactions" ? "Ranking voice reactions" : "Ranking distinct moments")
   const ranked = await clippingSend<Candidates>(project, path + "/highlights",
-    { revision: analysis.candidate_revision }, "POST", signal)
+    { revision: analysis.candidate_revision, mode }, "POST", signal)
+  if (!ranked.items.length && mode === "voice_reactions") {
+    throw new Error("No clear changes in vocal delivery found. Try Auto to include dialogue and picture highlights.")
+  }
   if (!ranked.items.length) throw new Error("No sustained activity or clear dialogue found. Try another video or select a range in the editor.")
   progress("Building vertical timelines")
   const result = await clippingSend<Production>(project, path + "/shorts", {

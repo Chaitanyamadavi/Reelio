@@ -8,6 +8,7 @@ from reelio_core.errors import InvalidEdit
 
 from .analysis import TOKEN
 from .candidates import HOOK, MIN_DURATION, Source, _nearest, _unit, overlap, score
+from .voice import reactions
 
 SECOND = 1_000_000
 
@@ -160,6 +161,9 @@ def _action(source, settings, job):
         sounding = sum(s.activity >= 0.15 for s in core)
         if max(moving, sounding) < 3:
             continue
+        # A brief audio-only effect need not fill a slot in a mixed recording.
+        if moving < 3 and sounding < 6 and not any(s.voice for s in core):
+            continue
         a, b = core[0].start_us, core[-1].end_us
         low, high = (
             max(0, a - 5 * SECOND),
@@ -175,6 +179,13 @@ def _action(source, settings, job):
             start = max(start, a - SECOND)
         if max(energy[stop : stop + 3], default=0) < 0.06:
             end = min(end, b + SECOND)
+        # An audio-only run can start on the reply. Without text, include a
+        # nearby voiced lead-in even if a short pause separated the phrases.
+        if not source.cues and moving < 3:
+            before = signals[max(0, anchor - 5) : anchor]
+            onset = next((s.start_us for s in before if s.voice), None)
+            if onset is not None:
+                start = min(start, max(0, onset - 300_000))
         # Never split a known line of dialogue at the edges of an action window.
         i, j = bisect_right(source.maximum_end, start), bisect_left(source.starts, end)
         if i < j:
@@ -224,9 +235,52 @@ def _action(source, settings, job):
         )
 
 
-def highlight_candidates(source: Source, settings, content, job):
+def _reaction_bounds(source, event, pauses):
+    # Keep the preceding beat and the return to normal delivery. Favor a
+    # nearby pause over a fixed cut, then protect any intersected speech.
+    a, b = event.start_us, event.end_us
+    start = _nearest(pauses, a - 6 * SECOND, a - 10 * SECOND, a - 4 * SECOND)
+    end = _nearest(pauses, b + 5 * SECOND, b + 3 * SECOND, b + 9 * SECOND)
+    if start is None:
+        start = max(0, a - 6 * SECOND)
+    if end is None:
+        end = min(source.asset.duration_us, b + 5 * SECOND)
+    i, j = bisect_right(source.maximum_end, start), bisect_left(source.starts, end)
+    if i < j:
+        start = min(start, source.starts[i])
+        end = max(end, source.maximum_end[j - 1])
+    return start, end
+
+
+def reaction_candidates(source, settings, content, job):
     if source.regions != [(0, source.asset.duration_us)]:
         raise InvalidEdit("Finish analyzing the full video before ranking Shorts.")
+    pauses = sorted(
+        point
+        for a, b in source.silence
+        for point in (a + min(450_000, (b - a) // 2), b - min(450_000, (b - a) // 2))
+    )
+    for event in reactions(source):
+        start, end = _reaction_bounds(source, event, pauses)
+        if not MIN_DURATION <= end - start <= 60 * SECOND:
+            continue
+        item = score(
+            source, start, end, settings, "gaming", job, voice_impact=event.impact
+        )
+        yield item.model_copy(
+            update={
+                "score": event.impact,
+                "explanations": (
+                    event.evidence,
+                    f"{(event.start_us - start) / SECOND:.1f} s before the vocal change "
+                    f"and {(end - event.end_us) / SECOND:.1f} s after it.",
+                ),
+            }
+        )
+
+
+def highlight_candidates(source: Source, settings, content, job):
+    yield from reaction_candidates(source, settings, content, job)
     yield from _dialogue(source, settings, job)
     yield from _action(source, settings, job)
 
