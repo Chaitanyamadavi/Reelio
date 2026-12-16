@@ -16,9 +16,12 @@ To repeat the browser check, start a test instance of Reelio with a disposable p
 backend/.venv/bin/python scripts/verify_shorts.py --output artifacts/shorts-action
 backend/.venv/bin/python scripts/verify_shorts.py --dialogue /path/to/dialogue.mp4 --output artifacts/shorts-dialogue
 backend/.venv/bin/python scripts/verify_shorts.py --mixed --output artifacts/shorts-mixed
+backend/.venv/bin/python scripts/verify_shorts.py --formats --output artifacts/shorts-formats
 ```
 
 The mixed check uses FFmpeg's `flite` filter to synthesize early Q&A, a loud electronic effect and a later vocal reaction spanning the first minute boundary. It checks both modes, their shared analysis, the ranking and the exported reaction. It runs with or without a cached speech model.
+
+The formats check uses the same speech generator with a 1920 × 1080 test pattern. It clicks each export option on the same result, plays the MP4s and compares frame counts, decoded audio, edge markers and the timing of two flashes and tones. With cached transcription available, it also checks for burned-in captions. Each click submits a single clipping batch item with the draft ID, revision and `format` set to `original` or `vertical`. The latter remains the default for existing clients.
 
 ## Optional agent editing
 

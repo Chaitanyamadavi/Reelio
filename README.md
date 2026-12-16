@@ -82,7 +82,12 @@ Choose a file or drag it onto **Generate Shorts**. Reelio copies the video to it
 
 Voice measurements compare nearby speech without identifying speakers. A speaker change or music with voice-like harmonics can fool the detector. Check the measured changes and preview before posting. If no vocal change qualifies, try Auto.
 
-Each pick shows its source range, duration and evidence. Review the 360 × 640 preview, then use **Export MP4** for a 720 × 1280 file at 30 fps. **Open timeline** opens the editable project in another tab. Review the center crop, especially for action near the edges. After editing, export from the editor to include your changes.
+Each pick shows its source range, duration and evidence. Review the 360 × 640 vertical preview, then choose a format under **Export MP4**.
+
+- **Original quality** keeps the full source frame at its original dimensions and aspect ratio. The renderer supports even dimensions up to 3840 pixels per side and 4K UHD total pixels.
+- **Vertical Short** uses the draft's 720 × 1280 center crop. Review the preview for action near the edges.
+
+Each click queues one local MP4. Both formats use the same cut, audio and 30 fps timeline. Reelio re-encodes the video and lays out enabled captions for the chosen frame. The buttons turn into separate download links as each file finishes. **Open timeline** opens the editable project in another tab. After editing, export from the editor to include your changes.
 
 The local scorer uses one picture sample per second, audio activity, silence and timed speech. It looks for sustained changes and complete dialogue cues. Fast transitions can be missed, and a strong score does not establish what happened on screen. Reelio uses attached transcripts, saved project speech or an already installed local speech engine with cached weights. Without timed speech it shows that captions are unavailable. To add your own transcript, open the source project's **Intelligent clipping** workspace, import timed subtitles and choose the same video from the homepage.
 

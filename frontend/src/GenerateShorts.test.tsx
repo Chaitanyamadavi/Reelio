@@ -23,6 +23,7 @@ const items = [1, 2].map(id => ({
 
 it("accepts one drop, ranks before production, and waits for each playable preview", async () => {
   const routes: string[] = []
+  const queued: unknown[] = []
   vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
     routes.push(url)
     if (url === "/api/projects") return Response.json({ id: "source" })
@@ -42,6 +43,10 @@ it("accepts one drop, ranks before production, and waits for each playable previ
     if (url.endsWith("/draft1/preview")) return Response.json({ id: "first", status: "running" })
     if (url.endsWith("/exports/first")) return Response.json({ id: "first", status: "succeeded" })
     if (url.endsWith("/draft2/preview")) return Response.json({ id: "second", status: "succeeded" })
+    if (url.endsWith("/batches")) {
+      queued.push(JSON.parse(String(options.body)))
+      return Response.json({ id: "batch" + queued.length, items: [{ status: "succeeded" }] })
+    }
     throw new Error(url)
   }))
   render(<GenerateShorts />)
@@ -61,6 +66,21 @@ it("accepts one drop, ranks before production, and waits for each playable previ
     "/api/projects/source/clipping/shorts/draft2/preview",
   ])
   expect(routes.some(url => /agents|automation|download/.test(url))).toBe(false)
+  expect(queued).toEqual([])
+  const originals = screen.getAllByRole("button", { name: "Original quality" })
+  const verticals = screen.getAllByRole("button", { name: "Vertical Short" })
+  expect(originals).toHaveLength(2)
+  expect(verticals).toHaveLength(2)
+  fireEvent.click(originals[0])
+  const original = await screen.findByRole("link", { name: "Download Original quality" })
+  expect(queued).toEqual([{mode:"eco", items:[{project_id:"draft1", revision:1, format:"original", name:"Reelio-1-original"}]}])
+  fireEvent.click(verticals[0])
+  const vertical = await screen.findByRole("link", { name: "Download Vertical Short" })
+  expect(queued[1]).toEqual({mode:"eco", items:[{project_id:"draft1", revision:1, format:"vertical", name:"Reelio-1-vertical"}]})
+  expect(original.getAttribute("href")).toContain("/batches/batch1/draft1/video")
+  expect(vertical.getAttribute("href")).toContain("/batches/batch2/draft1/video")
+  expect(original.getAttribute("download")).not.toBe(vertical.getAttribute("download"))
+  expect(screen.getByRole("link", {name:"Download Original quality"})).toBe(original)
 })
 
 it("offers Auto on the same recording when Voice reactions has no evidence", async () => {

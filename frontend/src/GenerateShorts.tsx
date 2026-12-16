@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from "react"
-import { ArrowUpFromLine, Film, Scissors } from "lucide-react"
+import { ArrowUpFromLine, Download, Film, Scissors } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { listProjects, loadProject, type Project, type ProjectSummary } from "@/lib/projects"
-import { describe, generateShorts, renderShort, type Draft, type Progress, type RankingMode, type Source } from "@/lib/shorts"
+import { describe, exportShort, generateShorts, type Draft, type Progress, type RankingMode, type Source } from "@/lib/shorts"
+
+const formats = [
+  { format: "original", label: "Original quality", detail: "Source size" },
+  { format: "vertical", label: "Vertical Short", detail: "720 × 1280" },
+] as const
 
 function timestamp(time: number) {
   const seconds = Math.round(time / 1000) / 1000
@@ -138,7 +143,7 @@ export default function GenerateShorts() {
       <progress max={100} value={progress.percent} aria-label={progress.stage}/>
       <Button variant="outline" size="sm" disabled={progress.stage === "Cancelling…"} onClick={() => { active.current?.abort(); setProgress({stage: "Cancelling…"}) }}>Cancel</Button>
     </div>}
-    {cancelled && <p role="status">{exporting ? "Export cancelled. Select Export MP4 to try again." : "Generation cancelled. You can resume with the same video."}</p>}
+    {cancelled && <p role="status">{exporting ? "Export cancelled. Choose a format to try again." : "Generation cancelled. You can resume with the same video."}</p>}
     {error && <p role="alert">{error}</p>}
     {!busy && ((!exporting && (error || cancelled)) || drafts.some(d => !d.preview)) &&
       <Button onClick={() => generate(source)}>{cancelled ? "Resume generation" : "Retry generation"}</Button>}
@@ -161,14 +166,28 @@ export default function GenerateShorts() {
           {error && <p role="alert">{error}</p>}
           <div className="shorts-actions">
             <Button variant="outline" size="sm" asChild><a href={`#editor/${id}/manual`} target="_blank" rel="noopener">Open timeline</a></Button>
-            {exports[id] ? <Button size="sm" asChild><a href={exports[id]} download={`Short-${index + 1}.mp4`}>Download MP4</a></Button>
-              : <Button size="sm" disabled={busy} onClick={() => void run("export", async (signal, report) => {
-                report(`Exporting Short ${index + 1}`)
-                const url = await renderShort(source.project!, short, false, signal,
-                  (stage, percent) => report(`Short ${index + 1} · ${stage}`, percent))
-                setExports(current => ({ ...current, [id]: url }))
-              })}>Export MP4</Button>}
           </div>
+          <fieldset className="short-exports">
+            <legend>Export MP4</legend>
+            {formats.map(({ format, label, detail }) => {
+              const key = `${id}-${format}`
+              const name = `Reelio-${index + 1}-${format}`
+              const size = format === "original" && source.asset?.resolution
+                ? `${source.asset.resolution.width} × ${source.asset.resolution.height}` : detail
+              return <div key={format}>
+                {exports[key] ? <Button size="sm" variant="secondary" asChild>
+                  <a href={exports[key]} download={`${name}.mp4`} aria-label={`Download ${label}`}><Download size={15}/>{label}</a>
+                </Button> : <Button size="sm" disabled={busy} onClick={() => void run("export", async (signal, report) => {
+                  const prefix = `Short ${index + 1} · ${label}`
+                  report(`${prefix} · Queuing export`)
+                  const url = await exportShort(source.project!, short, format, name, signal,
+                    (stage, percent) => report(`${prefix} · ${stage}`, percent))
+                  setExports(current => ({ ...current, [key]: url }))
+                })}>{label}</Button>}
+                <small>{exports[key] ? "Download" : format === "original" ? "Full frame" : "9:16"} · {size}</small>
+              </div>
+            })}
+          </fieldset>
         </article>
       })}
     </div>}

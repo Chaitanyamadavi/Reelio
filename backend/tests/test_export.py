@@ -37,6 +37,63 @@ def add(project, asset, **timing):
     return project.model_copy(update={"timeline": timeline})
 
 
+@pytest.mark.parametrize("size", [(1920, 1080), (320, 240), (720, 1280), (640, 640)])
+def test_original_frame_preserves_cut_and_reflows_captions(export_project, size):
+    from reelio_core.camera_models import CameraEffect
+    from reelio_core.models import TextElement
+    from reelio_render.subtitles import build_ass
+
+    video = MediaAsset(
+        filename="video.mp4",
+        kind="video",
+        has_audio=True,
+        duration_us=20_000_000,
+        resolution=Resolution(width=size[0], height=size[1]),
+    )
+    draft = add(
+        export_project.model_copy(
+            update={
+                "assets": (video,),
+                "settings": ProjectSettings(
+                    resolution=Resolution(width=720, height=1280)
+                ),
+            }
+        ),
+        video,
+        source_start_us=5_000_000,
+        source_end_us=13_000_000,
+    )
+    clip = draft.timeline.tracks[0].clips[0]
+    camera = CameraEffect(
+        clip_id=clip.id, start_us=clip.source_start_us, end_us=clip.source_end_us
+    )
+    cue = TextElement(
+        asset_id=video.id,
+        text="Keep this caption",
+        start_us=6_000_000,
+        end_us=7_000_000,
+    )
+    timeline = draft.timeline.model_copy(
+        update={"camera": (camera,), "output_aspect_ratio": "9:16", "text": (cue,)}
+    )
+    draft = draft.model_copy(update={"timeline": timeline})
+    original = build_plan(draft, original_frame=True)
+    vertical = build_plan(draft)
+    assert original.resolution == video.resolution
+    assert vertical.resolution == Resolution(width=720, height=1280)
+    assert original.segments[0].camera is None and vertical.segments[0].camera == camera
+    assert original.rate == vertical.rate
+    assert original.text == vertical.text
+    for plan in (original, vertical):
+        assert plan.segments[0].source_start_us == 5_000_000
+        assert plan.segments[0].source_duration_us == 8_000_000
+        assert plan.text[0].start_us == 1_000_000
+        ass = build_ass(plan.text, plan.resolution)
+        assert (
+            f"PlayResX: {plan.resolution.width}" in ass and "Keep this caption" in ass
+        )
+
+
 def test_rejects_empty_multitrack_unsupported_media_and_subframe_clips(export_project):
     with pytest.raises(UnsupportedExport, match="primary"):
         build_plan(export_project)

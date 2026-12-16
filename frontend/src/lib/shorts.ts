@@ -1,9 +1,9 @@
 import {
-  clippingRequest, clippingSend, uploadLongRecording,
-  type Analysis, type Candidate, type Candidates, type Short,
+  clippingRequest, clippingRoot, clippingSend, uploadLongRecording,
+  type Analysis, type Batch, type Candidate, type Candidates, type Short,
 } from "@/lib/clipping"
 import {
-  cancelExport, createProject, exportStatus, exportVideoUrl, startExport,
+  cancelExport, createProject, exportStatus, exportVideoUrl,
   type ExportStatus, type MediaAsset,
 } from "@/lib/projects"
 
@@ -19,35 +19,61 @@ export function describe(error: unknown) {
 }
 
 // Wait for job creation even if cancelled in flight, so we can stop the actual worker.
-async function follow<T extends Analysis | ExportStatus>(
+async function follow<T extends Analysis | ExportStatus | Batch["items"][number]>(
   job: T, signal: AbortSignal, report: (job: T) => void, read: () => Promise<T>, cancel: () => Promise<unknown>,
 ) {
   let cancelling = false
   while (job.status === "running" || job.status === "queued") {
+    report(job)
+    if (!signal.aborted) {
+      await new Promise<void>(resolve => {
+        const wake = () => {
+          clearTimeout(timer)
+          signal.removeEventListener("abort", wake)
+          resolve()
+        }
+        const timer = setTimeout(wake, 600)
+        signal.addEventListener("abort", wake)
+      })
+    } else if (cancelling) {
+      await new Promise(resolve => setTimeout(resolve, 200))
+    }
     if (signal.aborted && !cancelling) {
       await cancel()
       cancelling = true
     }
-    report(job)
-    await new Promise(resolve => setTimeout(resolve, cancelling ? 200 : 600))
     job = await read()
   }
-  signal.throwIfAborted()
-  if (job.status !== "succeeded") throw new Error(job.error || `Job ${job.status}. Try again to resume.`)
+  if (job.status !== "succeeded") {
+    signal.throwIfAborted()
+    throw new Error(job.error || `Job ${job.status}. Try again to resume.`)
+  }
   return job
 }
 
-export async function renderShort(
-  project: string, short: Short, preview: boolean, signal: AbortSignal, progress: Progress,
+async function previewShort(
+  project: string, short: Short, signal: AbortSignal, progress: Progress,
 ) {
   const id = short.project_id
   signal.throwIfAborted()
-  const job = preview
-    ? await clippingSend<ExportStatus>(project, `/shorts/${id}/preview`, { revision: short.revision, mode: "eco" })
-    : await startExport(id, short.revision, "eco")
+  const job = await clippingSend<ExportStatus>(project, `/shorts/${id}/preview`, { revision: short.revision, mode: "eco" })
   await follow(job, signal, current => progress(current.stage || "Rendering", current.progress),
     () => exportStatus(id, job.id, AbortSignal.timeout(15000)), () => cancelExport(id, job.id))
   return exportVideoUrl(id, job.id)
+}
+
+export async function exportShort(
+  project: string, short: Short, format: "original" | "vertical", name: string, signal: AbortSignal, progress: Progress,
+) {
+  signal.throwIfAborted()
+  const batch = await clippingSend<Batch>(project, "/batches", {
+    mode: "eco", items: [{ project_id: short.project_id, revision: short.revision, format, name }],
+  })
+  const path = `/batches/${batch.id}`
+  await follow(batch.items[0], signal, item => progress(item.stage || "Queued", item.progress),
+    async () => (await clippingRequest<Batch>(project, path, { signal: AbortSignal.timeout(15000) })).items[0],
+    () => clippingSend(project, path + "/cancel", { project_id: short.project_id }))
+  return `/api/projects${clippingRoot(project)}${path}/${short.project_id}/video`
 }
 
 export async function generateShorts(
@@ -75,6 +101,7 @@ export async function generateShorts(
     () => clippingRequest<Analysis>(project, path, { signal: AbortSignal.timeout(15000) }),
     () => clippingSend(project, path + "/cancel", {}))
 
+  signal.throwIfAborted()
   progress(mode === "voice_reactions" ? "Ranking voice reactions" : "Ranking distinct moments")
   const ranked = await clippingSend<Candidates>(project, path + "/highlights",
     { revision: analysis.candidate_revision, mode }, "POST", signal)
@@ -100,7 +127,7 @@ export async function generateShorts(
     const label = `Preview ${index + 1} of ${drafts.length}`
     progress(label)
     try {
-      const preview = await renderShort(project, draft.short, true, signal,
+      const preview = await previewShort(project, draft.short, signal,
         (stage, percent) => progress(`${label} · ${stage}`, percent))
       drafts[index] = { ...draft, preview }
     } catch (error) {

@@ -67,6 +67,7 @@ class RenderPlan:
     visual: VisualSettings | None = None
     behind_text: tuple[TextOccurrence, ...] = ()
     behind_motion: MotionManifest | None = None
+    original_frame: bool = False
 
 
 def _round(value: Fraction) -> int:
@@ -78,7 +79,11 @@ def _seconds(microseconds: int) -> str:
 
 
 def build_plan(
-    project: Project, *, resolution: Resolution | None = None, audio_only: bool = False
+    project: Project,
+    *,
+    resolution: Resolution | None = None,
+    audio_only: bool = False,
+    original_frame: bool = False,
 ) -> RenderPlan:
     tracks = project.timeline.tracks
     mix = scene_mix(project)
@@ -103,6 +108,20 @@ def build_plan(
     except InvalidEdit as error:
         raise UnsupportedExport(str(error)) from error
 
+    if original_frame:
+        # Render the saved cut on its source canvas. The draft, audio mix,
+        # frame clock and source-relative caption timings stay unchanged.
+        sources = {clip.asset_id for clip in tracks[0].clips} if tracks else set()
+        source = next((asset for asset in project.assets if asset.id in sources), None)
+        if len(sources) != 1 or not source or not source.resolution:
+            raise UnsupportedExport(
+                "Original quality needs one video with known dimensions. Choose Vertical Short."
+            )
+        resolution = source.resolution
+        timeline = project.timeline.model_copy(
+            update={"camera": (), "output_aspect_ratio": None}
+        )
+        project = project.model_copy(update={"timeline": timeline})
     resolution = resolution or output_resolution(
         project.settings.resolution, project.timeline.output_aspect_ratio
     )
@@ -241,6 +260,7 @@ def build_plan(
         visual,
         behind_text,
         behind_motion,
+        original_frame,
     )
 
 
@@ -437,14 +457,13 @@ def _render_segment(
     source_duration = _seconds(segment.source_duration_us)
     video_trim = f"trim=end={source_duration}," if segment.asset is not None else ""
     audio_trim = f"atrim=end={source_duration}," if has_source else ""
-    video_filters = (
-        f"{video_trim}fps=fps={rate}:start_time=0:eof_action=pass,scale={width}:{height}:force_original_aspect_ratio=decrease:"
-        f"force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,"
-        f"tpad=stop_mode=clone:stop={segment.frames},trim=end_frame={segment.frames}"
-    )
-    if segment.camera:
+    if plan.original_frame and segment.asset:
+        # FFmpeg autorotates on decode. Keep the entire upright raster and its
+        # pixel aspect ratio, including anamorphic sources.
+        framing = "format=yuv420p"
+    elif segment.camera:
         source_size = segment.asset.resolution if segment.asset else None
-        reframed = camera_filters(
+        framing = camera_filters(
             segment.camera,
             width,
             height,
@@ -452,10 +471,15 @@ def _render_segment(
             segment.source_start_us,
             source_size.width / source_size.height if source_size else width / height,
         )
-        video_filters = (
-            f"{video_trim}fps=fps={rate}:start_time=0:eof_action=pass,{reframed},"
-            f"tpad=stop_mode=clone:stop={segment.frames},trim=end_frame={segment.frames}"
+    else:
+        framing = (
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease:"
+            f"force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p"
         )
+    video_filters = (
+        f"{video_trim}fps=fps={rate}:start_time=0:eof_action=pass,{framing},"
+        f"tpad=stop_mode=clone:stop={segment.frames},trim=end_frame={segment.frames}"
+    )
     if inline_captions:
         video_filters += ",ass=captions.ass"
     filter_options = ["-vf", video_filters]

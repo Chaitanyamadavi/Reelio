@@ -305,11 +305,17 @@ class Production(SchemaV1):
     items: tuple[ProductionItem, ...]
 
 
+ShortFormat = Literal["vertical", "original"]
+
+
 class ExportItem(SchemaV1):
     project_id: UUID
     revision: Timestamp
     name: Name | None = None
     thumbnail: bool = False
+    format: ShortFormat = Field(
+        default="vertical", exclude_if=lambda v: v == "vertical"
+    )
 
 
 class BatchRequest(SchemaV1):
@@ -322,6 +328,7 @@ class BatchItem(SchemaV1):
     project_id: UUID
     revision: Timestamp
     name: Name
+    format: ShortFormat = "vertical"
     thumbnail: bool = False
     status: Status = "queued"
     export_id: UUID | None = None
