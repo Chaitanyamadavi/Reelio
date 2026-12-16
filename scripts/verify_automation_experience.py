@@ -98,7 +98,7 @@ def verify(origin, chrome, output, footage=None, footage_start=105):
         page.goto(origin)
         expect(
             page.get_by_role(
-                "heading", name="Your footage. Your vision. AI does the editing."
+                "heading", name="Find the moments worth posting."
             )
         ).to_be_visible()
         assert (
@@ -234,7 +234,7 @@ def verify(origin, chrome, output, footage=None, footage_start=105):
             device_scale_factor=1,
         )
         mobile.goto(origin)
-        expect(mobile.get_by_role("button", name="Start an edit")).to_be_visible()
+        expect(mobile.get_by_role("button", name="Generate Shorts")).to_be_visible()
         mobile.screenshot(path=output / "mobile-home.png")
         mobile.goto(f"{origin}/#editor/{project}")
         expect(

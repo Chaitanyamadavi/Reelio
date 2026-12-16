@@ -7,7 +7,7 @@ transcribe speech, animate graphics, mix audio, and export a styled MP4 from the
 
 ## Local installation
 
-Use the npm CLI to run the compiled browser editor and backend from a single loopback address. The CLI uses an isolated Python environment and keeps projects outside npm caches. Start from the homepage, choose a style or brief, and review an edit made with your installed Codex or Claude Code client. Manual editing is also available. [Browser-led editing guide](docs/automation-first.md)
+Use the npm CLI to run the compiled browser editor and backend from a single loopback address. The CLI uses an isolated Python environment and keeps projects outside npm caches. Drop one local video on **Generate Shorts** for up to three playable 9:16 drafts. No prompt, account or model download is required. Manual editing, templates and optional agent-assisted editing are also available. [Browser-led editing guide](docs/automation-first.md)
 
 ```sh
 npm ci
@@ -73,6 +73,14 @@ set the corresponding environment variables in both shells as needed.
 Vite supplies the same-origin API proxy in development and local preview.
 A standalone static host for the built frontend would need to route
 `/api` to the backend.
+
+## Generate Shorts
+
+Choose a file or drag it onto **Generate Shorts**. Reelio copies the video to its local project store, analyzes the full duration in one-minute chunks and renders the picks one at a time in Eco mode. Keep the page open while it works. To try again with saved analysis, use **Resume generation** after cancelling or **Use a video from a project** on the homepage. Importing a new file creates a new project.
+
+Each pick shows its source range, duration and evidence. Review the 360 × 640 preview, then use **Export MP4** for a 720 × 1280 file at 30 fps. **Open timeline** opens the editable project in another tab. Review the center crop, especially for action near the edges. After editing, export from the editor to include your changes.
+
+The local scorer uses one picture sample per second, audio activity, silence and timed speech. It looks for sustained changes and complete dialogue cues. Fast transitions can be missed, and a strong score does not establish what happened on screen. Reelio uses attached transcripts, saved project speech or an already installed local speech engine with cached weights. Without timed speech it shows that captions are unavailable. To add your own transcript, open the source project's **Intelligent clipping** workspace, import timed subtitles and choose the same video from the homepage.
 
 ## Projects and media
 

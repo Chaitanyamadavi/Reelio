@@ -1,8 +1,10 @@
 import os
 import re
+from hashlib import sha256
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import FileResponse
@@ -11,6 +13,7 @@ from pydantic import BaseModel, ValidationError
 from reelio_clipping.analysis import AnalysisJobs, assets_for, store_input
 from reelio_clipping.batches import BatchExports
 from reelio_clipping.candidates import generate_candidates, mutate, page_candidates
+from reelio_clipping.highlights import distinct_picks, highlight_candidates
 from reelio_clipping.models import (
     AnalysisRequest,
     AnalysisStatus,
@@ -35,11 +38,14 @@ from reelio_clipping.models import (
 )
 from reelio_clipping.production import STYLES, produce
 from reelio_clipping.repository import Repository
-from reelio_core.errors import ExportNotFound, InvalidEdit, MediaTooLarge
+from reelio_core.errors import ExportNotFound, InvalidEdit, MediaTooLarge, ProjectError
 from reelio_core.models import MAX_TIMESTAMP_US
+from reelio_core.store import media_fingerprint
 from reelio_render.jobs import ExportStatus
+from reelio_transcribe.jobs import runtime_signature
+from reelio_transcribe.models import MODEL_DOWNLOAD_MB, TranscriptionOptions
 
-from .editing import ExportRequest, Jobs
+from .editing import ExportRequest, Jobs, RevisionRequest
 from .projects import Store, repository_root
 from .security import editor_request
 from .typography import transcriptions
@@ -129,18 +135,110 @@ def reuse_transcript(
 ) -> InputReceipt:
     transcript = transcriptions.load(projects, project_id, body.transcript_id)
     asset = _asset(projects, project_id, transcript.asset_id)
+    supplied = _timed_input(transcript)
+    store_input(Repository(projects, project_id), asset, supplied)
+    return InputReceipt(asset_id=asset.id, kind="transcript", count=len(supplied.cues))
+
+
+def _timed_input(transcript):
     from reelio_core.models import TimedText
 
-    cues = tuple(
-        TimedText.model_validate(item.model_dump(exclude={"id"}))
-        for item in transcript.segments
+    return TranscriptInput(
+        asset_id=transcript.asset_id,
+        cues=tuple(
+            TimedText.model_validate(item.model_dump(exclude={"id"}))
+            for item in transcript.segments
+        ),
     )
-    store_input(
-        Repository(projects, project_id),
-        asset,
-        TranscriptInput(asset_id=asset.id, cues=cues),
+
+
+def _saved_transcript(projects, project_id, asset, repo):
+    raw = repo.input(asset.id, "transcript")
+    if raw:
+        supplied = TranscriptInput.model_validate_json(raw)
+        if supplied.cues:
+            return supplied
+    directory = projects.transcripts_directory(project_id)
+    paths = (p for p in directory.glob("*.json") if not p.is_symlink() and p.is_file())
+    for path in sorted(paths, key=lambda p: p.stat().st_mtime_ns, reverse=True):
+        try:
+            saved = transcriptions.load(projects, project_id, UUID(path.stem))
+            if (
+                saved.asset_id == asset.id
+                and saved.segments
+                and saved.duration_us == asset.duration_us
+            ):
+                return _timed_input(saved)
+        except (ValueError, ProjectError):
+            continue
+    return None
+
+
+class HighlightSource(BaseModel):
+    asset_id: UUID
+
+
+@router.post("/highlights/analysis", status_code=202)
+def analyze_highlights(
+    project_id: UUID, body: HighlightSource, projects: Store
+) -> AnalysisStatus:
+    asset = _asset(projects, project_id, body.asset_id)
+    if asset.kind != "video" or (asset.duration_us or 0) < 3_000_000:
+        raise InvalidEdit("Choose one video at least three seconds long.")
+    repo = Repository(projects, project_id)
+    transcript = _saved_transcript(projects, project_id, asset, repo)
+    options = TranscriptionOptions()
+    speech = "none"
+    if transcript:
+        speech = "auto"
+    elif asset.has_audio and find_spec("faster_whisper"):
+        for model in MODEL_DOWNLOAD_MB:
+            directory = analyses.cache / f"models--Systran--faster-whisper-{model}"
+            if any((directory / "snapshots").glob("*/model.bin")):
+                speech = "auto"
+                options = TranscriptionOptions(model=model)
+                break
+
+    # A dedicated job keeps the manual workspace's candidates and edits intact.
+    identity = media_fingerprint(projects.media_path(project_id, asset.id))
+    key = sha256(f"shorts-v1:{identity}:{speech}:{options.model}".encode())
+    if transcript:
+        key.update(transcript.model_dump_json().encode())
+    elif speech == "auto":
+        key.update(runtime_signature(analyses.cache, options).encode())
+    identifier = uuid5(asset.id, key.hexdigest())
+    request = AnalysisRequest(
+        asset_ids=(asset.id,),
+        speech=speech,
+        transcription=options,
+        request_id=identifier,
     )
-    return InputReceipt(asset_id=asset.id, kind="transcript", count=len(cues))
+    return analyses.start(
+        projects,
+        project_id,
+        request,
+        resume=identifier,
+        transcript=transcript,
+        reuse_samples=True,
+    )
+
+
+@router.post("/analyses/{job_id}/highlights")
+def rank_highlights(
+    project_id: UUID, job_id: UUID, body: RevisionRequest, projects: Store
+) -> Candidates:
+    repo, assets = _sources(projects, project_id, job_id)
+    if len(assets) != 1 or repo.status(job_id).status != "succeeded":
+        raise InvalidEdit("Finish analyzing one video before ranking Shorts.")
+    pool = generate_candidates(
+        repo,
+        job_id,
+        assets,
+        CandidateRequest(revision=body.revision, duration_us=22_000_000, limit=40),
+        generator=highlight_candidates,
+    )
+    picks = distinct_picks(item for item in pool.items if item.origin == "heuristic")
+    return Candidates(revision=pool.revision, items=tuple(picks))
 
 
 @catalog.get("/styles")

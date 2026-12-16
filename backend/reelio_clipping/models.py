@@ -87,13 +87,15 @@ class AnalysisRequest(SchemaV1):
     content: Content = "podcast"
     mode: Mode = "eco"
     # Never download model weights unless the caller supplies the existing consent flag.
-    speech: Literal["local", "provided", "none"] = "local"
+    speech: Literal["local", "provided", "none", "auto"] = "local"
     transcription: TranscriptionOptions = Field(default_factory=TranscriptionOptions)
     faces: bool = False
     request_id: UUID | None = None
 
     @model_validator(mode="after")
     def unique_sources(self):
+        if self.speech == "auto" and self.transcription.allow_download:
+            raise ValueError("Automatic analysis only uses local models.")
         if len(set(self.asset_ids)) != len(self.asset_ids):
             raise ValueError("Choose each recording segment once.")
         return self
@@ -113,6 +115,7 @@ class AnalysisStatus(SchemaV1):
     elapsed_s: float = 0
     transcription_s: float = 0
     reused_chunks: int = 0
+    speech_unavailable: bool = False
 
 
 class Signal(SchemaV1):

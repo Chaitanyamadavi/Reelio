@@ -1,0 +1,82 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { afterEach, expect, it, vi } from "vitest"
+import GenerateShorts from "@/GenerateShorts"
+import { uploadLongRecording } from "@/lib/clipping"
+
+vi.mock("@/lib/clipping", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/clipping")>(),
+  uploadLongRecording: vi.fn(async () => ({ id: "asset", filename: "local.mp4", kind: "video" })),
+}))
+
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+  vi.unstubAllGlobals()
+})
+
+const file = new File(["video"], "local.mp4", { type: "video/mp4" })
+const analysis = { id: "job", status: "succeeded", candidate_revision: 0 }
+const items = [1, 2].map(id => ({
+  id: String(id), explanations: ["Measured motion"], excerpt: "",
+  start_us: id * 60_000_000, end_us: id * 60_000_000 + 10_000_000,
+}))
+
+it("accepts one drop, ranks before production, and waits for each playable preview", async () => {
+  const routes: string[] = []
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+    routes.push(url)
+    if (url === "/api/projects") return Response.json({ id: "source" })
+    if (url.endsWith("/highlights/analysis")) return Response.json(analysis)
+    if (url.endsWith("/job/highlights")) return Response.json({ revision: 1, items })
+    if (url.endsWith("/job/shorts")) {
+      expect(JSON.parse(String(options.body))).toMatchObject({
+        candidate_ids: ["1", "2"], revision: 1, style: { cut: "off" }, output: { width: 720 },
+      })
+      return Response.json({ items: items.map(({id}) => ({
+        candidate_id: id, short: { project_id: "draft" + id, revision: 1 },
+      })) })
+    }
+    if (url.endsWith("/draft1/preview")) return Response.json({ id: "first", status: "running" })
+    if (url.endsWith("/exports/first")) return Response.json({ id: "first", status: "succeeded" })
+    if (url.endsWith("/draft2/preview")) return Response.json({ id: "second", status: "succeeded" })
+    throw new Error(url)
+  }))
+  render(<GenerateShorts />)
+  const button = screen.getByRole("button", {name:"Generate Shorts"})
+  fireEvent.drop(button, { dataTransfer: { files: [file, file] } })
+  expect(screen.getByRole("alert").textContent).toContain("one")
+  expect(routes).toEqual([])
+  fireEvent.drop(button, { dataTransfer: { files: [file] } })
+  const second = await screen.findByLabelText("Short 2 preview", {}, {timeout:3000})
+  expect(second.getAttribute("src")).toBe("/api/projects/draft2/exports/second/video")
+  expect(screen.getAllByText(/Captions unavailable/)).toHaveLength(2)
+  expect(screen.getAllByRole("link", { name:"Open timeline" })[0].getAttribute("href")).toBe("#editor/draft1/manual")
+  expect(screen.getByText("Source 00:01:00 – 00:01:10")).toBeTruthy()
+  expect(routes.slice(-3)).toEqual([
+    "/api/projects/source/clipping/shorts/draft1/preview",
+    "/api/projects/draft1/exports/first",
+    "/api/projects/source/clipping/shorts/draft2/preview",
+  ])
+  expect(routes.some(url => /agents|automation|download/.test(url))).toBe(false)
+})
+
+it("cancels the analysis and resumes from the same recording without creating filler drafts", async () => {
+  let cancelled = false
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/projects") return Response.json({ id: "source" })
+    if (url.endsWith("/highlights/analysis")) return Response.json(cancelled ? analysis : {
+      ...analysis, stage:"Sampling", status:"running", completed_chunks:0, total_chunks:3,
+    })
+    if (url.endsWith("/cancel")) cancelled = true
+    if (url.endsWith("/highlights")) return Response.json({ items: [] })
+    return Response.json({ ...analysis, status:cancelled ? "cancelled" : "running" })
+  }))
+  render(<GenerateShorts />)
+  fireEvent.change(screen.getByLabelText("Local video"), { target: {files:[file]} })
+  await screen.findByText(/Sampling/)
+  fireEvent.click(screen.getByRole("button", {name:"Cancel"}))
+  fireEvent.click(await screen.findByRole("button", {name:"Resume generation"}, {timeout:3000}))
+  expect((await screen.findByRole("alert")).textContent).toContain("No sustained activity")
+  expect(uploadLongRecording).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole("article")).toBeNull()
+})

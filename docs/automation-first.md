@@ -1,6 +1,21 @@
 # Browser-led editing
 
-`reelio` opens the homepage. Use **Start an edit** or **Use this style** to upload source footage and, optionally, a local reference. Select a signed-in agent, authorize it for the project, and start editing. Reelio creates the project and opens it in the editor. `reelio --editor` and `reelio --project UUID` open the workspace and a specific project respectively. Existing `#editor` links still work.
+## Generate Shorts
+
+`reelio` opens the homepage. Drop a video on **Generate Shorts** to run the [local workflow](../README.md#generate-shorts). The browser imports a single video in resumable chunks. The clipping service analyzes the entire source, including the last partial minute. Stored samples are scoped to the project and source fingerprint. An updated timed transcript can reuse the picture and audio samples.
+
+The local ranking endpoint saves up to 40 scored candidates before selecting up to three non-overlapping picks. The stored pool includes IDs, scores, component scores and explanations. A future reranker can read the same pool through the clipping candidates endpoint and apply the same distinctness filter before sending chosen IDs and the candidate revision to the existing Shorts production endpoint. No agent takes part in this workflow.
+
+To repeat the browser check, start a test instance of Reelio with a disposable project directory. With the optional Playwright dependency and local Chrome installed, run the following from the repository root. The script creates a synthetic 135-second fixture, plays both previews, exports the first timeline and checks cancellation and cache reuse. The second command takes a separate local recording.
+
+```sh
+backend/.venv/bin/python scripts/verify_shorts.py --output artifacts/shorts-action
+backend/.venv/bin/python scripts/verify_shorts.py --dialogue /path/to/dialogue.mp4 --output artifacts/shorts-dialogue
+```
+
+## Optional agent editing
+
+Use **Start with your agent** or **Use this style** to upload source footage and, optionally, a local reference. Select a signed-in agent, authorize it for the project, and start editing. Reelio creates the project and opens it in the editor. `reelio --editor` and `reelio --project UUID` open the workspace and a specific project respectively. Existing `#editor` links still work.
 
 The AI Director on the right shows planning progress and the edit proposal. Expand the shot count to review source filenames and time ranges in playback order. The footage total sums the selected ranges. Export duration can differ because of frame rounding, audio, or scenes. **Approve edit** applies an undoable version and prepares a playable preview. **Request a change** creates a new proposed version without losing the preceding preview. **Approve and export** is a separate checkpoint. The media library, live preview, manual editing tools, and timeline remain available.
 
@@ -14,7 +29,7 @@ An authorized request sends the user's instruction, numerical details about the 
 
 Reelio can build timed captions locally when the optional speech runtime and cached model are available. It reports when captions cannot be generated. Manual content and user approval requirements remain in effect. A failed or cancelled proposal does not edit the timeline. Saved plans and the project’s last agent session can be reopened. The provider quota applies to the existing account. Usage-limit failures appear in the Director and can be retried later or with the other client.
 
-## Source and reference sampling
+## Agent source and reference sampling
 
 The browser planner measures up to three sources and two references. For videos shorter than 16 seconds it analyzes up to eight seconds from the beginning. Longer recordings use four seconds at the opening, two around the midpoint, and two at the end. The agent can select shots in the first hour, so longer recordings use that hour for sampling. The eight-second budget applies separately to each video.
 
@@ -24,7 +39,7 @@ Each interval has its own source-relative start and absolute cut times in second
 
 The interaction was informed by OrionEdits' public homepage, before/after skill demos, and editor and agent walkthroughs. The layout builds on Reelio’s existing homepage and editing workspace. [OrionEdits homepage](https://orionedits.com/) · [Editor walkthrough](https://orionedits.com/docs/tutorial/editor/) · [Agent walkthrough](https://orionedits.com/docs/tutorial/mcp/)
 
-The homepage offers six ways to start an edit. The old examples remain [credited in the repository](../frontend/src/assets/NOTICE.md) and are excluded from the app. [Short-form templates](short-form-examples.md) work without sample videos.
+The homepage offers six agent templates. The old examples remain [credited in the repository](../frontend/src/assets/NOTICE.md) and are excluded from the app. [Short-form templates](short-form-examples.md) work without sample videos.
 
 ## Verification
 

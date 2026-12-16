@@ -1,4 +1,5 @@
-import { ArrowRight, Clapperboard, Sparkles, Terminal } from "lucide-react"
+import { ArrowRight, Clapperboard } from "lucide-react"
+import GenerateShorts from "@/GenerateShorts"
 import { recipes, type Style } from "@/lib/skills"
 import { Button } from "@/components/ui/button"
 
@@ -31,21 +32,13 @@ export default function Landing({ openEditor, startEdit }: { openEditor: () => v
   return <>
     <header className="site-header">
       <a href="#" aria-label="Reelio home"><Brand /></a>
-      <nav aria-label="Main navigation"><a href="#skills">Skills</a><a href="#connect">AI setup</a></nav>
+      <nav aria-label="Main navigation"><a href="#skills">Templates</a><a href="#connect">Agent editing</a></nav>
       <Button onClick={openEditor} className="site-nav-button">Open Editor</Button>
     </header>
     <main className="site-content">
-      <section className="hero">
-        <p className="hero-kicker"><Sparkles size={15} /> Local video editing</p>
-        <h1>Your footage. Your vision.<br/><em>AI does the editing.</em></h1>
-        <p className="hero-copy">Describe the cut you want, review the preview, and refine it on the timeline. Your footage stays on this computer.</p>
-        <div className="hero-actions">
-          <Button onClick={() => startEdit("custom")} size="lg">Start an edit <ArrowRight size={17} /></Button>
-          <Button asChild size="lg" variant="outline"><a href="#connect"><Terminal size={16}/>Set up your agent</a></Button>
-        </div>
-      </section>
+      <GenerateShorts />
       <section id="skills" className="marketing-section">
-        <div className="section-heading"><h2>Start with a skill.</h2><p>Choose a starting point for your edit. You can adjust the result before exporting.</p></div>
+        <div className="section-heading"><h2>Agent templates</h2><p>Start an optional agent-assisted edit with Codex or Claude Code.</p></div>
         <div className="skill-showcase">{recipes.map(({ id, title, description, icon: Icon, color }) =>
           <article key={id} className="skill-description">
             <span className={`skill-icon skill-${color}`}><Icon size={20} aria-hidden="true" /></span>

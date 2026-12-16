@@ -69,6 +69,14 @@ def load_model(cache: Path, options):
         )
         raise RuntimeError(message) from error
 
+    # Faster Whisper otherwise tries to fetch a fallback tokenizer even when
+    # the model directory was resolved with local_files_only.
+    if (
+        not options.allow_download
+        and not (Path(model_path) / "tokenizer.json").is_file()
+    ):
+        raise RuntimeError("The local speech model is missing its tokenizer.")
+
     return WhisperModel(
         model_path,
         device=options.device,

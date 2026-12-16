@@ -21,7 +21,7 @@ const statusColors = {
 type HealthStatus = keyof typeof statusLabels
 
 function editorRoute() {
-  return window.location.hash.match(/^#editor(?:\/([0-9a-f-]{36}))?$/i)
+  return window.location.hash.match(/^#editor(?:\/([0-9a-f-]{36})(\/manual)?)?$/i)
 }
 
 export default function App() {
@@ -78,7 +78,7 @@ export default function App() {
   }
 
   if (editor) return <Suspense fallback={<p className="editor-loading" role="status">Opening editor…</p>}>
-    <Projects key={route?.[1]} connection={connection} initialProject={route?.[1]} automation home={() => {
+    <Projects key={route?.[1]} connection={connection} initialProject={route?.[1]} automation={!route?.[2]} home={() => {
       window.location.hash = ""
       setRoute(null)
     }} />

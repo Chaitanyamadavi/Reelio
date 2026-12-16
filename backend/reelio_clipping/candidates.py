@@ -1,3 +1,4 @@
+import json
 import re
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
@@ -58,6 +59,7 @@ class Source:
     cues: list[Segment] = field(default_factory=list)
     signals: list[Signal] = field(default_factory=list)
     chat: list[tuple[int, int]] = field(default_factory=list)
+    silence: list[tuple[int, int]] = field(default_factory=list)
     regions: list[tuple[int, int]] = field(default_factory=list)
 
     def __post_init__(self):
@@ -76,7 +78,7 @@ class Source:
 def source_data(repo, job, asset) -> Source:
     with repo.connect() as db:
         rows = db.execute(
-            "SELECT start,end,signals FROM chunk WHERE job=? AND asset=? ORDER BY start",
+            "SELECT start,end,signals,silence FROM chunk WHERE job=? AND asset=? ORDER BY start",
             (str(job), str(asset.id)),
         ).fetchall()
         cues = db.execute(
@@ -85,7 +87,7 @@ def source_data(repo, job, asset) -> Source:
         ).fetchall()
     chat = repo.input(asset.id, "chat", job)
     regions = []
-    for start, end, _ in rows:
+    for start, end, _, _ in rows:
         if regions and regions[-1][1] == start:
             regions[-1] = regions[-1][0], end
         else:
@@ -93,6 +95,7 @@ def source_data(repo, job, asset) -> Source:
     return Source(
         asset=asset,
         regions=regions,
+        silence=[tuple(pair) for row in rows for pair in json.loads(row["silence"])],
         cues=[Segment.model_validate_json(row[0]) for row in cues],
         signals=[
             signal for row in rows for signal in SIGNALS.validate_json(row["signals"])
@@ -401,7 +404,7 @@ def settings_for(db, job, revision):
     )
 
 
-def generate_candidates(repo, job, assets, request):
+def generate_candidates(repo, job, assets, request, *, generator=generate):
     config = repo.request(job)
     content = request.content or config.content
     if any(mark.asset_id not in config.asset_ids for mark in request.marks):
@@ -414,7 +417,7 @@ def generate_candidates(repo, job, assets, request):
         source = source_data(repo, job, asset)
         have_chunks = have_chunks or bool(source.regions)
         windows.extend(
-            deduplicate(generate(source, request, content, job), request.limit)
+            deduplicate(generator(source, request, content, job), request.limit)
         )
     if not have_chunks:
         raise InvalidEdit(

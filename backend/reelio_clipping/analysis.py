@@ -174,6 +174,22 @@ def structure(
             previous = annotated
 
 
+def supported_speech(cues: tuple[TimedText, ...]) -> Iterable[TimedText]:
+    """Ignore isolated short ASR guesses over music, silence or effects."""
+    for index, cue in enumerate(cues):
+        if len(cue.text) <= 12 and len(TOKEN.findall(cue.text)) <= 1:
+            near_previous = (
+                index > 0 and cue.start_us - cues[index - 1].end_us < 2_500_000
+            )
+            near_next = (
+                index + 1 < len(cues)
+                and cues[index + 1].start_us - cue.end_us < 2_500_000
+            )
+            if not (near_previous or near_next):
+                continue
+        yield cue
+
+
 def _shift(cue: TimedText, shift: int) -> TimedText:
     return TimedText(
         text=cue.text,
@@ -465,6 +481,57 @@ def compile_summary(rows):
     }
 
 
+def _reuse_samples(db, status, asset, fingerprints, transcript):
+    """Seed a new Shorts analysis without touching a manual job's candidates."""
+    source = str(asset.id)
+    target = str(status.id)
+    old = None
+    reuse_text = False
+    identity = json.loads(fingerprints)[source]
+    for row in db.execute(
+        "SELECT id, fingerprints, status FROM analysis WHERE id != ? ORDER BY sequence DESC",
+        (target,),
+    ):
+        if json.loads(row["fingerprints"]).get(source) != identity:
+            continue
+        saved = AnalysisStatus.model_validate_json(row["status"])
+        if saved.status != "succeeded":
+            continue
+        if old is None:
+            old = row["id"]
+        if transcript:
+            break
+        if (
+            not saved.speech_unavailable
+            and db.execute(
+                "SELECT 1 FROM transcript WHERE job=? AND asset=? LIMIT 1",
+                (row["id"], source),
+            ).fetchone()
+        ):
+            old = row["id"]
+            reuse_text = True
+            break
+    if old is None:
+        return status
+    # A newly supplied or corrected transcript needs fresh cue indexing only.
+    if reuse_text:
+        db.execute(
+            "INSERT INTO transcript SELECT ?,asset,start,end,cue,search FROM transcript WHERE job=? AND asset=?",
+            (target, old, source),
+        )
+    count = db.execute(
+        "INSERT INTO chunk SELECT ?,asset,start,end,signals,silence,? FROM chunk WHERE job=? AND asset=?",
+        (target, int(reuse_text), old, source),
+    ).rowcount
+    status = status.model_copy(
+        update={"reused_chunks": count, "completed_chunks": count if reuse_text else 0}
+    )
+    db.execute(
+        "UPDATE analysis SET status=? WHERE id=?", (status.model_dump_json(), target)
+    )
+    return status
+
+
 class AnalysisJobs:
     def __init__(self, ffmpeg: str, cache: Path):
         self.ffmpeg = ffmpeg
@@ -473,7 +540,16 @@ class AnalysisJobs:
         self.owner = str(uuid4())
         self.active = None
 
-    def start(self, store, project_id, request, resume: UUID | None = None):
+    def start(
+        self,
+        store,
+        project_id,
+        request,
+        resume: UUID | None = None,
+        *,
+        transcript: TranscriptInput | None = None,
+        reuse_samples: bool = False,
+    ):
         repo = Repository(store, project_id)
         assets = assets_for(store, project_id, request)
         current_fingerprint = json.dumps(
@@ -553,6 +629,20 @@ class AnalysisJobs:
                         "INSERT INTO analysis_input SELECT ?, asset, kind, value FROM inputs WHERE asset=?",
                         [(str(identifier), str(asset.id)) for asset in assets],
                     )
+                    if transcript:
+                        db.execute(
+                            "INSERT OR REPLACE INTO analysis_input VALUES (?,?,?,?)",
+                            (
+                                str(identifier),
+                                str(transcript.asset_id),
+                                "transcript",
+                                transcript.model_dump_json(),
+                            ),
+                        )
+                    if reuse_samples and len(assets) == 1:
+                        status = _reuse_samples(
+                            db, status, assets[0], current_fingerprint, transcript
+                        )
                 db.commit()
                 event = Event()
                 worker = Thread(
@@ -682,6 +772,11 @@ class AnalysisJobs:
             else None
         )
         imported = TranscriptInput.model_validate_json(raw).cues if raw else ()
+        recognize = (
+            request.speech in {"local", "auto"}
+            and asset.has_audio
+            and not job.speech_unavailable
+        )
         cue_starts = [cue.start_us for cue in imported]
         previous = None
         with repo.connect() as db:
@@ -735,34 +830,43 @@ class AnalysisJobs:
                     cues = imported[
                         bisect_left(cue_starts, start) : bisect_left(cue_starts, end)
                     ]
-                elif request.speech == "local" and asset.has_audio:
+                elif recognize:
                     repo.update(job.id, stage="Transcribing current chunk")
                     before = monotonic()
-                    wav = work / "speech.wav"
-                    extract(
-                        self.ffmpeg,
-                        path,
-                        start,
-                        end - start,
-                        [
-                            "-map",
-                            "0:a:0",
-                            "-vn",
-                            "-af",
-                            "aresample=16000:async=1:first_pts=0",
-                            "-ar",
-                            "16000",
-                            "-ac",
-                            "1",
-                            "-c:a",
-                            "pcm_s16le",
-                        ],
-                        wav,
-                    )
-                    cues = tuple(
-                        _shift(cue, start)
-                        for cue in speech.transcribe(wav, end - start, asset.id)
-                    )
+                    try:
+                        wav = work / "speech.wav"
+                        extract(
+                            self.ffmpeg,
+                            path,
+                            start,
+                            end - start,
+                            [
+                                "-map",
+                                "0:a:0",
+                                "-vn",
+                                "-af",
+                                "aresample=16000:async=1:first_pts=0",
+                                "-ar",
+                                "16000",
+                                "-ac",
+                                "1",
+                                "-c:a",
+                                "pcm_s16le",
+                            ],
+                            wav,
+                        )
+                        recognized = speech.transcribe(wav, end - start, asset.id)
+                        if request.speech == "auto":
+                            recognized = supported_speech(recognized)
+                        cues = tuple(_shift(cue, start) for cue in recognized)
+                    except RenderCancelled:
+                        raise
+                    except (RenderFailed, OSError, ValidationError):
+                        if request.speech != "auto":
+                            raise
+                        speech.close(force=True)
+                        recognize = False
+                        repo.update(job.id, speech_unavailable=True)
                     duration = (
                         repo.status(job.id).transcription_s + monotonic() - before
                     )
