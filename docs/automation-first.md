@@ -49,7 +49,9 @@ Each interval has its own source-relative start and absolute cut times in second
 
 The interaction was informed by OrionEdits' public homepage, before/after skill demos, and editor and agent walkthroughs. The layout builds on Reelio’s existing homepage and editing workspace. [OrionEdits homepage](https://orionedits.com/) · [Editor walkthrough](https://orionedits.com/docs/tutorial/editor/) · [Agent walkthrough](https://orionedits.com/docs/tutorial/mcp/)
 
-The homepage offers six agent templates. The old examples remain [credited in the repository](../frontend/src/assets/NOTICE.md) and are excluded from the app. [Short-form templates](short-form-examples.md) work without sample videos.
+The homepage offers six agent templates. [Short-form templates](short-form-examples.md) work without sample videos.
+
+The previous gallery used Reelio’s original outputs and short excerpts from its licensed Phase 12 verification materials. The clean-cut comparison used the same raw source for both versions. These examples are excluded from the app. See [asset credits](../frontend/src/assets/NOTICE.md).
 
 ## Verification
 
