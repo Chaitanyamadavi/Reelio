@@ -100,6 +100,7 @@ class ExportJobs:
         source_asset_id: UUID | None = None,
         scene_id: UUID | None = None,
         settings_override: ProjectSettings | None = None,
+        original_frame: bool = False,
         job_id: UUID | None = None,
     ) -> ExportStatus:
         snapshot = store.export_snapshot(project_id, revision)
@@ -181,7 +182,10 @@ class ExportJobs:
                 height=max(2, int(size.height * scale) // 2 * 2),
             )
         plan = build_plan(
-            snapshot, resolution=preview_resolution, audio_only=audio_preview
+            snapshot,
+            resolution=preview_resolution,
+            audio_only=audio_preview,
+            original_frame=original_frame,
         )
         input_key = (
             render_input_key(store, snapshot, self.ffmpeg, source_asset_id)

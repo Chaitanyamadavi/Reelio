@@ -86,6 +86,7 @@ class BatchExports:
                     project_id=item.project_id,
                     revision=item.revision,
                     name=item.name or source.name,
+                    format=item.format,
                     thumbnail=item.thumbnail
                     or bool(
                         __import__("json")
@@ -299,7 +300,11 @@ class BatchExports:
                             if event.is_set():
                                 break
                             job = exports.start(
-                                store, item.project_id, item.revision, mode=initial.mode
+                                store,
+                                item.project_id,
+                                item.revision,
+                                mode=initial.mode,
+                                original_frame=item.format == "original",
                             )
                             self._update(
                                 repo,

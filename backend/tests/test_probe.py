@@ -41,3 +41,23 @@ def test_ffprobe_reports_video_and_audio_streams(tmp_path, ffprobe):
     assert asset.frame_rate.model_dump() == {"numerator": 30000, "denominator": 1001}
     assert asset.video_codec == "mpeg4"
     assert asset.has_audio and asset.audio_codec == "aac"
+
+    portrait = tmp_path / "portrait.mp4"
+    subprocess.run(
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-display_rotation",
+            "90",
+            "-i",
+            path,
+            "-c",
+            "copy",
+            portrait,
+        ],
+        check=True,
+        timeout=10,
+    )
+    upright = probe_media(portrait, portrait.name, ffprobe)
+    assert upright.resolution.model_dump() == {"width": 24, "height": 32}

@@ -34,7 +34,7 @@ def probe_media(path: Path, filename: str, executable: str = "ffprobe") -> Media
         "-show_entries",
         "format=format_name,duration:"
         "stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,duration:"
-        "stream_disposition=attached_pic",
+        "stream_disposition=attached_pic:stream_side_data=rotation",
         "-of",
         "json",
         "-i",
@@ -110,6 +110,19 @@ def _extract_metadata(probe: dict, filename: str) -> MediaAsset:
                 "Media exceeds the supported 8192-pixel or 36-megapixel source bounds."
             )
         if not is_image:
+            # FFmpeg autorotates phone recordings before applying video filters.
+            rotation = next(
+                (
+                    side["rotation"]
+                    for side in video.get("side_data_list", [])
+                    if "rotation" in side
+                ),
+                0,
+            )
+            if int(rotation) % 180 == 90:
+                resolution = Resolution(
+                    width=resolution.height, height=resolution.width
+                )
             rate = _frame_rate(video.get("avg_frame_rate")) or _frame_rate(
                 video.get("r_frame_rate")
             )

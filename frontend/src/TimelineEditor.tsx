@@ -83,7 +83,7 @@ export default function TimelineEditor({ project, library, importAudio, automati
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [zoom, setZoom] = useState(1)
-  const [panel, selectPanel] = useState<"director" | "inspector" | "scenes" | "export">("director")
+  const [panel, selectPanel] = useState<"director" | "inspector" | "scenes" | "export">(automation === false ? "inspector" : "director")
   const inspector = useRef<HTMLElement>(null)
   function setPanel(next: typeof panel, target?: string) {
     selectPanel(next)

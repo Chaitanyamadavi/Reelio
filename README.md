@@ -7,7 +7,7 @@ transcribe speech, animate graphics, mix audio, and export a styled MP4 from the
 
 ## Local installation
 
-Use the npm CLI to run the compiled browser editor and backend from a single loopback address. The CLI uses an isolated Python environment and keeps projects outside npm caches. Start from the homepage, choose a style or brief, and review an edit made with your installed Codex or Claude Code client. Manual editing is also available. [Browser-led editing guide](docs/automation-first.md)
+Use the npm CLI to run the compiled browser editor and backend from a single loopback address. The CLI uses an isolated Python environment and keeps projects outside npm caches. Drop one local video on **Generate Shorts** for up to three playable 9:16 drafts. No prompt, account or model download is required. Manual editing, templates and optional agent-assisted editing are also available. [Browser-led editing guide](docs/automation-first.md)
 
 ```sh
 npm ci
@@ -73,6 +73,23 @@ set the corresponding environment variables in both shells as needed.
 Vite supplies the same-origin API proxy in development and local preview.
 A standalone static host for the built frontend would need to route
 `/api` to the backend.
+
+## Generate Shorts
+
+Choose a file or drag it onto **Generate Shorts**. Reelio copies the video to its local project store, analyzes the full duration in one-minute chunks and renders the picks one at a time in Eco mode. Keep the page open while it works. To try again with saved analysis, use **Resume generation** after cancelling or **Use a video from a project** on the homepage. Importing a new file creates a new project.
+
+**Auto** looks for action, complete dialogue and strong changes in vocal delivery. For streams, choose **Voice reactions** to focus on changes in voice level and pitch. Reelio includes setup and follow-through around each reaction. It can pick a laugh or shout without captions. Use **Run Auto** or **Find voice reactions** on the results page to switch modes using the same analysis.
+
+Voice measurements compare nearby speech without identifying speakers. A speaker change or music with voice-like harmonics can fool the detector. Check the measured changes and preview before posting. If no vocal change qualifies, try Auto.
+
+Each pick shows its source range, duration and evidence. Review the 360 × 640 vertical preview, then choose a format under **Export MP4**.
+
+- **Original quality** keeps the full source frame at its original dimensions and aspect ratio. The renderer supports even dimensions up to 3840 pixels per side and 4K UHD total pixels.
+- **Vertical Short** uses the draft's 720 × 1280 center crop. Review the preview for action near the edges.
+
+Each click queues one local MP4. Both formats use the same cut, audio and 30 fps timeline. Reelio re-encodes the video and lays out enabled captions for the chosen frame. The buttons turn into separate download links as each file finishes. **Open timeline** opens the editable project in another tab. After editing, export from the editor to include your changes.
+
+The local scorer uses one picture sample per second, audio activity, silence and timed speech. It looks for sustained changes and complete dialogue cues. Fast transitions can be missed, and a strong score does not establish what happened on screen. Reelio uses attached transcripts, saved project speech or an already installed local speech engine with cached weights. Without timed speech it shows that captions are unavailable. To add your own transcript, open the source project's **Intelligent clipping** workspace, import timed subtitles and choose the same video from the homepage.
 
 ## Projects and media
 

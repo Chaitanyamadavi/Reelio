@@ -600,3 +600,223 @@ def test_picture_sampling_detects_abrupt_change(clipping, tmp_path):
     )
     assert picture[2_000_000][:2] == (1.0, 1)
     assert sum(cuts for _, cuts, _ in picture.values()) == 1
+
+
+def test_highlights_require_sustained_activity_across_the_source():
+    from reelio_clipping.candidates import Source, deduplicate
+    from reelio_clipping.highlights import distinct_picks, highlight_candidates
+    from reelio_core.models import MediaAsset
+
+    second = 1_000_000
+    asset = MediaAsset(
+        filename="run.mp4", kind="video", has_audio=True, duration_us=300 * second
+    )
+    settings = CandidateRequest(revision=0, duration_us=22 * second)
+    source = Source(asset, regions=[(0, asset.duration_us)])
+    for t in range(300):
+        flash = 10 <= t <= 11
+        source.signals.append(
+            Signal(
+                start_us=t * second,
+                end_us=(t + 1) * second,
+                visual=float(flash),
+                cuts=int(flash),
+                activity=float(flash),
+                audio=float(flash),
+                peaks=5 if flash else 0,
+            )
+        )
+    source.__post_init__()
+    job = uuid4()
+
+    def picks():
+        return distinct_picks(
+            deduplicate(highlight_candidates(source, settings, None, job), 40)
+        )
+
+    assert not picks()
+    # The strongest event spans an analysis chunk boundary, late in the file.
+    for t in [*range(30, 36), *range(232, 247)]:
+        source.signals[t] = source.signals[t].model_copy(
+            update={
+                "visual": 0.12 if t < 100 else 0.16 + (t - 232) * 0.02,
+                "activity": 0.7,
+                "audio": 0.5,
+            }
+        )
+    best, other = picks()
+    assert best.start_us < 232 * second and best.end_us > 247 * second
+    assert "Motion" in best.explanations[0] and "audio" in best.explanations[0]
+    assert 12 * second < other.start_us < 30 * second < other.end_us < best.start_us
+
+
+def test_highlights_dialogue_keeps_answers_and_rejects_repeats():
+    from reelio_clipping.analysis import structure
+    from reelio_clipping.candidates import Source, deduplicate
+    from reelio_clipping.highlights import distinct_picks, highlight_candidates
+    from reelio_core.models import MediaAsset, TimedText
+
+    asset = MediaAsset(filename="talk.mp4", kind="video", duration_us=60_000_000)
+    cues = [
+        TimedText(
+            text=text,
+            start_us=(offset + start) * 1_000_000,
+            end_us=(offset + end) * 1_000_000,
+        )
+        for offset in (0, 25)
+        for start, end, text in [
+            (2, 5, "Why do we need a buffer?"),
+            (5, 12, "Because a little space gives us time to finish the thought."),
+            (13, 20, "How can we make a better plan for tomorrow?"),
+            (20, 24, "We can write it today."),
+        ]
+    ]
+    source = Source(
+        asset, cues=list(structure(asset.id, cues)), regions=[(0, asset.duration_us)]
+    )
+    pool = deduplicate(
+        highlight_candidates(source, CandidateRequest(revision=0), None, uuid4()), 40
+    )
+    picks = distinct_picks(pool)
+    assert len(pool) > len(picks) == 2
+    assert all("?" in item.excerpt and item.excerpt.endswith(".") for item in picks)
+    assert all(item.excerpt.count("?") == 1 for item in picks)
+    assert picks[0].end_us <= picks[1].start_us or picks[1].end_us <= picks[0].start_us
+
+
+def test_voice_upgrade_refreshes_samples_but_reuses_timed_speech(
+    clipping, tmp_path, monkeypatch
+):
+    from reelio_clipping.analysis import SpeechWorker
+    from reelio_clipping.candidates import source_data
+    from reelio_core.models import TimedText
+
+    store, project, asset = clipping
+    jobs = AnalysisJobs("ffmpeg", tmp_path)
+    calls = []
+    cue = TimedText(text="Why save the transcript?", start_us=0, end_us=3_000_000)
+
+    def transcribe(*args):
+        calls.append(1)
+        return (cue,)
+
+    monkeypatch.setattr(SpeechWorker, "transcribe", transcribe)
+    repo, old = analyze(store, project, asset, jobs, speech="local")
+    repo.update(old.id, voice_version=0)
+    current = jobs.start(
+        store,
+        project.id,
+        AnalysisRequest(asset_ids=(asset.id,), speech="auto"),
+        reuse_samples=True,
+    )
+    assert current.reused_chunks == 0 and current.reused_transcript
+    wait(lambda: jobs.status(repo, current.id).status == "succeeded")
+    assert calls == [1]
+    assert source_data(repo, current.id, asset).cues[0].cue == cue
+
+
+def test_highlights_fallback_reuse_and_transcript_change(
+    clipping, tmp_path, monkeypatch
+):
+    from reelio_api import clipping as api
+    from reelio_clipping.analysis import SpeechWorker
+    from reelio_render.errors import RenderFailed
+
+    store, project, asset = clipping
+    monkeypatch.setitem(app.dependency_overrides, get_project_store, lambda: store)
+    monkeypatch.setattr(api, "analyses", AnalysisJobs("ffmpeg", tmp_path))
+    monkeypatch.setattr(api, "find_spec", lambda name: True)
+    weights = tmp_path / "models--Systran--faster-whisper-tiny/snapshots/test/model.bin"
+    weights.parent.mkdir(parents=True)
+    weights.touch()
+    calls = []
+
+    def unavailable(self, *args):
+        calls.append(self.options.allow_download)
+        raise RenderFailed("Missing local model")
+
+    monkeypatch.setattr(SpeechWorker, "transcribe", unavailable)
+    root = f"/api/projects/{project.id}/clipping"
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+
+        def run():
+            response = client.post(
+                root + "/highlights/analysis", json={"asset_id": str(asset.id)}
+            )
+            assert response.status_code == 202, response.text
+            path = root + "/analyses/" + response.json()["id"]
+
+            def completed():
+                job = client.get(path).json()
+                return job if job["status"] not in {"running", "queued"} else None
+
+            job = wait(completed)
+            assert job["status"] == "succeeded"
+            result = client.post(
+                path + "/highlights", json={"revision": job["candidate_revision"]}
+            )
+            assert result.status_code == 200, result.text
+            return job, result.json(), path
+
+        job, picks, path = run()
+        assert job["speech_unavailable"] and calls == [False]
+        assert picks["items"] and not picks["items"][0]["excerpt"]
+        assert (
+            client.post(path + "/highlights", json={"revision": 0}).status_code == 409
+        )
+        assert run()[0]["id"] == job["id"]
+        assert calls == [False]
+        response = client.put(
+            root + "/inputs/transcript",
+            json={
+                "asset_id": str(asset.id),
+                "cues": [
+                    {
+                        "text": "Why save a draft?",
+                        "start_us": 1_000_000,
+                        "end_us": 4_000_000,
+                    },
+                    {
+                        "text": "Because it keeps your work editable.",
+                        "start_us": 4_000_000,
+                        "end_us": 12_000_000,
+                    },
+                ],
+            },
+        )
+        assert response.status_code == 200
+        updated, picks, path = run()
+        assert updated["id"] != job["id"] and updated["reused_chunks"] == 1
+        assert calls == [False] and "editable" in picks["items"][0]["excerpt"]
+        candidate = picks["items"][0]
+        result = client.post(
+            path + "/shorts",
+            json={
+                "candidate_ids": [candidate["id"]],
+                "revision": picks["revision"],
+                "style": {"name": "Shorts", "cut": "off", "captions": "minimal"},
+            },
+        ).json()
+        child = client.get(
+            "/api/projects/" + result["items"][0]["short"]["project_id"]
+        ).json()
+        assert (
+            child["timeline"]["text"]
+            and child["timeline"]["output_aspect_ratio"] == "9:16"
+        )
+        assert (
+            child["timeline"]["tracks"][0]["clips"][0]["source_start_us"]
+            == candidate["start_us"]
+        )
+
+
+def test_automatic_speech_suppresses_isolated_guesses_but_keeps_short_replies():
+    from reelio_clipping.analysis import supported_speech
+    from reelio_core.models import TimedText
+
+    cues = (
+        TimedText(text="You", start_us=0, end_us=1_200_000),
+        TimedText(text="Is this the full clip?", start_us=9_000_000, end_us=11_000_000),
+        TimedText(text="Yes.", start_us=11_300_000, end_us=11_900_000),
+    )
+    assert tuple(supported_speech(cues)) == cues[1:]

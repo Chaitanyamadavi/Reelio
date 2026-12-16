@@ -87,13 +87,15 @@ class AnalysisRequest(SchemaV1):
     content: Content = "podcast"
     mode: Mode = "eco"
     # Never download model weights unless the caller supplies the existing consent flag.
-    speech: Literal["local", "provided", "none"] = "local"
+    speech: Literal["local", "provided", "none", "auto"] = "local"
     transcription: TranscriptionOptions = Field(default_factory=TranscriptionOptions)
     faces: bool = False
     request_id: UUID | None = None
 
     @model_validator(mode="after")
     def unique_sources(self):
+        if self.speech == "auto" and self.transcription.allow_download:
+            raise ValueError("Automatic analysis only uses local models.")
         if len(set(self.asset_ids)) != len(self.asset_ids):
             raise ValueError("Choose each recording segment once.")
         return self
@@ -113,6 +115,17 @@ class AnalysisStatus(SchemaV1):
     elapsed_s: float = 0
     transcription_s: float = 0
     reused_chunks: int = 0
+    reused_transcript: bool = False
+    speech_unavailable: bool = False
+    voice_version: int = 0
+
+
+class VoiceSample(SchemaV1):
+    voiced_ms: Annotated[int, Field(gt=0, le=1000)]
+    level_db: Annotated[float, Field(allow_inf_nan=False)]
+    pitch_hz: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    pitch_span_st: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+    modulation_db: Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
 class Signal(SchemaV1):
@@ -123,6 +136,7 @@ class Signal(SchemaV1):
     visual: Unit = 0
     peaks: int = 0
     transients: int = 0
+    voice: VoiceSample | None = None
     cuts: int = 0
     faces: int = 0
     face_x: Unit | None = None
@@ -174,7 +188,7 @@ class Candidate(SchemaV1):
     start_us: Timestamp
     end_us: Duration
     score: Unit
-    components: dict[Scores, Unit]
+    components: dict[Scores | Literal["voice_impact"], Unit]
     explanations: tuple[str, ...]
     excerpt: Copy = ""
     selected: bool = False
@@ -291,11 +305,17 @@ class Production(SchemaV1):
     items: tuple[ProductionItem, ...]
 
 
+ShortFormat = Literal["vertical", "original"]
+
+
 class ExportItem(SchemaV1):
     project_id: UUID
     revision: Timestamp
     name: Name | None = None
     thumbnail: bool = False
+    format: ShortFormat = Field(
+        default="vertical", exclude_if=lambda v: v == "vertical"
+    )
 
 
 class BatchRequest(SchemaV1):
@@ -308,6 +328,7 @@ class BatchItem(SchemaV1):
     project_id: UUID
     revision: Timestamp
     name: Name
+    format: ShortFormat = "vertical"
     thumbnail: bool = False
     status: Status = "queued"
     export_id: UUID | None = None
