@@ -3,6 +3,7 @@ from uuid import UUID, uuid4
 
 from pydantic import Field, StringConstraints, model_validator
 
+from reelio_core.camera_models import OutputLayout
 from reelio_core.models import Name, TimedText
 from reelio_core.scene_models import Brand
 from reelio_core.schema import Duration, SchemaV1, Timestamp
@@ -118,6 +119,8 @@ class AnalysisStatus(SchemaV1):
     reused_transcript: bool = False
     speech_unavailable: bool = False
     voice_version: int = 0
+    picture_version: int = 0
+    sampled_faces: bool = False
 
 
 class VoiceSample(SchemaV1):
@@ -134,6 +137,9 @@ class Signal(SchemaV1):
     activity: Unit = 0
     audio: Unit = 0
     visual: Unit = 0
+    signature: str = ""
+    action_x: Unit | None = None
+    action_y: Unit | None = None
     peaks: int = 0
     transients: int = 0
     voice: VoiceSample | None = None
@@ -188,7 +194,9 @@ class Candidate(SchemaV1):
     start_us: Timestamp
     end_us: Duration
     score: Unit
-    components: dict[Scores | Literal["voice_impact"], Unit]
+    components: dict[
+        Scores | Literal["voice_impact", "opening", "action", "payoff"], Unit
+    ]
     explanations: tuple[str, ...]
     excerpt: Copy = ""
     selected: bool = False
@@ -237,7 +245,7 @@ class Style(SchemaV1):
     captions: CaptionPreset | None = "podcast"
     caption_y: Annotated[int, Field(strict=True, ge=55, le=88)] = 79
     cut: Literal["off", "edges", "pauses", "fillers", "shots"] = "edges"
-    camera: Literal["fit", "center", "face"] = "center"
+    camera: Literal["fit", "center", "face", "action"] = "center"
     camera_intensity: Unit = 0.1
     normalize: bool = True
     denoise: bool = False
@@ -282,7 +290,26 @@ class Produce(SchemaV1):
     clip_name: Name | None = None
 
 
+Variant = Literal["vertical", "horizontal"]
+
+
+def output_layout(format: str, layout: OutputLayout | None):
+    if format == "horizontal":
+        return ("16:9", layout or OutputLayout(framing="fit"))
+    if format == "vertical" and layout:
+        return ("9:16", layout)
+    return None
+
+
+Review = Literal["pending", "approved", "rejected"]
+
+
 class Short(SchemaV1):
+    thumbnail_us: Timestamp | None = None
+    review: Review = "pending"
+    start_us: Timestamp | None = None
+    end_us: Timestamp | None = None
+    layouts: dict[Variant, OutputLayout] = Field(default_factory=dict)
     project_id: UUID
     candidate_id: UUID
     name: Name
@@ -305,7 +332,7 @@ class Production(SchemaV1):
     items: tuple[ProductionItem, ...]
 
 
-ShortFormat = Literal["vertical", "original"]
+ShortFormat = Literal["vertical", "horizontal", "original"]
 
 
 class ExportItem(SchemaV1):
@@ -329,6 +356,7 @@ class BatchItem(SchemaV1):
     revision: Timestamp
     name: Name
     format: ShortFormat = "vertical"
+    layout: OutputLayout | None = None
     thumbnail: bool = False
     status: Status = "queued"
     export_id: UUID | None = None

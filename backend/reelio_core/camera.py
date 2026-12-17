@@ -8,6 +8,7 @@ from .camera_models import (
     CameraKeyframe,
     Ease,
     Framing,
+    OutputLayout,
     Preset,
     Primitive,
     Transform,
@@ -256,4 +257,41 @@ def audio_accents(
         start_us=clip.source_start_us,
         end_us=clip.source_end_us,
         keyframes=tuple(points),
+    )
+
+
+def apply_layout(project: Project, aspect: Aspect, layout: OutputLayout) -> Project:
+    """Project one immutable cut onto an output canvas without editing history."""
+    timeline = project.timeline
+    camera = timeline.camera
+    if layout.framing == "fit":
+        camera = ()
+    elif layout.framing in {"fill", "split"}:
+        camera = tuple(
+            CameraEffect(
+                clip_id=clip.id,
+                start_us=clip.source_start_us,
+                end_us=clip.source_end_us,
+                framing="split" if layout.framing == "split" else "manual",
+                transform=Transform(x=layout.x, y=layout.y),
+            )
+            for track in timeline.tracks
+            for clip in track.clips
+        )
+    text = timeline.text
+    if layout.caption_y is not None:
+        text = tuple(
+            cue.model_copy(
+                update={"style": cue.style.model_copy(update={"y": layout.caption_y})}
+            )
+            if cue.asset_id is not None
+            else cue
+            for cue in text
+        )
+    return project.model_copy(
+        update={
+            "timeline": timeline.model_copy(
+                update={"output_aspect_ratio": aspect, "camera": camera, "text": text}
+            )
+        }
     )

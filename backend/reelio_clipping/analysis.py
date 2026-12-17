@@ -329,7 +329,28 @@ def extract(ffmpeg, path, start, length, args, target):
         )
 
 
-def _picture(ffmpeg, asset, path, work, start, end, mode, detector):
+PICTURE_VERSION = 2
+
+
+def _speaker(frames, cascade, voiced):
+    gray = frames[len(frames) // 2]
+    height, width = gray.shape
+    boxes = cascade.detectMultiScale(
+        gray, scaleFactor=1.12, minNeighbors=4, minSize=(14, 14)
+    )
+    if not len(boxes) or (len(boxes) > 1 and not voiced):
+        return None
+
+    def mouth_motion(box):
+        x, y, w, h = map(int, box)
+        mouth = frames[:, y + 3 * h // 5 : y + 9 * h // 10, x + w // 4 : x + 3 * w // 4]
+        return mouth.std(axis=0).mean()
+
+    x, y, w, h = max(boxes, key=mouth_motion)
+    return ((x + w / 2) / width, (y + h / 2) / height)
+
+
+def _picture(ffmpeg, asset, path, work, start, end, mode, detector, voice=None):
     if asset.kind != "video":
         return {}
     width, height = {"eco": (96, 54), "balanced": (144, 80), "performance": (192, 108)}[
@@ -347,7 +368,7 @@ def _picture(ffmpeg, asset, path, work, start, end, mode, detector):
             "0:V:0",
             "-an",
             "-vf",
-            f"fps=1,scale={width}:{height}:flags=area,format=gray",
+            f"fps=4,scale={width}:{height}:flags=area,format=gray",
             "-pix_fmt",
             "gray",
             "-f",
@@ -357,29 +378,63 @@ def _picture(ffmpeg, asset, path, work, start, end, mode, detector):
         ],
         sampled,
     )
+    import numpy as np
+
+    # Decode once. Keep one compact record per second, refining active bins
+    # with quarter-second motion and an 8x8 difference hash for replay detection.
     previous = None
     picture = {}
     with sampled.open("rb") as stream:
-        offset = start
-        while len(frame := stream.read(size)) == size and offset < end:
+        for offset in range(start, end, BIN_US):
+            raw = stream.read(4 * size)
+            if len(raw) < size:
+                break
+            frames = np.frombuffer(raw, dtype=np.uint8).reshape(-1, height, width)
+            gray = frames[len(frames) // 2]
             difference = (
-                sum(abs(a - b) for a, b in zip(frame, previous)) / (size * 255)
-                if previous
+                float(np.abs(gray.astype(np.int16) - previous).mean() / 255)
+                if previous is not None
                 else 0
             )
-            face = None
-            if detector:
-                np, cascade = detector
-                gray = np.frombuffer(frame, dtype=np.uint8).reshape(height, width)
-                boxes = cascade.detectMultiScale(
-                    gray, scaleFactor=1.12, minNeighbors=4, minSize=(14, 14)
-                )
-                if len(boxes) == 1:
-                    x, y, w, h = boxes[0]
-                    face = ((x + w / 2) / width, (y + h / 2) / height)
-            picture[offset] = (min(1.0, difference * 3), int(difference > 0.22), face)
-            offset += BIN_US
-            previous = frame
+            previous = gray
+            motion = min(1.0, difference * 3)
+            cuts = int(difference > 0.22)
+            action_x = action_y = None
+            signature = ""
+            if len(frames) > 1 and (
+                motion > 0.04
+                or np.abs(frames[-1].astype(np.int16) - frames[0]).mean() > 3
+            ):
+                changes = np.abs(np.diff(frames.astype(np.int16), axis=0))
+                deltas = changes.mean(axis=(1, 2)) / 255
+                weights = np.maximum(changes.mean(axis=0) - 12, 0)
+                if weights.sum() and not cuts:
+                    action_x = float(
+                        np.average(
+                            (np.arange(width) + 0.5) / width,
+                            weights=weights.sum(axis=0),
+                        )
+                    )
+                    action_y = float(
+                        np.average(
+                            (np.arange(height) + 0.5) / height,
+                            weights=weights.sum(axis=1),
+                        )
+                    )
+                motion = max(motion, min(1.0, float(np.median(deltas)) * 4))
+                if motion > 0.055 and gray.std() > 12:
+                    grid = (
+                        gray[: height // 8 * 8, : width // 9 * 9]
+                        .reshape(8, height // 8, 9, width // 9)
+                        .mean(axis=(1, 3))
+                    )
+                    signature = np.packbits(grid[:, 1:] > grid[:, :-1]).tobytes().hex()
+            face = (
+                _speaker(frames, detector[1], (offset - start) in (voice or {}))
+                if detector
+                else None
+            )
+            picture[offset] = motion, cuts, face, signature, action_x, action_y
     return picture
 
 
@@ -415,12 +470,14 @@ def _signals(ffmpeg, asset, path, work, start, end, mode, detector):
         if pcm.stat().st_size:
             audio = analyze_pcm(pcm)
             voice = voice_samples(pcm)
-    picture = _picture(ffmpeg, asset, path, work, start, end, mode, detector)
+    picture = _picture(ffmpeg, asset, path, work, start, end, mode, detector, voice)
     items = []
     for position in range(start, end, BIN_US):
         stop = min(end, position + BIN_US)
         left, right = position - start, stop - start
-        motion, cuts, face = picture.get(position, (0, 0, None))
+        motion, cuts, face, signature, action_x, action_y = picture.get(
+            position, (0, 0, None, "", None, None)
+        )
         properties = {}
         if audio:
             active = sum(
@@ -443,6 +500,9 @@ def _signals(ffmpeg, asset, path, work, start, end, mode, detector):
                 start_us=position,
                 end_us=stop,
                 visual=motion,
+                signature=signature,
+                action_x=action_x,
+                action_y=action_y,
                 cuts=cuts,
                 faces=int(face is not None),
                 face_x=face[0] if face else None,
@@ -500,7 +560,12 @@ def _reuse_samples(db, status, asset, fingerprints, transcript):
         saved = AnalysisStatus.model_validate_json(row["status"])
         if saved.status != "succeeded":
             continue
-        if samples_job is None and saved.voice_version == VOICE_VERSION:
+        if (
+            samples_job is None
+            and saved.voice_version == VOICE_VERSION
+            and saved.picture_version == PICTURE_VERSION
+            and (not status.sampled_faces or saved.sampled_faces)
+        ):
             samples_job = row["id"]
         # An older job may still have the only transcript on this machine.
         if (
@@ -620,6 +685,8 @@ class AnalysisJobs:
                         project_id=project_id,
                         duration_us=sum(lengths),
                         voice_version=VOICE_VERSION,
+                        picture_version=PICTURE_VERSION,
+                        sampled_faces=request.faces,
                         total_chunks=sum(
                             (size + CHUNK_US - 1) // CHUNK_US for size in lengths
                         ),

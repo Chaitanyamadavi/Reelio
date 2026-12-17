@@ -369,8 +369,8 @@ def generate(source, settings, content, job):
                 raise
 
 
-def deduplicate(items, limit):
-    chosen = []
+def deduplicate(items, limit, *, preferred=()):
+    chosen = list(preferred)
     for item in sorted(
         items,
         key=lambda item: (-item.score, str(item.asset_id), item.start_us, item.end_us),
@@ -409,7 +409,7 @@ def settings_for(db, job, revision):
     )
 
 
-def generate_candidates(repo, job, assets, request, *, generator=generate):
+def generate_candidates(repo, job, assets, request):
     config = repo.request(job)
     content = request.content or config.content
     if any(mark.asset_id not in config.asset_ids for mark in request.marks):
@@ -422,13 +422,18 @@ def generate_candidates(repo, job, assets, request, *, generator=generate):
         source = source_data(repo, job, asset)
         have_chunks = have_chunks or bool(source.regions)
         windows.extend(
-            deduplicate(generator(source, request, content, job), request.limit)
+            deduplicate(generate(source, request, content, job), request.limit)
         )
     if not have_chunks:
         raise InvalidEdit(
             "Wait for at least one analyzed chunk before generating candidates."
         )
     ranked = deduplicate(windows, request.limit)
+    return save_ranked(repo, job, request, revision, ranked)
+
+
+def save_ranked(repo, job, request, revision, ranked):
+    """Preserve manual choices while replacing the generated pool atomically."""
     previous = {item.id: item for item in revision.items}
     items = [
         item.model_copy(

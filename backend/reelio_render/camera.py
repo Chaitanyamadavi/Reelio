@@ -58,6 +58,20 @@ def camera_filters(
     def clock(index: str) -> str:
         return f"({source_start_us}+{index}*{1_000_000 * rate.denominator}/{rate.numerator})"
 
+    if effect.framing == "split":
+        # Retain both halves of a two-person recording in separate panes.
+        portrait = width < height
+        w, h = (width, height // 2) if portrait else (width // 2, height)
+        split = "iw/2:ih" if source_aspect >= 1 else "iw:ih/2"
+        origin = "iw/2:0" if source_aspect >= 1 else "0:ih/2"
+        resize = (
+            f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
+        )
+        stack = "vstack" if portrait else "hstack"
+        return (
+            f"format=yuv444p,split[a][b];[a]crop={split}:0:0,{resize}[first];"
+            f"[b]crop={split}:{origin},{resize}[second];[first][second]{stack},format=yuv420p"
+        )
     aspect = width / height
     region = effect.region
     filters = ["setsar=1", "format=yuv444p"]

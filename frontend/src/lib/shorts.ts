@@ -1,6 +1,6 @@
 import {
   clippingRequest, clippingRoot, clippingSend, uploadLongRecording,
-  type Analysis, type Batch, type Candidate, type Candidates, type Short,
+  type Analysis, type Batch, type Candidate, type Candidates, type Short, type Variant, type StyleEntry,
 } from "@/lib/clipping"
 import {
   cancelExport, createProject, exportStatus, exportVideoUrl,
@@ -9,7 +9,10 @@ import {
 
 export type RankingMode = "auto" | "voice_reactions"
 export type Source = { project?: string; file?: File; asset?: MediaAsset }
-export type Draft = { candidate: Candidate; short: Short; preview?: string; error?: string }
+export type Draft = { candidate: Candidate; short: Short }
+export type Treatment = {template?:StyleEntry; camera?:string}
+export type Pool = {treatment: Treatment; path: string; revision: number; alternatives: Candidate[]}
+type Highlights = Candidates & { alternatives?: Candidate[]; target: number; reason: string | null }
 export type Progress = (stage: string, percent?: number) => void
 type Production = { items: { candidate_id: string; short: Short | null; error: string | null }[] }
 
@@ -51,19 +54,19 @@ async function follow<T extends Analysis | ExportStatus | Batch["items"][number]
   return job
 }
 
-async function previewShort(
-  project: string, short: Short, signal: AbortSignal, progress: Progress,
+export async function previewShort(
+  project: string, short: Pick<Short, "project_id" | "revision">, format: Variant, signal: AbortSignal, progress: Progress,
 ) {
   const id = short.project_id
   signal.throwIfAborted()
-  const job = await clippingSend<ExportStatus>(project, `/shorts/${id}/preview`, { revision: short.revision, mode: "eco" })
+  const job = await clippingSend<ExportStatus>(project, `/shorts/${id}/preview`, { revision: short.revision, mode: "eco", format })
   await follow(job, signal, current => progress(current.stage || "Rendering", current.progress),
     () => exportStatus(id, job.id, AbortSignal.timeout(15000)), () => cancelExport(id, job.id))
   return exportVideoUrl(id, job.id)
 }
 
 export async function exportShort(
-  project: string, short: Short, format: "original" | "vertical", name: string, signal: AbortSignal, progress: Progress,
+  project: string, short: Short, format: "original" | Variant, name: string, signal: AbortSignal, progress: Progress,
 ) {
   signal.throwIfAborted()
   const batch = await clippingSend<Batch>(project, "/batches", {
@@ -73,11 +76,12 @@ export async function exportShort(
   await follow(batch.items[0], signal, item => progress(item.stage || "Queued", item.progress),
     async () => (await clippingRequest<Batch>(project, path, { signal: AbortSignal.timeout(15000) })).items[0],
     () => clippingSend(project, path + "/cancel", { project_id: short.project_id }))
-  return `/api/projects${clippingRoot(project)}${path}/${short.project_id}/video`
+  return {batch: batch.id, url: `/api/projects${clippingRoot(project)}${path}/${short.project_id}/video`}
 }
 
 export async function generateShorts(
-  source: Source, mode: RankingMode, signal: AbortSignal, progress: Progress, show: (drafts: Draft[]) => void, save: (source: Source) => void,
+  source: Source, mode: RankingMode, signal: AbortSignal, progress: Progress,
+  show: (drafts: Draft[], summary: string, pool: Pool) => void, save: (source: Source) => void, target = 10, treatment:Treatment = {},
 ) {
   // Keep the same import and project on retry, including after a partial file copy.
   let { project, asset } = source
@@ -94,7 +98,8 @@ export async function generateShorts(
   if (!project || !asset || asset.kind !== "video") throw new Error("Choose a local video file.")
   signal.throwIfAborted()
   progress("Checking saved analysis")
-  const job = await clippingSend<Analysis>(project, "/highlights/analysis", { asset_id: asset.id })
+  const faces = (treatment.camera || treatment.template?.style.camera) === "face"
+  const job = await clippingSend<Analysis>(project, "/highlights/analysis", {asset_id:asset.id, faces})
   const path = `/analyses/${job.id}`
   const analysis = await follow(job, signal,
     current => progress(`${current.stage} · ${current.completed_chunks} of ${current.total_chunks} sections complete`, current.progress),
@@ -103,38 +108,42 @@ export async function generateShorts(
 
   signal.throwIfAborted()
   progress(mode === "voice_reactions" ? "Ranking voice reactions" : "Ranking distinct moments")
-  const ranked = await clippingSend<Candidates>(project, path + "/highlights",
-    { revision: analysis.candidate_revision, mode }, "POST", signal)
+  const ranked = await clippingSend<Highlights>(project, path + "/highlights",
+    { revision: analysis.candidate_revision, mode, target }, "POST", signal)
   if (!ranked.items.length && mode === "voice_reactions") {
-    throw new Error("No clear changes in vocal delivery found. Try Auto to include dialogue and picture highlights.")
+    throw new Error("0 Shorts found. No clear changes in vocal delivery found. Try Auto to include dialogue and picture highlights.")
   }
-  if (!ranked.items.length) throw new Error("No sustained activity or clear dialogue found. Try another video or select a range in the editor.")
-  progress("Building vertical timelines")
-  const result = await clippingSend<Production>(project, path + "/shorts", {
-    revision: ranked.revision, candidate_ids: ranked.items.map(item => item.id),
-    style: { name: "Shorts", cut: "off", captions: "minimal", camera: "center", camera_intensity: 0, motion_intensity: 0 },
+  if (!ranked.items.length) throw new Error("0 Shorts found. No sustained activity or clear dialogue found. Try another video or select a range in the editor.")
+  const count = ranked.items.length
+  const summary = count < ranked.target
+    ? `Found ${count} of ${ranked.target} distinct moments. ${ranked.reason ?? ""}` : ""
+  signal.throwIfAborted()
+  progress("Building editable timelines")
+  const pool = {treatment, path, revision:ranked.revision, alternatives:ranked.alternatives ?? []}
+  const {drafts, failures} = await buildDrafts(project, pool, ranked.items, signal)
+  const warning = faces && analysis.sampled_faces === false ? "Speaker tracking unavailable. Using center framing. Install the OpenCV camera extra to enable tracking." : ""
+  show(drafts, [summary, warning].filter(Boolean).join(" "), pool)
+  if (failures.length) throw new Error(failures.join(" "))
+}
+
+export function withShort(candidate: Candidate, short: Short): Draft {
+  return {short, candidate: {...candidate, start_us:short.start_us ?? candidate.start_us, end_us:short.end_us ?? candidate.end_us}}
+}
+
+export async function buildDrafts(project:string, pool:Pool, items:Candidate[], signal?:AbortSignal) {
+  const {template,camera} = pool.treatment
+  const style = template?.style ?? { name: "Shorts", cut: "off", captions: "minimal", camera: "center", camera_intensity: 0, motion_intensity: 0 }
+  const result = await clippingSend<Production>(project, pool.path + "/shorts", {
+    revision: pool.revision, candidate_ids: items.map(item => item.id),
+    style: {...style, camera:camera || style.camera},
     output: { width: 720, fps: 30 },
   }, "POST", signal)
   const drafts: Draft[] = []
   const failures: string[] = []
   for (const item of result.items) {
-    const candidate = ranked.items.find(c => c.id === item.candidate_id)
-    if (item.short && candidate) drafts.push({ short: item.short, candidate })
+    const candidate = items.find(c => c.id === item.candidate_id)
+    if (item.short && candidate) drafts.push(withShort(candidate, item.short))
     else failures.push(item.error || "Unable to build a draft. Check the recording in the editor.")
   }
-  show([...drafts])
-  for (const [index, draft] of drafts.entries()) {
-    const label = `Preview ${index + 1} of ${drafts.length}`
-    progress(label)
-    try {
-      const preview = await previewShort(project, draft.short, signal,
-        (stage, percent) => progress(`${label} · ${stage}`, percent))
-      drafts[index] = { ...draft, preview }
-    } catch (error) {
-      signal.throwIfAborted()
-      drafts[index] = { ...draft, error: describe(error) }
-    }
-    show([...drafts])
-  }
-  if (failures.length) throw new Error(failures.join(" "))
+  return {drafts, failures}
 }

@@ -5,7 +5,7 @@ import { defineConfig } from "vitest/config"
 
 const host = "127.0.0.1"
 const apiPort = process.env.UVICORN_PORT ?? "8000"
-const proxy = { "/api": `http://${host}:${apiPort}` }
+const proxy = { "/api": { target: `http://${host}:${apiPort}`, changeOrigin: false } }
 const securityHeaders = { "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" }
 
 export default defineConfig({

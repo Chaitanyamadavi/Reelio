@@ -9,7 +9,8 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict
 
-from reelio_core.camera import output_resolution
+from reelio_core.camera import apply_layout, output_resolution
+from reelio_core.camera_models import Aspect, OutputLayout
 from reelio_core.errors import EditConflict, ExportNotFound, InvalidEdit, ProjectError
 from reelio_core.models import (
     Clip,
@@ -101,9 +102,12 @@ class ExportJobs:
         scene_id: UUID | None = None,
         settings_override: ProjectSettings | None = None,
         original_frame: bool = False,
+        layout: tuple[Aspect, OutputLayout] | None = None,
         job_id: UUID | None = None,
     ) -> ExportStatus:
         snapshot = store.export_snapshot(project_id, revision)
+        if layout:
+            snapshot = apply_layout(snapshot, *layout)
         if settings_override is not None:
             snapshot = snapshot.model_copy(update={"settings": settings_override})
         size = output_resolution(
@@ -192,6 +196,8 @@ class ExportJobs:
             if preview and job_id is None
             else None
         )
+        if input_key and layout:
+            input_key += f":{layout[0]}:{layout[1].model_dump_json()}"
         with self._lock:
             if input_key is not None and settings_override is None:
                 for cached in reversed(self._jobs.values()):

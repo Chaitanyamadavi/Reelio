@@ -3,7 +3,7 @@ import { request, type MediaAsset } from "@/lib/projects"
 export type Analysis = {
   id: string; status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted"
   stage: string; progress: number; total_chunks: number; completed_chunks: number
-  candidate_revision: number; error: string | null
+  sampled_faces?: boolean; candidate_revision: number; error: string | null
 }
 
 export type Recommendation = {
@@ -28,7 +28,11 @@ export type Style = {
   background_blur: boolean; transitions: boolean; sound_effects: boolean
 }
 export type StyleEntry = { id: string; style: Style }
-export type Short = { project_id: string; name: string; revision: number; candidate_id: string; title?: string; description?: string }
+export type Variant = "vertical" | "horizontal"
+export type Layout = { framing: "timeline" | "fit" | "fill" | "split"; x: number; y: number; caption_y?: number | null }
+export type Short = {
+  thumbnail_us?:number | null; review?: "pending" | "approved" | "rejected"; start_us?: number | null; end_us?: number | null
+  layouts?: Partial<Record<Variant, Layout>>; project_id: string; name: string; revision: number; candidate_id: string; title?: string; description?: string }
 export type Batch = {
   id: string; items: {
     project_id: string; name: string; revision: number; status: Analysis["status"];

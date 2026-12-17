@@ -323,29 +323,43 @@ def _camera(clip, style, signals):
     duration = clip.source_end_us - clip.source_start_us
     base = CameraTransform()
     tracked = []
-    matching = [
-        item
-        for item in signals
-        if clip.source_start_us <= item.start_us < clip.source_end_us
-        and item.face_x is not None
-        and item.face_y is not None
-    ]
-    if style.camera == "face" and len(matching) >= 2:
-        x, y = matching[0].face_x, matching[0].face_y
-        base = CameraTransform(x=x, y=y)
-        for item in matching[1::2][:88]:
-            if abs(item.face_x - x) > 0.23 or abs(item.face_y - y) > 0.23:
-                continue
-            x = 0.75 * x + 0.25 * item.face_x
-            y = 0.75 * y + 0.25 * item.face_y
-            tracked.append(
-                CameraKeyframe(
-                    offset_us=item.start_us - clip.source_start_us,
-                    x=x,
-                    y=y,
-                    zoom=1 + style.camera_intensity * 0.12,
+    targets = []
+    reset = False
+    for item in signals:
+        if not clip.source_start_us <= item.start_us < clip.source_end_us:
+            continue
+        reset |= bool(item.cuts)
+        x, y = (
+            (item.face_x, item.face_y)
+            if style.camera == "face"
+            else (item.action_x, item.action_y)
+        )
+        if x is not None and y is not None:
+            targets.append((item.start_us - clip.source_start_us, x, y, reset))
+            reset = False
+    framing = style.camera
+    if framing in {"face", "action"}:
+        framing = ("face" if framing == "face" else "subject") if targets else "center"
+        if targets:
+            _, x, y, _ = targets[0]
+            base = CameraTransform(x=x, y=y)
+            for offset, nx, ny, cut in targets[1:]:
+                if len(tracked) >= 94:
+                    break
+                if cut:
+                    # Hold through the previous shot. Never pan across a hard cut.
+                    tracked.append(CameraKeyframe(offset_us=offset - 1, x=x, y=y))
+                    x, y = nx, ny
+                else:
+                    x, y = 0.65 * x + 0.35 * nx, 0.65 * y + 0.35 * ny
+                tracked.append(
+                    CameraKeyframe(
+                        offset_us=offset,
+                        x=x,
+                        y=y,
+                        zoom=1 + style.camera_intensity * 0.12,
+                    )
                 )
-            )
     elif style.camera_intensity and duration >= 900_000:
         tracked = [
             CameraKeyframe(offset_us=duration // 3, zoom=1),
@@ -357,7 +371,7 @@ def _camera(clip, style, signals):
         clip_id=clip.id,
         start_us=clip.source_start_us,
         end_us=clip.source_end_us,
-        framing="center" if style.camera == "face" and not matching else style.camera,
+        framing=framing,
         transform=base,
         keyframes=tuple(tracked),
     )
@@ -850,7 +864,11 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
     snapshot = store.create_short(
         project.id, identifier, name, settings, tuple(asset_ids), checks, build
     )
+    tracks = snapshot.project.timeline.tracks
+    single = tracks[0].clips[0] if tracks and len(tracks[0].clips) == 1 else None
     short = Short(
+        start_us=single.source_start_us if single else None,
+        end_us=single.source_end_us if single else None,
         project_id=identifier,
         candidate_id=candidate.id,
         name=snapshot.project.name,
@@ -892,6 +910,24 @@ def produce(store, repo: Repository, job: UUID, request: Produce) -> Production:
                 store, repo, job, candidate, project, asset, request, settings, checks
             )
             with repo.connect(write=True) as db:
+                previous = db.execute(
+                    "SELECT data FROM shorts WHERE id=?", (str(short.project_id),)
+                ).fetchone()
+                if previous:
+                    saved = Short.model_validate_json(previous[0])
+                    short = short.model_copy(
+                        update={
+                            "layouts": saved.layouts,
+                            "title": saved.title,
+                            "description": saved.description,
+                            "thumbnail_us": saved.thumbnail_us
+                            if saved.revision == short.revision
+                            else None,
+                            "review": saved.review
+                            if saved.revision == short.revision
+                            else "pending",
+                        }
+                    )
                 db.execute(
                     "INSERT OR REPLACE INTO shorts VALUES (?,?)",
                     (str(short.project_id), short.model_dump_json()),

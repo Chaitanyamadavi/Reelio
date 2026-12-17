@@ -8,6 +8,7 @@ from reelio_clipping.candidates import Source, deduplicate
 from reelio_clipping.highlights import (
     distinct_picks,
     highlight_candidates,
+    rank_shorts,
     reaction_candidates,
 )
 from reelio_clipping.models import CandidateRequest, Signal, VoiceSample
@@ -162,3 +163,155 @@ def test_reaction_anchors_cross_chunk_boundary_and_preserve_setup_and_payoff(tim
             auto[1].excerpt.startswith("Why")
             and "voice_impact" not in auto[1].components
         )
+
+
+def test_moving_picture_boosts_only_nearby_reactions_in_auto():
+    source = recording()
+    for index in (13, 14, 71, 72):
+        add_voice(source, index, level_db=-19, pitch_hz=200)
+    for index in (7, 8, 9, 69, 70, 71):
+        source.signals[index] = source.signals[index].model_copy(
+            update={"visual": 0.26}
+        )
+    job, settings = uuid4(), CandidateRequest(revision=0)
+    voice, _, reason = rank_shorts(source, settings, job, "voice_reactions")
+    assert len(voice) == 2 and "vocal delivery" in reason
+    assert voice[0].score == voice[1].score
+    auto, _, _ = rank_shorts(source, settings, job, "auto")
+    assert len(auto) == 2
+    assert auto[0].id == voice[1].id and auto[0].score > voice[1].score
+    assert "Motion peaks near" in auto[0].explanations[0]
+    assert auto[1].score == voice[0].score
+
+
+def test_full_pool_precedes_storage_limit_and_skips_repeated_dialogue():
+    # More than 40 top-scoring renditions of one Q&A must not obscure
+    # distinct moments in the last section of the recording.
+    cues = [
+        TimedText(
+            text=text,
+            start_us=(offset + start) * SECOND,
+            end_us=(offset + end) * SECOND,
+        )
+        for offset in range(0, 1000, 20)
+        for start, end, text in (
+            (1, 5, "Why are we testing this recording again?"),
+            (5, 13, "Because each run measures how fast the camera moves."),
+        )
+    ]
+    asset = MediaAsset(filename="long.mp4", kind="video", duration_us=1180 * SECOND)
+    signals = [
+        Signal(
+            start_us=i * SECOND,
+            end_us=(i + 1) * SECOND,
+            visual=0.18 if i >= 1000 and 6 <= i % 20 < 13 else 0,
+        )
+        for i in range(1180)
+    ]
+    source = Source(
+        asset,
+        signals=signals,
+        cues=list(structure(asset.id, cues)),
+        regions=[(0, asset.duration_us)],
+    )
+    request = CandidateRequest(revision=0, limit=40)
+    picks, pool, reason = rank_shorts(source, request, uuid4(), "auto")
+    assert len(pool) == 40 and len(picks) == 10 and reason is None
+    assert pool[:10] == picks
+    assert len({item.id for item in pool}) == 40
+    assert sum("Why" in item.excerpt for item in picks) == 1
+    assert max(item.end_us for item in picks) > 1170 * SECOND
+
+
+def test_local_motion_peaks_survive_a_louder_chapter_but_nearby_cuts_do_not():
+    source = recording()
+    for i, signal in enumerate(source.signals):
+        source.signals[i] = signal.model_copy(
+            update={
+                "voice": None,
+                "visual": 0.17 if 60 <= i < 66 or 70 <= i < 76 else 0,
+                "activity": float(i < 55),
+                "audio": float(i < 55),
+            }
+        )
+    settings = CandidateRequest(revision=0, limit=40)
+    picks, pool, reason = rank_shorts(source, settings, uuid4(), "auto")
+    assert len(pool) == 2 and pool[0].end_us <= pool[1].start_us
+    assert len(picks) == 1 and "repeat" in reason
+    assert picks[0].start_us >= 55 * SECOND
+    assert not rank_shorts(source, settings, uuid4(), "voice_reactions")[0]
+
+
+def test_flat_audio_and_flashes_do_not_pad_the_result():
+    source = recording()
+    for i, signal in enumerate(source.signals):
+        source.signals[i] = signal.model_copy(
+            update={
+                "voice": None,
+                "visual": float(i % 10 == 0),
+                "cuts": int(i % 10 == 0),
+                "audio": float(i % 20 < 8),
+                "activity": float(i % 20 < 8),
+            }
+        )
+    picks, pool, reason = rank_shorts(
+        source, CandidateRequest(revision=0), uuid4(), "auto"
+    )
+    assert not picks and not pool and reason
+
+
+def test_quiet_speech_can_bridge_pauses_without_a_transcript():
+    source = recording()
+    for t in (4, 5, 7, 8, 9, 10, 11):
+        add_voice(source, t)
+        source.signals[t] = source.signals[t].model_copy(
+            update={"activity": 0.29, "audio": 0.06}
+        )
+    picks, _, _ = rank_shorts(source, CandidateRequest(revision=0), uuid4(), "auto")
+    assert any(
+        item.start_us < 4 * SECOND and item.end_us >= 12 * SECOND for item in picks
+    )
+
+
+def test_two_independent_events_can_replace_one_overlong_cut():
+    from reelio_clipping.models import Candidate
+
+    asset_id = uuid4()
+
+    def moment(a, b, score):
+        return Candidate(
+            asset_id=asset_id,
+            start_us=a * SECOND,
+            end_us=b * SECOND,
+            score=score,
+            components={"visual": 0.4},
+            explanations=("Motion",),
+        )
+
+    first = moment(0, 9, 0.8)
+    last = moment(15, 24, 0.7)
+    long = moment(0, 24, 0.9)
+    assert distinct_picks([long, first, last]) == [first, last]
+    reaction = long.model_copy(update={"components": {"voice_impact": 0.9}})
+    assert distinct_picks([reaction, first, last]) == [reaction]
+
+
+def test_requested_fifteen_distinct_actions():
+    asset = MediaAsset(filename="long.mp4", kind="video", duration_us=320 * SECOND)
+    source = Source(
+        asset,
+        signals=[
+            Signal(
+                start_us=i * SECOND,
+                end_us=(i + 1) * SECOND,
+                visual=0.22 if 6 <= i % 20 < 13 else 0,
+            )
+            for i in range(320)
+        ],
+        regions=[(0, asset.duration_us)],
+    )
+    picks, pool, reason = rank_shorts(
+        source, CandidateRequest(revision=0, limit=40), uuid4(), "auto", 15
+    )
+    assert len(picks) == 15 and picks == pool[:15] and reason is None
+    assert len({item.start_us // (20 * SECOND) for item in picks}) == 15

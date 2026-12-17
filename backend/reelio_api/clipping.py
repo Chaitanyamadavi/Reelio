@@ -1,23 +1,31 @@
 import os
 import re
+import subprocess
 from hashlib import sha256
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID, uuid5
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
-from reelio_clipping.analysis import AnalysisJobs, assets_for, store_input
-from reelio_clipping.batches import BatchExports
-from reelio_clipping.candidates import generate_candidates, mutate, page_candidates
-from reelio_clipping.highlights import (
-    distinct_picks,
-    highlight_candidates,
-    reaction_candidates,
+from reelio_clipping.analysis import (
+    PICTURE_VERSION,
+    AnalysisJobs,
+    assets_for,
+    store_input,
 )
+from reelio_clipping.batches import BatchExports
+from reelio_clipping.candidates import (
+    generate_candidates,
+    mutate,
+    page_candidates,
+    save_ranked,
+    source_data,
+)
+from reelio_clipping.highlights import SHORTS_TARGET, rank_shorts
 from reelio_clipping.models import (
     AnalysisRequest,
     AnalysisStatus,
@@ -34,24 +42,32 @@ from reelio_clipping.models import (
     Produce,
     Production,
     RankRequest,
+    Review,
     SegmentPage,
     Selection,
     Short,
     Style,
     TranscriptInput,
+    Variant,
+    output_layout,
 )
 from reelio_clipping.production import STYLES, produce
 from reelio_clipping.repository import Repository
 from reelio_clipping.voice import VOICE_VERSION
+from reelio_clipping.youtube import upload_private
+from reelio_core.camera_models import OutputLayout
+from reelio_core.cut import TrimClip, apply_cut
 from reelio_core.errors import ExportNotFound, InvalidEdit, MediaTooLarge, ProjectError
-from reelio_core.models import MAX_TIMESTAMP_US
+from reelio_core.models import MAX_TIMESTAMP_US, Timestamp
 from reelio_core.store import media_fingerprint
+from reelio_core.typography import edit_text, resolve_text
+from reelio_render.ffmpeg import build_plan
 from reelio_render.jobs import ExportStatus
 from reelio_transcribe.jobs import runtime_signature
 from reelio_transcribe.models import MODEL_DOWNLOAD_MB, TranscriptionOptions
 
 from .editing import ExportRequest, Jobs, RevisionRequest
-from .projects import Store, repository_root
+from .projects import Store, _video_thumbnail, repository_root
 from .security import editor_request
 from .typography import transcriptions
 
@@ -180,6 +196,7 @@ def _saved_transcript(projects, project_id, asset, repo):
 
 
 class HighlightSource(BaseModel):
+    faces: bool = False
     asset_id: UUID
 
 
@@ -204,10 +221,11 @@ def analyze_highlights(
                 options = TranscriptionOptions(model=model)
                 break
 
+    faces = body.faces and find_spec("cv2") is not None
     # A dedicated job keeps the manual workspace's candidates and edits intact.
     identity = media_fingerprint(projects.media_path(project_id, asset.id))
     key = sha256(
-        f"shorts-v1:voice-{VOICE_VERSION}:{identity}:{speech}:{options.model}".encode()
+        f"shorts-v1:picture-{PICTURE_VERSION}:{faces}:voice-{VOICE_VERSION}:{identity}:{speech}:{options.model}".encode()
     )
     if transcript:
         key.update(transcript.model_dump_json().encode())
@@ -217,6 +235,7 @@ def analyze_highlights(
     request = AnalysisRequest(
         asset_ids=(asset.id,),
         speech=speech,
+        faces=faces,
         transcription=options,
         request_id=identifier,
     )
@@ -231,32 +250,40 @@ def analyze_highlights(
 
 
 class HighlightRank(RevisionRequest):
+    target: Annotated[int, Field(ge=1, le=15, strict=True)] = SHORTS_TARGET
     mode: Literal["auto", "voice_reactions"] = "auto"
+
+
+class HighlightPicks(Candidates):
+    alternatives: tuple[Candidate, ...] = ()
+    target: int = SHORTS_TARGET
+    reason: str | None = None
 
 
 @router.post("/analyses/{job_id}/highlights")
 def rank_highlights(
     project_id: UUID, job_id: UUID, body: HighlightRank, projects: Store
-) -> Candidates:
+) -> HighlightPicks:
     repo, assets = _sources(projects, project_id, job_id)
     if len(assets) != 1 or repo.status(job_id).status != "succeeded":
         raise InvalidEdit("Finish analyzing one video before ranking Shorts.")
-    pool = generate_candidates(
-        repo,
-        job_id,
-        assets,
-        CandidateRequest(revision=body.revision, duration_us=22_000_000, limit=40),
-        generator=reaction_candidates
-        if body.mode == "voice_reactions"
-        else highlight_candidates,
+    settings = CandidateRequest(
+        revision=body.revision, duration_us=22_000_000, limit=40
     )
-    picks = distinct_picks(
-        item
-        for item in pool.items
-        if item.origin == "heuristic"
-        and (body.mode == "auto" or "voice_impact" in item.components)
+    with repo.connect() as db:
+        revision = repo.check_revision(job_id, body.revision, db)
+    source = source_data(repo, job_id, assets[0])
+    picks, ranked, reason = rank_shorts(
+        source, settings, job_id, body.mode, body.target
     )
-    return Candidates(revision=pool.revision, items=tuple(picks))
+    pool = save_ranked(repo, job_id, settings, revision, ranked)
+    return HighlightPicks(
+        revision=pool.revision,
+        items=pool.items[: len(picks)],
+        reason=reason,
+        target=body.target,
+        alternatives=pool.items[len(picks) :],
+    )
 
 
 @catalog.get("/styles")
@@ -487,21 +514,147 @@ def generated_projects(
     )
 
 
+def _short(db, short_id: UUID) -> Short:
+    row = db.execute("SELECT data FROM shorts WHERE id=?", (str(short_id),)).fetchone()
+    if not row:
+        raise ExportNotFound("Generated short not found.")
+    return Short.model_validate_json(row[0])
+
+
+def _save_short(db, short: Short, **changes) -> Short:
+    saved = short.model_copy(update=changes)
+    db.execute(
+        "UPDATE shorts SET data=? WHERE id=?",
+        (saved.model_dump_json(), str(saved.project_id)),
+    )
+    return saved
+
+
+class ReviewRequest(RevisionRequest):
+    review: Review
+
+
+@router.put("/shorts/{short_id}/review")
+def review_short(
+    project_id: UUID, short_id: UUID, body: ReviewRequest, projects: Store
+) -> Short:
+    with Repository(projects, project_id).connect(write=True) as db:
+        short = _short(db, short_id)
+        project = projects.export_snapshot(short_id, body.revision)
+        changes = {}
+        if body.review == "approved":
+            dialogue = " ".join(
+                cue.text for cue in resolve_text(project.timeline)
+            ).strip()
+            title = short.title or (dialogue.split(". ")[0] if dialogue else short.name)
+            changes["title"] = re.sub(r"[<>]", "", title)[:100].strip() or "Highlight"
+            changes["description"] = (
+                short.description
+                or re.sub(r"[<>]", "", dialogue or f"A highlight from {short.name}.")[
+                    :500
+                ]
+            )
+        return _save_short(
+            db, short, revision=body.revision, review=body.review, **changes
+        )
+
+
+class ShortEdit(RevisionRequest):
+    start_us: Timestamp
+    end_us: Timestamp
+    corrections: dict[UUID, str] = Field(default_factory=dict, max_length=800)
+
+
+@router.put("/shorts/{short_id}/edit")
+def edit_short(
+    project_id: UUID, short_id: UUID, body: ShortEdit, projects: Store
+) -> Short:
+    def edit(project):
+        tracks = project.timeline.tracks
+        if not tracks or len(tracks[0].clips) != 1 or project.timeline.scenes:
+            raise InvalidEdit("Use Open timeline to trim a multi-scene short.")
+        clip = tracks[0].clips[0]
+        if (
+            body.end_us <= body.start_us
+            or body.start_us < clip.source_start_us
+            or body.end_us > clip.source_end_us
+        ):
+            raise InvalidEdit("Choose a positive range inside the current cut.")
+        timeline = apply_cut(
+            project,
+            TrimClip(
+                clip_id=clip.id,
+                source_start_us=body.start_us,
+                source_end_us=body.end_us,
+            ),
+        )
+        for cue_id, text in body.corrections.items():
+            timeline = edit_text(
+                project.model_copy(update={"timeline": timeline}),
+                cue_id,
+                {"text": text},
+            )
+        return timeline
+
+    with Repository(projects, project_id).connect(write=True) as db:
+        short = _short(db, short_id)
+        state = projects.edit_timeline(short_id, body.revision, edit)
+        return _save_short(
+            db,
+            short,
+            revision=state.revision,
+            start_us=body.start_us,
+            end_us=body.end_us,
+            thumbnail_us=None,
+            review="pending",
+        )
+
+
+class LayoutRequest(RevisionRequest):
+    layout: OutputLayout
+
+
+@router.put("/shorts/{short_id}/layouts/{format}")
+def save_layout(
+    project_id: UUID,
+    short_id: UUID,
+    format: Variant,
+    body: LayoutRequest,
+    projects: Store,
+) -> Short:
+    with Repository(projects, project_id).connect(write=True) as db:
+        short = _short(db, short_id)
+        projects.export_snapshot(short_id, body.revision)
+        return _save_short(
+            db,
+            short,
+            revision=body.revision,
+            layouts={**short.layouts, format: body.layout},
+            review="pending",
+        )
+
+
+class PreviewRequest(ExportRequest):
+    format: Variant = "vertical"
+
+
 @router.post("/shorts/{short_id}/preview", status_code=202)
 def preview_short(
     project_id: UUID,
     short_id: UUID,
-    body: ExportRequest,
+    body: PreviewRequest,
     projects: Store,
     exports: Jobs,
 ) -> ExportStatus:
     with Repository(projects, project_id).connect() as db:
-        if not db.execute(
-            "SELECT 1 FROM shorts WHERE id=?", (str(short_id),)
-        ).fetchone():
-            raise ExportNotFound("Generated short not found.")
+        short = _short(db, short_id)
     return exports.start(
-        projects, short_id, body.revision, mode=body.mode, preview=True
+        projects,
+        short_id,
+        body.revision,
+        mode=body.mode,
+        preview=True,
+        layout=output_layout(body.format, short.layouts.get(body.format)),
     )
 
 
@@ -561,3 +714,102 @@ def batch_download(
         media_type="image/jpeg" if thumbnail else "video/mp4",
         content_disposition_type="inline",
     )
+
+
+class Metadata(RevisionRequest):
+    title: Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^<>]+$")]
+    description: Annotated[str, Field(max_length=500, pattern=r"^[^<>]*$")]
+
+
+class Thumbnail(RevisionRequest):
+    thumbnail_us: Timestamp
+
+
+class PrivateUpload(Metadata):
+    confirm_private_upload: Literal[True]
+
+
+def _approved(db, projects, short_id, revision):
+    short = _short(db, short_id)
+    if short.review != "approved" or short.revision != revision:
+        raise InvalidEdit("Approve this revision before preparing a YouTube upload.")
+    return short, projects.export_snapshot(short_id, revision)
+
+
+@router.put("/shorts/{short_id}/metadata")
+def save_metadata(
+    project_id: UUID, short_id: UUID, body: Metadata, projects: Store
+) -> Short:
+    with Repository(projects, project_id).connect(write=True) as db:
+        short, _ = _approved(db, projects, short_id, body.revision)
+        if not body.title.strip():
+            raise InvalidEdit("Enter a title.")
+        return _save_short(
+            db, short, title=body.title.strip(), description=body.description.strip()
+        )
+
+
+@router.put("/shorts/{short_id}/thumbnail")
+def choose_thumbnail(
+    project_id: UUID, short_id: UUID, body: Thumbnail, projects: Store
+) -> Short:
+    with Repository(projects, project_id).connect(write=True) as db:
+        short, project = _approved(db, projects, short_id, body.revision)
+        plan = build_plan(project)
+        frame = int(body.thumbnail_us * plan.rate / 1_000_000)
+        if not plan.segments or frame >= plan.segments[-1].end_frame:
+            raise InvalidEdit("Choose a frame inside the short.")
+        return _save_short(db, short, thumbnail_us=int(frame * 1_000_000 / plan.rate))
+
+
+def _approved_video(projects, project_id, batch_id, short_id):
+    repo = Repository(projects, project_id)
+    batch = batches.get(projects, repo, batch_id)
+    item = next((item for item in batch.items if item.project_id == short_id), None)
+    if item is None:
+        raise ExportNotFound("This short is not in the batch.")
+    with repo.connect() as db:
+        short, _ = _approved(db, projects, short_id, item.revision)
+        if item.layout != short.layouts.get(item.format):
+            raise InvalidEdit("Framing changed. Export this format again.")
+    path, _ = batches.video(projects, repo, batch_id, short_id)
+    return short, path
+
+
+@router.get("/shorts/{short_id}/exports/{batch_id}/frame")
+def thumbnail_frame(
+    project_id: UUID, short_id: UUID, batch_id: UUID, projects: Store, exports: Jobs
+) -> Response:
+    short, path = _approved_video(projects, project_id, batch_id, short_id)
+    if short.thumbnail_us is None:
+        raise InvalidEdit("Choose a thumbnail frame first.")
+    try:
+        data = _video_thumbnail(
+            path, media_fingerprint(path), exports.ffmpeg, short.thumbnail_us, True
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise InvalidEdit("Unable to extract that frame.") from error
+    return Response(
+        data, media_type="image/jpeg", headers={"Cache-Control": "no-store"}
+    )
+
+
+@router.post("/shorts/{short_id}/exports/{batch_id}/youtube")
+def youtube_upload(
+    project_id: UUID,
+    short_id: UUID,
+    batch_id: UUID,
+    body: PrivateUpload,
+    request: Request,
+    projects: Store,
+) -> dict[str, str]:
+    if not editor_request(request):
+        raise HTTPException(403, "Confirm a private upload in the local editor.")
+    short, path = _approved_video(projects, project_id, batch_id, short_id)
+    if (body.revision, body.title, body.description) != (
+        short.revision,
+        short.title,
+        short.description,
+    ):
+        raise InvalidEdit("The draft changed. Check the metadata before uploading.")
+    return {"id": upload_private(path, short.title, short.description)}

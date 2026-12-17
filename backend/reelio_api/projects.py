@@ -129,7 +129,13 @@ import_slots = CapacityLimiter(2)
 
 
 @lru_cache(maxsize=64)
-def _video_thumbnail(media: Path, identity: tuple[int, ...], ffmpeg: str) -> bytes:
+def _video_thumbnail(
+    media: Path,
+    identity: tuple[int, ...],
+    ffmpeg: str,
+    at_us: int = 0,
+    output: bool = False,
+) -> bytes:
     del identity  # The complete observed source identity forms part of the key.
     command = [
         ffmpeg,
@@ -145,6 +151,8 @@ def _video_thumbnail(media: Path, identity: tuple[int, ...], ffmpeg: str) -> byt
         "mov,matroska,ogg",
         "-threads",
         "1",
+        "-ss",
+        str(at_us / 1_000_000),
         "-i",
         "fd:",
         "-map",
@@ -152,7 +160,9 @@ def _video_thumbnail(media: Path, identity: tuple[int, ...], ffmpeg: str) -> byt
         "-frames:v",
         "1",
         "-vf",
-        "scale=320:180:force_original_aspect_ratio=decrease",
+        "scale=1280:1280:force_original_aspect_ratio=decrease"
+        if output
+        else "scale=320:180:force_original_aspect_ratio=decrease",
         "-threads",
         "1",
         "-c:v",
@@ -174,7 +184,12 @@ def _video_thumbnail(media: Path, identity: tuple[int, ...], ffmpeg: str) -> byt
 
 
 @router.get("/{project_id}/assets/{asset_id}/thumbnail", response_class=Response)
-def video_thumbnail(project_id: UUID, asset_id: UUID, projects: Store) -> Response:
+def video_thumbnail(
+    project_id: UUID,
+    asset_id: UUID,
+    projects: Store,
+    at_us: Annotated[int, Query(ge=0, le=2**53 - 1)] = 0,
+) -> Response:
     asset = get_media_metadata(project_id, asset_id, projects)
     if asset.kind != "video":
         raise HTTPException(
@@ -183,7 +198,10 @@ def video_thumbnail(project_id: UUID, asset_id: UUID, projects: Store) -> Respon
     media = projects.media_path(project_id, asset_id)
     try:
         jpeg = _video_thumbnail(
-            media, media_fingerprint(media), os.environ.get("REELIO_FFMPEG", "ffmpeg")
+            media,
+            media_fingerprint(media),
+            os.environ.get("REELIO_FFMPEG", "ffmpeg"),
+            at_us,
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise HTTPException(

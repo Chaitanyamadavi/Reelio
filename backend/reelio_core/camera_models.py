@@ -6,7 +6,7 @@ from pydantic import Field, model_validator
 from .schema import Duration, SchemaV1, Timestamp
 
 Aspect = Literal["16:9", "9:16", "1:1", "4:5"]
-Framing = Literal["fit", "center", "face", "subject", "manual"]
+Framing = Literal["fit", "center", "face", "subject", "manual", "split"]
 Ease = Literal["linear", "ease_in", "ease_out", "ease_in_out"]
 Unit = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 Zoom = Annotated[float, Field(ge=1, le=3, allow_inf_nan=False)]
@@ -92,3 +92,10 @@ class CameraEffect(SchemaV1):
                 "Camera keyframes must be ordered, unique and within the effect."
             )
         return self
+
+
+class OutputLayout(SchemaV1):
+    framing: Literal["timeline", "fit", "fill", "split"] = "timeline"
+    x: Unit = 0.5
+    y: Unit = 0.5
+    caption_y: Annotated[int, Field(strict=True, ge=15, le=95)] | None = None

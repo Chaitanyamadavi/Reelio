@@ -599,7 +599,7 @@ def test_picture_sampling_detects_abrupt_change(clipping, tmp_path):
         None,
     )
     assert picture[2_000_000][:2] == (1.0, 1)
-    assert sum(cuts for _, cuts, _ in picture.values()) == 1
+    assert sum(sample[1] for sample in picture.values()) == 1
 
 
 def test_highlights_require_sustained_activity_across_the_source():
@@ -646,6 +646,8 @@ def test_highlights_require_sustained_activity_across_the_source():
         )
     best, other = picks()
     assert best.start_us < 232 * second and best.end_us > 247 * second
+    source.signals[232] = source.signals[232].model_copy(update={"cuts": 1})
+    assert picks()[0].start_us < 232 * second
     assert "Motion" in best.explanations[0] and "audio" in best.explanations[0]
     assert 12 * second < other.start_us < 30 * second < other.end_us < best.start_us
 
@@ -807,6 +809,43 @@ def test_highlights_fallback_reuse_and_transcript_change(
         assert (
             child["timeline"]["tracks"][0]["clips"][0]["source_start_us"]
             == candidate["start_us"]
+        )
+
+        # Simulate a generated project saved before layouts were introduced.
+        old = result["items"][0]["short"]
+        old.pop("layouts")
+        child_id = old["project_id"]
+        with Repository(store, project.id).connect(write=True) as db:
+            db.execute(
+                "UPDATE shorts SET data=? WHERE id=?", (json.dumps(old), child_id)
+            )
+        assert client.get(root + "/shorts").json()["items"][0]["layouts"] == {}
+        draft = root + "/shorts/" + child_id
+        revision = {"revision": old["revision"]}
+        assert client.put(
+            draft + "/layouts/horizontal",
+            json={**revision, "layout": {"framing": "fill", "x": 0.2}},
+        ).is_success
+        assert client.put(
+            draft + "/layouts/vertical",
+            json={**revision, "layout": {"framing": "fit", "caption_y": 65}},
+        ).is_success
+        layouts = client.get(root + "/shorts").json()["items"][0]["layouts"]
+        assert (
+            layouts["horizontal"]["x"] == 0.2 and layouts["vertical"]["caption_y"] == 65
+        )
+        assert client.get("/api/projects/" + child_id).json() == child
+        assert (
+            client.put(
+                draft + "/layouts/vertical", json={"revision": 999, "layout": {}}
+            ).status_code
+            == 409
+        )
+        assert (
+            client.put(
+                draft + "/layouts/vertical", json={**revision, "layout": {"x": 1.5}}
+            ).status_code
+            == 422
         )
 
 

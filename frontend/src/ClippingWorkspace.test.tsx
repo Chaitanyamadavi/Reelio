@@ -72,7 +72,7 @@ it.each([
   render(<ClippingWorkspace project={withMusic} library={<span>Media library</span>} openProject={open} />)
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4))
   fireEvent.click(await screen.findByText("Short-form templates"))
-  expect(document.querySelector(".short-form-examples video")).toBeNull()
+  expect(document.querySelector(".short-form-examples video")?.getAttribute("src")).toContain(style.id)
   fireEvent.click(screen.getByRole("button", {name: "Use " + style.name}))
   fireEvent.click(screen.getByRole("button", {name: "Start analysis"}))
   fireEvent.click(await screen.findByRole("button", {name: "Rank candidates"}))

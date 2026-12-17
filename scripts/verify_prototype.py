@@ -102,7 +102,7 @@ def verify(url, chrome, output, source):
         button("Intelligent clipping").click()
         page.get_by_text("Short-form templates", exact=True).click()
         expect(page.get_by_text("13 of 13 templates")).to_be_visible()
-        expect(page.locator(".short-form-examples video")).to_have_count(0)
+        expect(page.locator(".short-form-examples video")).to_have_count(13)
         page.get_by_label("Find a template").fill("recap")
         button("Use Recap Montage").click()
         expect(button("Use Recap Montage")).to_have_attribute("aria-pressed", "true")

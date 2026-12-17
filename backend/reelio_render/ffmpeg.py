@@ -68,6 +68,7 @@ class RenderPlan:
     behind_text: tuple[TextOccurrence, ...] = ()
     behind_motion: MotionManifest | None = None
     original_frame: bool = False
+    caption_resolution: Resolution | None = None
 
 
 def _round(value: Fraction) -> int:
@@ -122,9 +123,14 @@ def build_plan(
             update={"camera": (), "output_aspect_ratio": None}
         )
         project = project.model_copy(update={"timeline": timeline})
-    resolution = resolution or output_resolution(
-        project.settings.resolution, project.timeline.output_aspect_ratio
+    caption_resolution = (
+        resolution
+        if original_frame
+        else output_resolution(
+            project.settings.resolution, project.timeline.output_aspect_ratio
+        )
     )
+    resolution = resolution or caption_resolution
     if resolution != project.settings.resolution:
         project = project.model_copy(
             update={
@@ -261,6 +267,7 @@ def build_plan(
         behind_text,
         behind_motion,
         original_frame,
+        caption_resolution,
     )
 
 
@@ -786,7 +793,8 @@ def _picture_options(
             )
         if plan.behind_text:
             (work / "behind.ass").write_text(
-                build_ass(plan.behind_text, plan.resolution), encoding="utf-8"
+                build_ass(plan.behind_text, plan.caption_resolution or plan.resolution),
+                encoding="utf-8",
             )
             graph.append(f"[{source}]ass=behind.ass[behindtext]")
             source = "behindtext"
@@ -796,7 +804,8 @@ def _picture_options(
     source = overlay_motion(plan.motion, work, "motion", source)
     if plan.text:
         (work / "captions.ass").write_text(
-            build_ass(plan.text, plan.resolution), encoding="utf-8"
+            build_ass(plan.text, plan.caption_resolution or plan.resolution),
+            encoding="utf-8",
         )
         graph.append(f"[{source}]ass=captions.ass[captioned]")
         source = "captioned"
@@ -830,7 +839,8 @@ def render_mp4(
         inline_captions = _can_inline_captions(plan)
         if inline_captions:
             (work / "captions.ass").write_text(
-                build_ass(plan.text, plan.resolution), encoding="utf-8"
+                build_ass(plan.text, plan.caption_resolution or plan.resolution),
+                encoding="utf-8",
             )
             # Keep the caller's plan intact for retries. The final mux can
             # stream-copy the captioned picture and still mix audio normally.

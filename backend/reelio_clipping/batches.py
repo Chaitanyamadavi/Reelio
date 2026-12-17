@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 from collections import deque
@@ -12,7 +13,7 @@ from reelio_render.control import RenderControl, render_control
 from reelio_render.errors import RenderFailed
 from reelio_render.ffmpeg import _run
 
-from .models import Batch, BatchItem, BatchPage, BatchRequest
+from .models import Batch, BatchItem, BatchPage, BatchRequest, output_layout
 
 logger = logging.getLogger(__name__)
 
@@ -82,17 +83,15 @@ class BatchExports:
                     )
                 source = store.export_snapshot(item.project_id, item.revision)
                 default_thumbnail = BatchItem.model_fields["thumbnail"].default
+                draft = json.loads(linked[0])
                 created = BatchItem(
+                    layout=draft.get("layouts", {}).get(item.format),
                     project_id=item.project_id,
                     revision=item.revision,
                     name=item.name or source.name,
                     format=item.format,
                     thumbnail=item.thumbnail
-                    or bool(
-                        __import__("json")
-                        .loads(linked[0])["output"]
-                        .get("thumbnail", default_thumbnail)
-                    ),
+                    or bool(draft["output"].get("thumbnail", default_thumbnail)),
                 )
                 items.append(created)
             batch = Batch(
@@ -305,6 +304,7 @@ class BatchExports:
                                 item.revision,
                                 mode=initial.mode,
                                 original_frame=item.format == "original",
+                                layout=output_layout(item.format, item.layout),
                             )
                             self._update(
                                 repo,
