@@ -90,12 +90,13 @@ export default function GenerateShorts() {
   const [pool, setPool] = useState<Pool>()
   const [editing, setEditing] = useState(false)
   const [checked, setChecked] = useState<string[]>([])
+  const approved = drafts.filter(d => d.short.review === "approved").map(d => d.short.project_id)
   const exportPanel = useRef<HTMLFieldSetElement>(null)
   const selected = drafts[index]
   const short = selected?.short
   const id = short?.project_id
   const candidate = selected?.candidate
-  const duration = candidate ? (candidate.end_us - candidate.start_us) / 1e6 : 0
+  const duration = short?.duration_us ? short.duration_us / 1e6 : candidate ? (candidate.end_us - candidate.start_us) / 1e6 : 0
   const alternatives = pool?.alternatives.filter(c => !drafts.some((d,i) => i !== index && d.candidate.start_us < c.end_us && c.start_us < d.candidate.end_us)) ?? []
   const resolution = source?.asset?.resolution
   const [progress, setProgress] = useState<{stage: string; percent?: number}>()
@@ -197,7 +198,10 @@ export default function GenerateShorts() {
           const prefix = `Short ${i+1} · ${format}`
           report(prefix + " · Queuing export")
           const output = await exportShort(source!.project!, draft.short, format, `Reelio-${i+1}-${format}`, signal,
-            (stage, percent) => report(`${prefix} · ${stage}`, percent))
+            (stage, percent) => report(`${prefix} · ${stage}`, percent)).catch(error => {
+              signal.throwIfAborted()
+              throw new Error(`${prefix} export failed. ${describe(error)} Choose the same export again to resume. Completed files will be reused.`)
+            })
           setExports(current => ({...current,[key]:output}))
         }
       }
@@ -224,11 +228,12 @@ export default function GenerateShorts() {
       <fieldset className="shorts-mode">
         <legend className="sr-only">Highlight ranking</legend>
         <label><input type="radio" name="ranking" checked={mode === "auto"} onChange={() => setMode("auto")}/>Auto</label>
+        <label><input type="radio" name="ranking" checked={mode === "visual_first"} onChange={() => setMode("visual_first")}/>Visual-first</label>
         <label><input type="radio" name="ranking" checked={mode === "voice_reactions"} onChange={() => setMode("voice_reactions")}/>Voice reactions</label>
       </fieldset>
-      <div className="shorts-mode-hint">{mode === "auto" ? "Action, dialogue and voice reactions, especially when they coincide" : "Focus on changes in voice level and pitch"}</div>
-      <label className="short-count">Candidate limit <select value={target} onChange={e => setTarget(Number(e.target.value))}>
-        <option>10</option><option>15</option>
+      <div className="shorts-mode-hint">{mode === "auto" ? "Action, dialogue and voice reactions, especially when they coincide" : mode === "visual_first" ? "Prioritize reveals, reactions and action in anime or gameplay" : "Focus on changes in voice level and pitch"}</div>
+      <label className="short-count">Target Shorts <select value={target} onChange={e => setTarget(Number(e.target.value))}>
+        {Array.from({length:15}, (_, i) => <option key={i}>{i+1}</option>)}
       </select></label>
       <div className="short-treatment">
         <label>Vertical camera <select value={camera} onChange={e => setCamera(e.target.value)}>
@@ -256,13 +261,14 @@ export default function GenerateShorts() {
   return <section className="shorts-workspace" aria-label="Generate Shorts">
     <div className="shorts-heading">
       <div><h1>{drafts.length ? "Your Shorts" : "Generate Shorts"}</h1>
-        <p>{source.file?.name ?? source.asset?.filename} · {mode === "auto" ? "Auto" : "Voice reactions"}</p>
+        <p>{source.file?.name ?? source.asset?.filename} · {mode === "auto" ? "Auto" : mode === "visual_first" ? "Visual-first" : "Voice reactions"}</p>
         {drafts.length > 0 && <strong aria-live="polite">Short {index + 1} of {drafts.length}</strong>}
       </div>
       {!busy && <div className="shorts-actions">
         {source.asset && <Button variant="secondary" onClick={() => generate(source, mode === "auto" ? "voice_reactions" : "auto")}>
           {mode === "auto" ? "Find voice reactions" : "Run Auto"}
         </Button>}
+        {source.asset && mode !== "visual_first" && <Button variant="secondary" onClick={() => generate(source, "visual_first")}>Run Visual-first</Button>}
         {source.project && <Button variant="outline" asChild><a href={`#editor/${source.project}/manual`}>Open source project</a></Button>}
         <Button variant="secondary" onClick={() => { setSource(undefined); setError(""); setCancelled(false) }}>Choose another video</Button>
       </div>}
@@ -277,6 +283,11 @@ export default function GenerateShorts() {
     {error && <p role="alert">{error}</p>}
     {!busy && !exporting && !drafts.length && (error || cancelled) &&
       <Button onClick={() => generate(source)}>{cancelled ? "Resume generation" : "Retry generation"}</Button>}
+    {!!drafts.length && <div className="shorts-actions short-review">
+      <strong>{approved.length} approved</strong>
+      <Button size="sm" variant="outline" disabled={busy || !approved.length} onClick={() => setChecked(approved)}>Select approved</Button>
+      {!!checked.length && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setChecked([])}>Clear selection</Button>}
+    </div>}
     {!!checked.length && <div className="shorts-actions">
       <strong>{checked.length} selected</strong>
       {(["vertical","horizontal","both"] as const).map(format => <Button key={format} size="sm" disabled={busy}
@@ -292,12 +303,12 @@ export default function GenerateShorts() {
         <input type="checkbox" aria-label={`Select short ${i+1}`} disabled={busy || short.review === "rejected"} checked={checked.includes(short.project_id)}
           onChange={e => setChecked(e.target.checked ? [...checked, short.project_id] : checked.filter(key => key !== short.project_id))}/>
         <button aria-label={`Short ${i + 1}`} aria-pressed={index === i} disabled={saving} onClick={() => {select(i); setEditing(false)}}>
-          <img alt="" loading="lazy" src={`/api/projects/${source.project}/assets/${candidate.asset_id}/thumbnail?at_us=${Math.floor((candidate.start_us + candidate.end_us) / 2)}`}/>
-          <span>Short {i + 1}<small>{timestamp(candidate.start_us)} – {timestamp(candidate.end_us)}</small></span>
+          <img alt="" loading="lazy" src={`/api/projects/${source.project}/assets/${candidate.asset_id}/thumbnail?at_us=${candidate.moment_us ?? Math.floor((candidate.start_us + candidate.end_us) / 2)}`}/>
+          <span>Short {i + 1}<small>{timestamp(candidate.start_us)} – {timestamp(candidate.end_us)}</small>{candidate.lower_confidence && <small>Lower confidence</small>}</span>
         {short.review && short.review !== "pending" && <small>{short.review}</small>}
         </button></div>)}</nav>
       <article key={id}>
-          <div className="shorts-actions">
+          <div className="shorts-actions short-toolbar">
             <h2>Short {index + 1} · {+duration.toFixed(3)} s</h2>
             <Button variant="outline" size="sm" disabled={busy} onClick={() => setEditing(!editing)}>{editing ? "Close edit" : "Edit"}</Button>
             <Button size="sm" disabled={busy} onClick={() => update("review",{review:"approved"})}>{short.review === "approved" ? "Approved" : "Approve"}</Button>
@@ -313,7 +324,7 @@ export default function GenerateShorts() {
           <ShortPlayer key={short.revision} project={source.project!} short={short} duration={duration} save={save} thumbnail={thumbnail_us => update("thumbnail",{thumbnail_us})}
             disabled={busy} aspect={resolution ? resolution.width / resolution.height : 16 / 9}/>
           <p className="short-range">Source {timestamp(candidate.start_us)} – {timestamp(candidate.end_us)}</p>
-          <p>{candidate.explanations[0]}</p>
+          <p className="short-reason">{candidate.explanations[0]}</p>
           {candidate.explanations.length > 1 && <details className="short-evidence">
             <summary>More evidence</summary>
             <ul>{candidate.explanations.slice(1).map(reason => <li key={reason}>{reason}</li>)}</ul>

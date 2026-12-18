@@ -12,7 +12,7 @@ Use the npm CLI to run the compiled browser editor and backend from a single loo
 ```sh
 npm ci
 npm run pack:cli
-npm exec --ignore-scripts --package ./artifacts/cli-distribution/reelio-0.15.1.tgz -- reelio
+npm exec --ignore-scripts --package ./artifacts/cli-distribution/reelio-0.15.3.tgz -- reelio
 ```
 
 See the [installation guide](docs/install.md) for building or installing a local tarball, system requirements, optional engines, updates and MCP setup. The registry commands `npx reelio` and `npx --package @your-scope/reelio reelio` are proposed distribution forms. No package has been published. [Clean-install verification and benchmarks](docs/cli-verification.md)
@@ -78,13 +78,15 @@ A standalone static host for the built frontend would need to route
 
 Choose a file or drag it onto **Generate Shorts**. Reelio copies the video to its local project store, analyzes the full duration in one-minute chunks and shows thumbnails and source ranges. It renders the selected pair one at a time in Eco mode. Keep the page open while it works. To try again with saved analysis, use **Resume generation** after cancelling or **Use a video from a project** on the homepage. Importing a new file creates a new project.
 
-**Auto** looks for action, complete dialogue and strong changes in vocal delivery. It gives extra weight to motion near a vocal reaction. Reelio searches across the recording for 10 distinct moments by default or 15 with the higher candidate limit and skips overlapping cuts and nearby variations of the same event. If fewer qualify, it shows how many it found and why. Use the shared play control when both previews are ready.
+**Auto** looks for action, complete dialogue and strong changes in vocal delivery. It gives extra weight to motion near a vocal reaction. Choose a target of 1–15 distinct moments, with 10 as the default. Each generated Short needs at least 15 seconds of source footage. Nearby cuts may share some setup or aftermath when the payoffs differ. If fewer qualify, it shows how many it found and why. Use the shared play control when both previews are ready.
+
+For anime, gameplay and silent scenes, try **Visual-first**. It favors held reveals and localized action. Lower-confidence picks are labeled.
 
 For streams, choose **Voice reactions** to focus on changes in voice level and pitch. Reelio includes setup and follow-through around each reaction. It can pick a laugh or shout without captions. Use **Run Auto** or **Find voice reactions** on the results page to switch modes using the same analysis.
 
 Voice measurements compare nearby speech without identifying speakers. A speaker change or music with voice-like harmonics can fool the detector. Check the measured changes and preview before posting. If no vocal change qualifies, try Auto.
 
-Choose a thumbnail to compare the 360 × 640 and 640 × 360 previews. They share one playhead and one audible stream. Narrow screens show tabs. Choose **Fit**, **Fill**, **Split screen** or **Use camera** for each format, or drag the picture to override the crop. Vertical guides appear only in the preview. Caption placement is independent in each format.
+Choose a thumbnail to compare the 360 × 640 and 640 × 360 previews. They share one playhead and one audible stream. Narrow screens show tabs. The fullscreen button expands either view with the shared controls. Press Escape to return. Choose **Fit**, **Fill**, **Split screen** or **Use camera** for each format, or drag the picture to override the crop. Vertical guides appear only in the preview. Caption placement is independent in each format.
 
 **Edit** trims a continuous pick and corrects timed captions in a single history entry. For multi-scene templates, use **Open timeline**. After a timeline change in another tab, generate again from the existing project video to load the saved revision. Changing a layout or saving timeline edits clears approval.
 

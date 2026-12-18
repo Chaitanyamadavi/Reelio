@@ -137,6 +137,9 @@ class Signal(SchemaV1):
     activity: Unit = 0
     audio: Unit = 0
     visual: Unit = 0
+    reveal: Unit = 0
+    expression: Unit = 0
+    impact: Unit = 0
     signature: str = ""
     action_x: Unit | None = None
     action_y: Unit | None = None
@@ -189,6 +192,10 @@ class Recommendation(SchemaV1):
 
 
 class Candidate(SchemaV1):
+    # Only Generate Shorts records a payoff anchor. Manual candidates keep
+    # the editor's own duration policy and their existing project identity.
+    moment_us: Timestamp | None = Field(default=None, exclude_if=lambda v: v is None)
+    lower_confidence: bool = Field(default=False, exclude_if=lambda v: not v)
     id: UUID = Field(default_factory=uuid4)
     asset_id: UUID
     start_us: Timestamp
@@ -305,6 +312,8 @@ Review = Literal["pending", "approved", "rejected"]
 
 
 class Short(SchemaV1):
+    minimum_us: Timestamp = 0
+    duration_us: Duration | None = None
     thumbnail_us: Timestamp | None = None
     review: Review = "pending"
     start_us: Timestamp | None = None

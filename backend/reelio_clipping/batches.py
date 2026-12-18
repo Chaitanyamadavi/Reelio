@@ -11,9 +11,10 @@ from reelio_core.errors import EditConflict, ExportNotFound, InvalidEdit, Projec
 from reelio_core.resources import heavy_work
 from reelio_render.control import RenderControl, render_control
 from reelio_render.errors import RenderFailed
-from reelio_render.ffmpeg import _run
+from reelio_render.ffmpeg import _run, build_plan
 
 from .models import Batch, BatchItem, BatchPage, BatchRequest, output_layout
+from .production import check_footage
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,8 @@ class BatchExports:
                 source = store.export_snapshot(item.project_id, item.revision)
                 default_thumbnail = BatchItem.model_fields["thumbnail"].default
                 draft = json.loads(linked[0])
+                if draft.get("minimum_us"):
+                    check_footage(build_plan(source))
                 created = BatchItem(
                     layout=draft.get("layouts", {}).get(item.format),
                     project_id=item.project_id,

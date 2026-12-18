@@ -236,7 +236,9 @@ def test_local_motion_peaks_survive_a_louder_chapter_but_nearby_cuts_do_not():
         )
     settings = CandidateRequest(revision=0, limit=40)
     picks, pool, reason = rank_shorts(source, settings, uuid4(), "auto")
-    assert len(pool) == 2 and pool[0].end_us <= pool[1].start_us
+    # Both raw events survive, but their extended context overlaps too much.
+    assert len(pool) == 2 and all(c.end_us - c.start_us >= 15 * SECOND for c in pool)
+    assert pool[0].moment_us < pool[1].moment_us
     assert len(picks) == 1 and "repeat" in reason
     assert picks[0].start_us >= 55 * SECOND
     assert not rank_shorts(source, settings, uuid4(), "voice_reactions")[0]
@@ -315,3 +317,82 @@ def test_requested_fifteen_distinct_actions():
     )
     assert len(picks) == 15 and picks == pool[:15] and reason is None
     assert len({item.start_us // (20 * SECOND) for item in picks}) == 15
+
+
+@pytest.mark.parametrize("duration", [14_999_999, 15_000_000, 60_250_000])
+def test_short_visual_event_at_source_edges(duration):
+    asset = MediaAsset(filename="edge.mp4", kind="video", duration_us=duration)
+    source = Source(
+        asset,
+        signals=[
+            Signal(
+                start_us=t,
+                end_us=min(duration, t + SECOND),
+                reveal=1 if t == 0 or t == 60 * SECOND else 0,
+            )
+            for t in range(0, duration, SECOND)
+        ],
+        regions=[(0, duration)],
+    )
+    picks, _, reason = rank_shorts(
+        source, CandidateRequest(revision=0), uuid4(), "visual_first", 2
+    )
+    if duration < 15 * SECOND:
+        assert not picks and "15 seconds" in reason
+        return
+    assert len(picks) == (2 if duration > 60 * SECOND else 1)
+    assert picks[0].start_us == 0 and picks[-1].end_us == duration
+    assert all(p.end_us - p.start_us >= 15 * SECOND for p in picks)
+
+
+def test_nearby_reveals_share_only_context_and_ignore_a_recut():
+    source = recording()
+    for at in (12, 14, 25):
+        source.signals[at] = source.signals[at].model_copy(update={"reveal": 0.9})
+    picks, _, _ = rank_shorts(
+        source, CandidateRequest(revision=0), uuid4(), "visual_first", 2
+    )
+    assert {p.moment_us for p in picks} == {12 * SECOND, 25 * SECOND}
+    assert picks[0].end_us > picks[1].start_us
+
+
+def test_short_turn_beats_routine_dialogue_and_noisy_audio():
+    source = recording(
+        [
+            TimedText(
+                text="We went walking to the store today.",
+                start_us=SECOND,
+                end_us=6 * SECOND,
+            ),
+            TimedText(
+                text="The map was perfectly accurate.",
+                start_us=23 * SECOND,
+                end_us=26 * SECOND,
+            ),
+            TimedText(
+                text="But then we realized it was upside down.",
+                start_us=26 * SECOND,
+                end_us=30 * SECOND,
+            ),
+        ]
+    )
+    picks, _, _ = rank_shorts(source, CandidateRequest(revision=0), uuid4(), "auto", 2)
+    assert "But then" in picks[0].explanations[0]
+    assert picks[0].start_us <= 23 * SECOND and picks[0].end_us >= 30 * SECOND
+    assert picks[1].lower_confidence
+
+
+def test_held_reveal_keeps_following_action_without_a_long_still_opening():
+    source = recording()
+    for t in range(24, 31):
+        source.signals[t] = source.signals[t].model_copy(
+            update={
+                "reveal": float(t == 24),
+                "visual": 0.14 if t > 24 else 0,
+            }
+        )
+    picks, _, _ = rank_shorts(
+        source, CandidateRequest(revision=0), uuid4(), "visual_first", 1
+    )
+    assert 20 * SECOND <= picks[0].start_us <= 24 * SECOND
+    assert picks[0].end_us >= 31 * SECOND

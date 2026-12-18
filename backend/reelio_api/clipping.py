@@ -25,7 +25,7 @@ from reelio_clipping.candidates import (
     save_ranked,
     source_data,
 )
-from reelio_clipping.highlights import SHORTS_TARGET, rank_shorts
+from reelio_clipping.highlights import SHORTS_MINIMUM, SHORTS_TARGET, rank_shorts
 from reelio_clipping.models import (
     AnalysisRequest,
     AnalysisStatus,
@@ -51,7 +51,7 @@ from reelio_clipping.models import (
     Variant,
     output_layout,
 )
-from reelio_clipping.production import STYLES, produce
+from reelio_clipping.production import STYLES, check_footage, produce
 from reelio_clipping.repository import Repository
 from reelio_clipping.voice import VOICE_VERSION
 from reelio_clipping.youtube import upload_private
@@ -205,8 +205,8 @@ def analyze_highlights(
     project_id: UUID, body: HighlightSource, projects: Store
 ) -> AnalysisStatus:
     asset = _asset(projects, project_id, body.asset_id)
-    if asset.kind != "video" or (asset.duration_us or 0) < 3_000_000:
-        raise InvalidEdit("Choose one video at least three seconds long.")
+    if asset.kind != "video" or (asset.duration_us or 0) < SHORTS_MINIMUM:
+        raise InvalidEdit("Generate Shorts needs a video at least 15 seconds long.")
     repo = Repository(projects, project_id)
     transcript = _saved_transcript(projects, project_id, asset, repo)
     options = TranscriptionOptions()
@@ -251,7 +251,7 @@ def analyze_highlights(
 
 class HighlightRank(RevisionRequest):
     target: Annotated[int, Field(ge=1, le=15, strict=True)] = SHORTS_TARGET
-    mode: Literal["auto", "voice_reactions"] = "auto"
+    mode: Literal["auto", "voice_reactions", "visual_first"] = "auto"
 
 
 class HighlightPicks(Candidates):
@@ -282,7 +282,7 @@ def rank_highlights(
         items=pool.items[: len(picks)],
         reason=reason,
         target=body.target,
-        alternatives=pool.items[len(picks) :],
+        alternatives=pool.items[len(picks) : len(ranked)],
     )
 
 
@@ -594,6 +594,8 @@ def edit_short(
                 cue_id,
                 {"text": text},
             )
+        if short.minimum_us:
+            check_footage(build_plan(project.model_copy(update={"timeline": timeline})))
         return timeline
 
     with Repository(projects, project_id).connect(write=True) as db:
@@ -605,6 +607,7 @@ def edit_short(
             revision=state.revision,
             start_us=body.start_us,
             end_us=body.end_us,
+            duration_us=body.end_us - body.start_us,
             thumbnail_us=None,
             review="pending",
         )
@@ -648,6 +651,8 @@ def preview_short(
 ) -> ExportStatus:
     with Repository(projects, project_id).connect() as db:
         short = _short(db, short_id)
+    if short.minimum_us:
+        check_footage(build_plan(projects.export_snapshot(short_id, body.revision)))
     return exports.start(
         projects,
         short_id,

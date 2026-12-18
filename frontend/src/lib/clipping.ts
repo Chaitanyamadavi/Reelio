@@ -13,7 +13,7 @@ export type Recommendation = {
 
 export type Candidate = {
   id: string; asset_id: string; start_us: number; end_us: number
-  excerpt: string; score: number; components: Record<string, number>
+  lower_confidence?: boolean; moment_us?: number; excerpt: string; score: number; components: Record<string, number>
   explanations: string[]; selected: boolean; recommendation?: Recommendation | null
   origin: "heuristic" | "custom"
 }
@@ -31,7 +31,7 @@ export type StyleEntry = { id: string; style: Style }
 export type Variant = "vertical" | "horizontal"
 export type Layout = { framing: "timeline" | "fit" | "fill" | "split"; x: number; y: number; caption_y?: number | null }
 export type Short = {
-  thumbnail_us?:number | null; review?: "pending" | "approved" | "rejected"; start_us?: number | null; end_us?: number | null
+  duration_us?:number | null; minimum_us?: number; thumbnail_us?:number | null; review?: "pending" | "approved" | "rejected"; start_us?: number | null; end_us?: number | null
   layouts?: Partial<Record<Variant, Layout>>; project_id: string; name: string; revision: number; candidate_id: string; title?: string; description?: string }
 export type Batch = {
   id: string; items: {

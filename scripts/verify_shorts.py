@@ -250,7 +250,7 @@ def review_pair(page, shorts, duration):
     for (w, h, d, m), expected in zip(
         values, [(360, 640, False), (640, 360, True)], strict=True
     ):
-        assert (w, h, m) == expected and abs(d - duration) < 0.1, values
+        assert d >= 15 and (w, h, m) == expected and abs(d - duration) < 0.1, values
     slider = shorts.get_by_label("Seek short")
     slider.fill("1.2")
 
@@ -266,9 +266,28 @@ def review_pair(page, shorts, duration):
     )
     a, b = clocks()
     assert abs(a[0] - b[0]) < 0.09 and not a[1] and not b[1] and a[2] != b[2], (a, b)
+    shorts.get_by_role("button", name="Fullscreen horizontal").click()
+    expect(videos.first).not_to_be_visible()
+    expect(videos.last).to_be_visible()
+    assert all(not paused and t >= a[0] - 0.1 for t, paused, _ in clocks())
+    shorts.get_by_role("button", name="Exit fullscreen").click()
+    expect(videos.first).to_be_visible()
+    assert all(not paused for _, paused, _ in clocks())
     shorts.get_by_role("button", name="Pause", exact=True).click()
     before = clocks()
     assert all(paused for _, paused, _ in before)
+    player = shorts.locator(".short-player")
+    player.evaluate(
+        "el => Object.defineProperty(el,'requestFullscreen',{value:undefined,configurable:true})"
+    )
+    button = shorts.get_by_role("button", name="Fullscreen vertical")
+    button.click()
+    expect(videos.last).not_to_be_visible()
+    page.keyboard.press("Escape")
+    expect(button).to_be_focused()
+    expect(videos.last).to_be_visible()
+    assert all(paused and abs(t - before[0][0]) < 0.1 for t, paused, _ in clocks())
+    player.evaluate("el => delete el.requestFullscreen")
     page.set_viewport_size({"width": 390, "height": 844})
     shorts.get_by_role("tab", name="Horizontal").click()
     expect(videos.first).not_to_be_visible()
@@ -371,7 +390,7 @@ def verify_formats(page, card, item, output, markers=True, portrait=False):
         width, height, duration, played = plays(player.locator("video"))
         print("Played", path.name, width, height, duration, played, flush=True)
         player.close()
-        assert (width, height) == size
+        assert duration >= 15 and (width, height) == size
         assert abs(duration - (item["end_us"] - item["start_us"]) / 1e6) < 1 / 30
         if markers:
             fmt = job["format"]
@@ -460,7 +479,13 @@ def verify(args):
             json.dumps(ranked.value.json(), indent=2)
         )
         for i, (a, b) in enumerate(ranges):
-            assert all(b <= c or d <= a for c, d in ranges[:i])
+            assert b - a >= 15
+            for j, (c, d) in enumerate(ranges[:i]):
+                # Only setup/aftermath can overlap. Check independent payoffs.
+                if b > c and d > a:
+                    assert min(b, d) - max(a, c) <= 5
+                    assert not c <= items[i]["moment_us"] / 1e6 < d
+                    assert not a <= items[j]["moment_us"] / 1e6 < b
         if args.ten or args.few:
             expected = 10 if args.ten else 2
             assert len(ranges) == expected

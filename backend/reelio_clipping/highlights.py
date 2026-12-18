@@ -1,8 +1,10 @@
 """Rank local evidence across a full recording before limiting the saved pool."""
 
+import re
 from bisect import bisect_left, bisect_right
 from itertools import accumulate
 from statistics import median
+from uuid import uuid5
 
 from reelio_core.errors import InvalidEdit
 
@@ -12,6 +14,11 @@ from .voice import reactions
 
 SECOND = 1_000_000
 SHORTS_TARGET = 10
+SHORTS_MINIMUM = 15 * SECOND
+TURN = re.compile(
+    r"\b(but then|turns out|until|instead|secret|finally|actually|suddenly|plot twist|except|punchline|realized|never expected)\b",
+    re.I,
+)
 
 
 def _finished(item):
@@ -68,7 +75,11 @@ def _dialogue(source, settings, job):
                 continue
             end = min(next_start, finish + 450_000)
             if end - start < MIN_DURATION:
-                continue
+                if not _finished(last):
+                    continue
+                end = min(source.asset.duration_us, start + MIN_DURATION)
+                if end - start < MIN_DURATION or end > next_start:
+                    continue
             complete = _finished(last)
             if not complete and following and gap < 600_000:
                 continue
@@ -89,12 +100,20 @@ def _dialogue(source, settings, job):
             continue
         if len(words) < 5 or len(set(words)) < 4 or (not complete and len(words) < 9):
             continue
+        turn = TURN.search(item.excerpt)
+        strong = bool(hook or first.question or turn or "!" in item.excerpt)
+        if not strong and i and first.pause_before_us < 500_000:
+            continue
         if first.question:
             reason = "Opens with a question"
         elif hook:
             reason = f"Opens with “{hook.group()}”"
         else:
-            reason = "Starts at a timed dialogue cue"
+            reason = (
+                f"Builds to “{turn.group()}”"
+                if turn
+                else "Starts at a timed dialogue cue"
+            )
         reason += (
             " and ends at sentence punctuation."
             if complete
@@ -103,15 +122,23 @@ def _dialogue(source, settings, job):
         yield item.model_copy(
             update={
                 "score": _unit(
-                    0.75 * item.score
+                    (0.75 if strong else 0.32) * item.score
+                    + 0.10 * bool(turn)
                     + 0.14 * complete
                     + 0.08 * bool(hook or first.question)
                     + 0.02 * first.topic_boundary
                     + 0.01 * (i == 0 or first.pause_before_us >= 500_000)
                 ),
+                "lower_confidence": not strong,
+                "moment_us": last_moment(source, end),
                 "explanations": (reason, *item.explanations),
             }
         )
+
+
+def last_moment(source, end):
+    last = source.cues[bisect_left(source.starts, end) - 1].cue
+    return (last.start_us + last.end_us) // 2
 
 
 def _energy(signal):
@@ -157,7 +184,7 @@ def _action(source, settings, job, *, visual_only=False):
     signals = source.signals
     if not signals:
         return
-    energy = [_energy(s) for s in signals]
+    energy = [_motion(s) if visual_only else _energy(s) for s in signals]
     floor = median(energy)
     threshold = max(0.085, floor + 0.055)
     if visual_only:
@@ -187,23 +214,23 @@ def _action(source, settings, job, *, visual_only=False):
     for left, right in _runs(active):
         # Choose a sustained core inside a long run, then include setup and release.
         width = min(right - left, settings.duration_us // SECOND)
-        if width < 3:
+        if width < 2:
             continue
         anchor = max(
             range(left, right - width + 1), key=lambda i: sums[i + width] - sums[i]
         )
         stop = anchor + width
         support = sum(active[anchor:stop])
-        if support < max(3, width * 0.5):
+        if support < max(2, width * 0.5):
             continue
         core = signals[anchor:stop]
         moving = sum(s.visual >= 0.055 and not s.cuts for s in core)
         sounding = sum(s.activity >= 0.15 for s in core)
         # Without timed text, require sustained speech for audio-only passages.
         # A music bed, tone or an isolated sound effect cannot fill a slot.
-        if moving < 3:
+        if moving < 2:
             voiced_ms = sum(s.voice.voiced_ms for s in core if s.voice)
-            if visual_only or width < 4 or voiced_ms < 1500:
+            if visual_only or width < 4 or voiced_ms < 1500 or sounding < 2:
                 continue
         a, b = core[0].start_us, core[-1].end_us
         low, high = (
@@ -222,7 +249,7 @@ def _action(source, settings, job, *, visual_only=False):
             end = min(end, b + SECOND)
         # An audio-only run can start on the reply. Without text, include a
         # nearby voiced lead-in even if a short pause separated the phrases.
-        if not source.cues and moving < 3:
+        if not source.cues and moving < 2:
             before = signals[max(0, anchor - 5) : anchor]
             onset = next((s.start_us for s in before if s.voice), None)
             if onset is not None:
@@ -238,19 +265,14 @@ def _action(source, settings, job, *, visual_only=False):
         # Never split a known line of dialogue at the edges of an action window.
         i, j = bisect_right(source.maximum_end, start), bisect_left(source.starts, end)
         if i < j:
-            if moving < 3:
+            if moving < 2:
                 # Let the transcript decide where speech alone should start and end.
                 continue
             start = min(start, source.starts[i])
             end = max(end, source.maximum_end[j - 1])
         if not MIN_DURATION <= end - start <= 45 * SECOND:
             continue
-        try:
-            item = score(source, start, end, settings, "gaming", job)
-        except InvalidEdit as error:
-            if "too little" in str(error):
-                continue
-            raise
+        item = score(source, start, end, settings, "gaming", job, event=True)
         # Limit the influence of the single strongest sample and of cut counts.
         mean = (sum(energy[anchor:stop]) - max(energy[anchor:stop])) / (width - 1)
         sustained = min(1, support / 10)
@@ -268,7 +290,7 @@ def _action(source, settings, job, *, visual_only=False):
         )
         strength = 0.3 * item.score + 0.4 * mean + 0.25 * sustained + 0.15 * rise
         components = dict(item.components)
-        if moving >= 3:
+        if moving >= 2:
             motion = [_motion(s) for s in core]
             opening = _unit(sum(motion[:2]) * 2.5)
             action = _unit(sum(motion) / 1.2)
@@ -277,12 +299,15 @@ def _action(source, settings, job, *, visual_only=False):
             payoff = _unit(finish * 2 + max(0, finish - release) * 3)
             components.update(opening=opening, action=action, payoff=payoff)
             strength += 0.04 * opening + 0.12 * action + 0.06 * payoff
-        if strength < 0.20:
-            continue
+        weak = moving < 3 or (strength < 0.35 and not visual_only)
+        if moving < 2:
+            strength = min(0.33, strength)
+        if width == 2:
+            strength = min(0.32, strength)
         reason = []
         if moving:
             reason.append(f"motion in {moving} of {width} samples")
-        if moving < 3:
+        if moving < 2:
             reason.append(f"{voiced_ms / 1000:.1f} s of speech-like audio")
         elif sounding:
             reason.append(f"active audio in {sounding} of {width} samples")
@@ -291,13 +316,15 @@ def _action(source, settings, job, *, visual_only=False):
             update={
                 "score": _unit(strength),
                 "components": components,
+                "moment_us": (a + b) // 2,
+                "lower_confidence": weak,
                 "explanations": (
                     f"{detail} (one-second windows).",
                     *(
                         (
                             f"Opening {opening:.0%} · Visible action {action:.0%} · Payoff {payoff:.0%} (late motion and release)",
                         )
-                        if moving >= 3
+                        if moving >= 2
                         else ()
                     ),
                     *item.explanations,
@@ -333,7 +360,9 @@ def reaction_candidates(source, settings, content, job, *, auto=False):
     )
     for event in reactions(source):
         start, end = _reaction_bounds(source, event, pauses)
-        if not MIN_DURATION <= end - start <= 60 * SECOND:
+        if end - start < MIN_DURATION:
+            continue
+        if end - start > 60 * SECOND:
             continue
         item = score(
             source, start, end, settings, "gaming", job, voice_impact=event.impact
@@ -354,6 +383,7 @@ def reaction_candidates(source, settings, content, job, *, auto=False):
         yield item.model_copy(
             update={
                 "score": _unit(event.impact + bonus),
+                "moment_us": (event.start_us + event.end_us) // 2,
                 "explanations": (
                     evidence,
                     f"{(event.start_us - start) / SECOND:.1f} s before the vocal change "
@@ -368,11 +398,162 @@ def highlight_candidates(source: Source, settings, content, job):
     yield from _dialogue(source, settings, job)
     yield from _action(source, settings, job)
     yield from _action(source, settings, job, visual_only=True)
+    yield from _events(source, settings, job)
+
+
+def _events(source, settings, job):
+    signals = source.signals
+    for picture in (True, False):
+        values = [max(s.reveal, s.expression) if picture else s.impact for s in signals]
+        for left, right in _runs(v >= 0.26 for v in values):
+            if not picture and right - left > 4:
+                continue
+            # Split long action sequences at local peaks. A long bed of
+            # background sound without an isolated onset supplies no event.
+            for offset in range(left, right, 18):
+                index = max(
+                    range(offset, min(right, offset + 18)), key=values.__getitem__
+                )
+                signal = signals[index]
+                local = (
+                    values[max(0, index - 12) : index] + values[index + 1 : index + 13]
+                )
+                value = values[index]
+                if local and value < median(local) + 0.15:
+                    continue
+                if not picture and (signal.voice or sum(v > 0.2 for v in local) > 3):
+                    continue
+                at = signal.start_us
+                start = max(0, at - 4 * SECOND)
+                end = min(source.asset.duration_us, signal.end_us + 3 * SECOND)
+                if end - start < MIN_DURATION:
+                    continue
+                item = score(source, start, end, settings, "gaming", job, event=True)
+                components = dict(item.components)
+                if picture:
+                    opening = max(
+                        (s.reveal for s in signals[max(0, index - 3) : index + 1]),
+                        default=0,
+                    )
+                    components.update(
+                        opening=_unit(opening),
+                        action=_unit(signal.expression),
+                        payoff=_unit(value),
+                    )
+                    kind = (
+                        "Held reveal"
+                        if signal.reveal >= signal.expression
+                        else "Localized subject change"
+                    )
+                    strength = 0.34 + 0.37 * value + 0.09 * opening
+                else:
+                    kind = "Modulated broadband burst"
+                    strength = 0.27 + 0.30 * value
+                yield item.model_copy(
+                    update={
+                        "score": _unit(strength),
+                        "components": components,
+                        "moment_us": at,
+                        "lower_confidence": value < 0.45 or not picture,
+                        "explanations": (
+                            f"{kind} at {at / SECOND:.1f} s · {value:.0%} signal strength.",
+                            *item.explanations,
+                        ),
+                    }
+                )
+
+
+def _context(source, item, job, cuts):
+    """Extend around the event before comparing cuts. Never loop or pad."""
+    duration = source.asset.duration_us
+    a, b = item.start_us, item.end_us
+    missing = max(0, SHORTS_MINIMUM - (b - a))
+    # Leave a little trim room when there is real footage on both sides.
+    if missing:
+        length = min(duration, SHORTS_MINIMUM + SECOND)
+        low, high = max(0, b - length), min(a, duration - length)
+        center = min(high, max(low, (a + b - length) // 2))
+        start = center
+        if "payoff" in item.components:
+            # A held reveal can lead into a sequence of action. When its
+            # lead-in is still and has no dialogue, keep the reveal early.
+            pivot = bisect_left(source.signal_starts, item.moment_us)
+            before = source.signals[bisect_left(source.signal_starts, center) : pivot]
+            after = source.signals[pivot : pivot + 5]
+            if (
+                not any(_motion(s) >= 0.055 or s.voice for s in before)
+                and sum(_motion(s) >= 0.055 for s in after) >= 2
+                and bisect_right(source.maximum_end, center)
+                == bisect_left(source.starts, item.moment_us)
+            ):
+                center = high
+
+            def context_value(left):
+                i = bisect_left(source.signal_starts, left)
+                j = bisect_left(source.signal_starts, left + length)
+                return (
+                    sum(
+                        _motion(s)
+                        for s in source.signals[i:j]
+                        if a - 2 * SECOND <= s.start_us < b + 2 * SECOND
+                    )
+                    - 0.025 * abs(left - center) / SECOND
+                )
+
+            start = max(
+                [center, *range(low, high + 1, SECOND), high], key=context_value
+            )
+        end = start + length
+        for boundaries in (cuts, source.starts):
+            point = _nearest(
+                boundaries,
+                start,
+                max(0, start - 2 * SECOND),
+                min(a, end - SHORTS_MINIMUM),
+            )
+            if point is not None:
+                start = point
+        for boundaries in (cuts, source.ends):
+            point = _nearest(
+                boundaries,
+                end,
+                max(b, start + SHORTS_MINIMUM),
+                min(duration, end + 2 * SECOND),
+            )
+            if point is not None:
+                end = point
+    else:
+        start, end = a, b
+    # Extend to the edges of any overlapping transcript lines.
+    i, j = bisect_right(source.maximum_end, start), bisect_left(source.starts, end)
+    if i < j:
+        start = min(start, source.starts[i])
+        end = max(end, source.maximum_end[j - 1])
+    if start < 0 or end > duration or not SHORTS_MINIMUM <= end - start <= 60 * SECOND:
+        return None
+    return item.model_copy(
+        update={
+            "id": uuid5(job, f"{source.asset.id}/{start}/{end}"),
+            "start_us": start,
+            "end_us": end,
+            "excerpt": " ".join(c.cue.text for c in source.cues[i:j])[:480],
+            "moment_us": item.moment_us if item.moment_us is not None else (a + b) // 2,
+        }
+    )
 
 
 def _duplicate(item, words, old, previous):
     gap = max(item.start_us, old.start_us) - min(item.end_us, old.end_us)
-    if gap < 0:
+    if item.id == old.id:
+        return True
+    anchored = item.moment_us is not None and old.moment_us is not None
+    if gap < 0 and (
+        not anchored
+        or item.start_us <= old.moment_us < item.end_us
+        or old.start_us <= item.moment_us < old.end_us
+        or gap < -5 * SECOND
+        or abs(item.moment_us - old.moment_us) < 11 * SECOND
+    ):
         return True
     common = len(words & previous)
     size = min(len(words), len(previous))
@@ -383,6 +564,8 @@ def _duplicate(item, words, old, previous):
     denominator = len(words | previous) if both_reactions else size
     if size >= 4 and common >= 0.8 * denominator:
         return True
+    if anchored and abs(item.moment_us - old.moment_us) >= 11 * SECOND:
+        return False
     # Nearby shoulders of one event can survive a strict overlap test.
     # Allow consecutive, independently worded questions with their own answers.
     later = item if item.start_us > old.start_us else old
@@ -423,6 +606,8 @@ def distinct_picks(ranked, limit=SHORTS_TARGET, *, duration_us=None):
     represented = set()
     stronger = set()
     for item in ranked:
+        if item.lower_confidence:
+            continue
         if len(picks) == limit or len(represented) == 3 or item.score < 0.35:
             break
         # A weaker alternate cut must not displace a stronger joint event.
@@ -439,8 +624,10 @@ def distinct_picks(ranked, limit=SHORTS_TARGET, *, duration_us=None):
             kind = "dialogue"
         if kind not in represented and take(item):
             represented.add(kind)
-    for spread in (True, False):
+    for weak, spread in ((False, True), (False, False), (True, True), (True, False)):
         for item in ranked:
+            if item.lower_confidence != weak:
+                continue
             if len(picks) == limit:
                 break
             if spread and region(item) in covered:
@@ -462,7 +649,9 @@ def distinct_picks(ranked, limit=SHORTS_TARGET, *, duration_us=None):
                 break
         if len(picks) <= len(best):
             picks = best
-    return sorted(picks, key=lambda item: (-item.score, item.start_us))
+    return sorted(
+        picks, key=lambda item: (item.lower_confidence, -item.score, item.start_us)
+    )
 
 
 def _without_replays(source, ranked):
@@ -499,11 +688,36 @@ def rank_shorts(source, settings, job, mode, target=SHORTS_TARGET):
     generate = (
         reaction_candidates if mode == "voice_reactions" else highlight_candidates
     )
-    # Never truncate to the storage limit before considering late or less
-    # represented events. Both passes operate on the same cached samples.
-    ranked = sorted(
-        generate(source, settings, None, job),
-        key=lambda item: (-item.score, item.start_us, item.end_us),
+    if source.asset.duration_us < SHORTS_MINIMUM:
+        return [], [], "Generate Shorts needs at least 15 seconds of source footage."
+    cuts = [s.start_us for s in source.signals if s.cuts]
+    ranked = []
+    for item in generate(source, settings, None, job):
+        if mode == "visual_first":
+            c = item.components
+            if "payoff" in c:
+                # Deliberately independent of audio levels or soundtrack changes.
+                strength = 0.20 * c["opening"] + 0.24 * c["action"] + 0.48 * c["payoff"]
+                if item.lower_confidence:
+                    strength *= 0.65
+            else:
+                strength = 0.18 * item.score
+            item = item.model_copy(
+                update={
+                    "score": _unit(strength),
+                    "lower_confidence": item.lower_confidence or "payoff" not in c,
+                }
+            )
+        cut = _context(source, item, job, cuts)
+        if cut:
+            ranked.append(cut)
+    ranked.sort(
+        key=lambda item: (
+            item.lower_confidence,
+            -item.score,
+            item.start_us,
+            item.end_us,
+        )
     )
     ranked = list(_without_replays(source, ranked))
     picks = distinct_picks(ranked, limit=target, duration_us=source.asset.duration_us)
@@ -511,9 +725,11 @@ def rank_shorts(source, settings, job, mode, target=SHORTS_TARGET):
     reason = None
     if len(picks) < target:
         if mode == "voice_reactions":
-            reason = "No other distinct changes in vocal delivery had enough setup and follow-through."
+            reason = (
+                "No more distinct changes in vocal delivery supported a 15-second cut."
+            )
         else:
-            reason = "No other distinct moments had sustained action, a clear voice reaction or enough dialogue to stand alone."
+            reason = "No more distinct 15-second cuts had clear picture, audio or dialogue evidence."
         if len(ranked) > len(picks):
             reason += " Overlapping cuts and repeat moments were skipped."
     return picks, pool, reason

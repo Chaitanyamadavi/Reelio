@@ -145,6 +145,7 @@ def score(
     origin="heuristic",
     *,
     voice_impact: float = 0,
+    event: bool = False,
 ):
     duration = end - start
     seconds = duration / 1e6
@@ -171,6 +172,7 @@ def score(
     movement = sum(item.visual * weight(item) for item in signals)
     if (
         not cues
+        and not event
         and not voice_impact
         and activities < 0.07
         and loudness < 0.05

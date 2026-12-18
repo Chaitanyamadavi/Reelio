@@ -139,8 +139,8 @@ it("renders only the selected pair and prioritizes a new selection over queued w
     if (url.endsWith("/highlights")) return Response.json({items:ten, target:10, revision:1})
     if (url.endsWith("/shorts")) {
       const ids = JSON.parse(String(options.body)).candidate_ids
-      expect(ids).toEqual(ten.map(item => item.id))
-      return Response.json({items:ten.map(({id}) => ({
+      expect(ids.length).toBeLessThanOrEqual(3)
+      return Response.json({items:ten.filter(c=>ids.includes(c.id)).map(({id}) => ({
         candidate_id:id, short:{project_id:"draft" + id, revision:1},
       }))})
     }
@@ -194,4 +194,73 @@ it("cancels a running variant, then retries it without rebuilding the other prev
   fireEvent.click(screen.getByRole("button",{name:"Retry preview"}))
   await screen.findByLabelText("vertical preview")
   expect(formats).toEqual(["vertical","horizontal","vertical"])
+})
+
+it("keeps distinct timelines on a draft failure and retries just the failed preview", async () => {
+  const built: string[][] = []
+  let attempts = 0
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+    if (url === "/api/projects") return Response.json({id:"source"})
+    if (url.endsWith("/highlights/analysis")) return Response.json(analysis)
+    if (url.endsWith("/highlights")) {
+      expect(JSON.parse(String(options.body))).toMatchObject({mode:"visual_first",target:2})
+      return Response.json({items, target:2, revision:1, alternatives:[
+        {...items[0],id:"3", start_us:180_000_000, end_us:196_000_000, lower_confidence:true},
+      ]})
+    }
+    if (url.endsWith("/shorts")) {
+      const ids: string[] = JSON.parse(String(options.body)).candidate_ids
+      built.push(ids)
+      return Response.json({items:ids.map(id => id==="2"
+        ? {candidate_id:id,error:"Template failed"}
+        : {candidate_id:id,short:{project_id:"draft"+id,revision:1}})})
+    }
+    if (url.endsWith("/preview")) {
+      attempts++
+      return Response.json(attempts===1 ? {id:"a",status:"failed",error:"Encoder stopped"} : {id:"b",status:"succeeded"})
+    }
+    throw new Error(url)
+  }))
+  render(<GenerateShorts/>)
+  fireEvent.click(screen.getByRole("radio",{name:"Visual-first"}))
+  fireEvent.change(screen.getByLabelText("Target Shorts"),{target:{value:"2"}})
+  fireEvent.change(screen.getByLabelText("Local video"),{target:{files:[file]}})
+  await screen.findByText("Short 1 of 2")
+  expect(screen.getByRole("alert").textContent).toContain("2 of 2 drafts ready")
+  expect(screen.getByText("Lower confidence")).toBeTruthy()
+  await screen.findByText(/Preview failed.*Encoder stopped/)
+  fireEvent.click(screen.getByRole("button",{name:"Retry preview"}))
+  await screen.findByLabelText("vertical preview")
+  expect(attempts).toBe(3)
+  expect(built).toEqual([["1","2"],["3"]])
+})
+
+it("selects only approved drafts and checks the exact trim limit before saving", async () => {
+  const cuts = items.map(c => ({...c, end_us:c.start_us + 16_000_000}))
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/projects") return Response.json({id:"source"})
+    if (url.endsWith("/highlights/analysis")) return Response.json(analysis)
+    if (url.endsWith("/highlights")) return Response.json({items:cuts, target:10, revision:1})
+    if (url.endsWith("/shorts")) return Response.json({items:cuts.map(c => ({
+      candidate_id:c.id, short:{project_id:"draft"+c.id, revision:1, minimum_us:15_000_000,
+        review:c.id==="1" ? "approved" : "pending"},
+    }))})
+    if (url.endsWith("/preview")) return Response.json({id:"preview",status:"succeeded"})
+    if (url.endsWith("/timeline/state")) return Response.json({revision:1,timeline:{
+      tracks:[{clips:[{source_start_us:60_000_000,source_end_us:76_000_000}]}],
+    }})
+    throw new Error(url)
+  }))
+  render(<GenerateShorts/>)
+  fireEvent.change(screen.getByLabelText("Local video"), {target:{files:[file]}})
+  fireEvent.click(await screen.findByRole("button",{name:"Select approved"}))
+  expect((screen.getByLabelText("Select short 1") as HTMLInputElement).checked).toBe(true)
+  expect((screen.getByLabelText("Select short 2") as HTMLInputElement).checked).toBe(false)
+  fireEvent.click(screen.getByRole("button",{name:"Edit"}))
+  const end = await screen.findByLabelText("End (s)")
+  const save = screen.getByRole("button",{name:"Save edits"}) as HTMLButtonElement
+  fireEvent.change(end,{target:{value:"74.999999"}})
+  expect(save.disabled).toBe(true)
+  fireEvent.change(end,{target:{value:"75"}})
+  expect(save.disabled).toBe(false)
 })
