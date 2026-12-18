@@ -11,7 +11,7 @@ Use Node 22.13+ within 22.x, 24.x or 26+, npm, Python 3.12, uv, Chrome or Chromi
 ```sh
 npm ci
 npm run pack:cli
-npm exec --ignore-scripts --package ./artifacts/cli-distribution/reelio-0.15.1.tgz -- reelio
+npm exec --ignore-scripts --package ./artifacts/cli-distribution/reelio-0.15.3.tgz -- reelio
 ```
 
 Review the initial dependency prompt. The launcher opens the browser on loopback. If an earlier version is running, stop it before switching runtimes. For source development, run `npm ci`, `uv sync --project backend --locked` and `npm run dev`, then open [the local editor](http://127.0.0.1:5173). The source and packaged runtimes have separate project directories by default.

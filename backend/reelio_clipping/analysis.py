@@ -329,7 +329,7 @@ def extract(ffmpeg, path, start, length, args, target):
         )
 
 
-PICTURE_VERSION = 2
+PICTURE_VERSION = 3
 
 
 def _speaker(frames, cascade, voiced):
@@ -350,25 +350,71 @@ def _speaker(frames, cascade, voiced):
     return ((x + w / 2) / width, (y + h / 2) / height)
 
 
+def _detail(before, frames, after):
+    """Measure lasting changes and local movement, discount global light and pan."""
+    import numpy as np
+
+    # Inspect quarter frames only in bins with a visible change. Comparing
+    # shoulders avoids rewarding a single white flash or a camera bounce.
+    a, b = before.astype(float), after.astype(float)
+    delta = b - a
+    residual = np.abs(delta - np.median(delta))
+    changed = residual > 24
+    fraction = float(changed.mean())
+    if fraction < 0.018:
+        return 0.0, 0.0, 0.18
+    # Test small camera translations on a sparse grid.
+    if a.std() > 10:
+        reference = b[3:-3:3, 3:-3:3]
+        error = np.abs(reference - a[3:-3:3, 3:-3:3]).mean()
+        for dx, dy in (
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (2, 0),
+            (-2, 0),
+            (0, 2),
+            (0, -2),
+            (1, 1),
+            (-1, -1),
+            (1, -1),
+            (-1, 1),
+        ):
+            shifted = a[3 + dy : dy - 3 : 3, 3 + dx : dx - 3 : 3]
+            if np.abs(reference - shifted).mean() < error * 0.48:
+                return 0.0, 0.0, 0.12
+    # A textured new composition that holds, including a stylized hard cut.
+    contrast = min(1.0, float(b.std()) / 40)
+    settled = np.abs(frames[-1].astype(float) - b).mean()
+    reveal = min(1.0, fraction * 6) * contrast * max(0.0, 1 - settled / 12)
+    h, w = changed.shape
+    central = changed[h // 5 : 4 * h // 5, w // 4 : 3 * w // 4].mean()
+    # Local changes near the subject are useful even on a held background.
+    expression = min(1.0, max(0.0, float(central - fraction)) * 4) * contrast
+    return reveal, expression, 1.0
+
+
 def _picture(ffmpeg, asset, path, work, start, end, mode, detector, voice=None):
     if asset.kind != "video":
         return {}
     width, height = {"eco": (96, 54), "balanced": (144, 80), "performance": (192, 108)}[
         mode
     ]
-    size = width * height
     sampled = work / "frames.gray"
+    lead = min(start, BIN_US)
+    tail = min(asset.duration_us - end, BIN_US)
     extract(
         ffmpeg,
         path,
-        start,
-        end - start,
+        start - lead,
+        end - start + lead + tail,
         [
             "-map",
             "0:V:0",
             "-an",
             "-vf",
-            f"fps=4,scale={width}:{height}:flags=area,format=gray",
+            f"fps=4:round=up,scale={width}:{height}:flags=area,format=gray",
             "-pix_fmt",
             "gray",
             "-f",
@@ -384,18 +430,32 @@ def _picture(ffmpeg, asset, path, work, start, end, mode, detector, voice=None):
     # with quarter-second motion and an 8x8 difference hash for replay detection.
     previous = None
     picture = {}
-    with sampled.open("rb") as stream:
+    if sampled.stat().st_size:
+        samples = np.memmap(sampled, dtype=np.uint8, mode="r").reshape(
+            -1, height, width
+        )
+        if lead:
+            previous = samples[min(2, len(samples) - 1)]
         for offset in range(start, end, BIN_US):
-            raw = stream.read(4 * size)
-            if len(raw) < size:
+            index = (offset - start + lead) * 4 // BIN_US
+            frames = samples[index : index + 4]
+            if not len(frames):
                 break
-            frames = np.frombuffer(raw, dtype=np.uint8).reshape(-1, height, width)
             gray = frames[len(frames) // 2]
             difference = (
                 float(np.abs(gray.astype(np.int16) - previous).mean() / 255)
                 if previous is not None
                 else 0
             )
+            before = samples[max(index - 1, 0)]
+            after = samples[min(index + 4, len(samples) - 1)]
+            reveal = expression = 0.0
+            stability = 1.0
+            if (
+                difference > 0.008
+                or np.abs(frames[-1].astype(np.int16) - before).mean() > 2
+            ):
+                reveal, expression, stability = _detail(before, frames, after)
             previous = gray
             motion = min(1.0, difference * 3)
             cuts = int(difference > 0.22)
@@ -434,7 +494,16 @@ def _picture(ffmpeg, asset, path, work, start, end, mode, detector, voice=None):
                 if detector
                 else None
             )
-            picture[offset] = motion, cuts, face, signature, action_x, action_y
+            picture[offset] = (
+                motion if cuts else motion * stability,
+                cuts,
+                face,
+                signature,
+                action_x,
+                action_y,
+                reveal,
+                expression,
+            )
     return picture
 
 
@@ -445,6 +514,7 @@ def _count(values, left, right):
 def _signals(ffmpeg, asset, path, work, start, end, mode, detector):
     audio = None
     voice = {}
+    impacts = {}
     if asset.has_audio:
         pcm = work / "summary.pcm"
         extract(
@@ -469,14 +539,14 @@ def _signals(ffmpeg, asset, path, work, start, end, mode, detector):
         )
         if pcm.stat().st_size:
             audio = analyze_pcm(pcm)
-            voice = voice_samples(pcm)
+            voice = voice_samples(pcm, impacts)
     picture = _picture(ffmpeg, asset, path, work, start, end, mode, detector, voice)
     items = []
     for position in range(start, end, BIN_US):
         stop = min(end, position + BIN_US)
         left, right = position - start, stop - start
-        motion, cuts, face, signature, action_x, action_y = picture.get(
-            position, (0, 0, None, "", None, None)
+        motion, cuts, face, signature, action_x, action_y, reveal, expression = (
+            picture.get(position, (0, 0, None, "", None, None, 0, 0))
         )
         properties = {}
         if audio:
@@ -500,6 +570,9 @@ def _signals(ffmpeg, asset, path, work, start, end, mode, detector):
                 start_us=position,
                 end_us=stop,
                 visual=motion,
+                reveal=reveal,
+                expression=expression,
+                impact=impacts.get(left, 0),
                 signature=signature,
                 action_x=action_x,
                 action_y=action_y,

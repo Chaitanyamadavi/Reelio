@@ -10,12 +10,14 @@ from reelio_render.analysis import RATE
 
 from .models import VoiceSample
 
-VOICE_VERSION = 1
+VOICE_VERSION = 2
 FRAME_MS = 40
 FRAME = RATE * FRAME_MS // 1000
 
 
-def voice_samples(path: Path) -> dict[int, VoiceSample]:
+def voice_samples(
+    path: Path, impacts: dict[int, float] | None = None
+) -> dict[int, VoiceSample]:
     import numpy as np
 
     pcm = np.fromfile(path, dtype="<i2")
@@ -57,6 +59,20 @@ def voice_samples(path: Path) -> dict[int, VoiceSample]:
         maxima = (local > bands[:, :-2]) & (local > bands[:, 2:])
         prominent = maxima & (local > 0.012 * local.max(axis=1, keepdims=True))
         voiced = strong.any(axis=1) & (prominent.sum(axis=1) >= 3)
+        # Unpitched breath, laughter bursts and impacts can be missed by the
+        # pitch tracker. Require a sustained, modulated broadband envelope.
+        if impacts is not None and len(levels) >= 6 and voiced.mean() < 0.35:
+            floor, peak = np.percentile(levels, [10, 90])
+            broad = (prominent.sum(axis=1) >= 5).mean()
+            if (
+                peak > -30
+                and peak - floor >= 8
+                and broad > 0.4
+                and (levels > peak - 10).sum() >= 5
+            ):
+                impacts[offset * 1_000_000 // RATE] = round(
+                    float(min(1, (peak - floor) / 20) * broad), 3
+                )
         count = int(voiced.sum())
         if count < 3:
             continue

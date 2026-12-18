@@ -33,6 +33,7 @@ export default function ShortMetadata({project, short, save, disabled, outputs, 
 
   return <section className="short-metadata">
     <strong>Prepare for YouTube</strong>
+    <small>Saved on this computer. Private upload requires a separate confirmation.</small>
     <form className="short-edit" onSubmit={async e => {
       e.preventDefault()
       if (await save({title,description})) {
@@ -53,7 +54,7 @@ export default function ShortMetadata({project, short, save, disabled, outputs, 
         {short.thumbnail_us != null && <a href={frame} download={`thumbnail-${format}.jpg`}>
           <img src={frame} alt={`Download ${format} thumbnail`} width={96}/>
         </a>}
-        <Button size="sm" variant="outline" disabled={disabled || dirty} onClick={()=>upload(batch, format)}>Upload {format} privately</Button>
+        <Button size="sm" variant="outline" disabled={disabled || dirty || !title.trim()} onClick={()=>upload(batch, format)}>Upload {format} privately</Button>
       </div>
     })}
     {message && <p role="status">{message}</p>}

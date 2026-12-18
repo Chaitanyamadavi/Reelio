@@ -811,6 +811,17 @@ def test_highlights_fallback_reuse_and_transcript_change(
             == candidate["start_us"]
         )
 
+        created = result["items"][0]["short"]
+        assert created["duration_us"] >= 15_000_000
+        too_short = client.put(
+            root + "/shorts/" + created["project_id"] + "/edit",
+            json={
+                "revision": created["revision"],
+                "start_us": created["start_us"],
+                "end_us": created["start_us"] + 14_999_999,
+            },
+        )
+        assert too_short.status_code == 422 and "15 seconds" in too_short.text
         # Simulate a generated project saved before layouts were introduced.
         old = result["items"][0]["short"]
         old.pop("layouts")
@@ -859,3 +870,197 @@ def test_automatic_speech_suppresses_isolated_guesses_but_keeps_short_replies():
         TimedText(text="Yes.", start_us=11_300_000, end_us=11_900_000),
     )
     assert tuple(supported_speech(cues)) == cues[1:]
+
+
+def test_five_minute_highlights(tmp_path, ffprobe):
+    """Five held reveals, three timed hooks, a shout and a percussive decay."""
+    import numpy as np
+
+    from reelio_clipping.analysis import store_input
+    from reelio_clipping.candidates import save_ranked, source_data
+    from reelio_clipping.highlights import rank_shorts
+    from reelio_clipping.models import TranscriptInput
+    from reelio_core.models import TimedText
+    from reelio_render.ffmpeg import build_plan
+
+    second = 1_000_000
+    rate = 8000
+    t = np.arange(rate) / rate
+    pcm = np.zeros((300, rate))
+    # Vary the harmonic envelope. Two quiet reference lines and a raised voice.
+    for at, pitch, gain in ((140, 150, 0.04), (144, 150, 0.04), (150, 230, 0.32)):
+        phase = 2 * np.pi * (pitch * t + 0.6 * np.sin(6 * np.pi * t))
+        pcm[at] = gain * (
+            np.sin(phase)
+            + (0.55 + 0.42 * np.sin(10 * np.pi * t)) * np.sin(phase * 2)
+            + 0.48 * np.sin(phase * 4)
+            + 0.28 * np.sin(phase * 7)
+        )
+    pcm[240] = np.random.default_rng(4).uniform(-1, 1, rate) * np.exp(-4 * t)
+    pcm[264:276] = 0.95 * np.sin(2 * np.pi * 330 * t)
+    audio = tmp_path / "events.pcm"
+    (pcm * 30000).astype("<i2").tofile(audio)
+    reveals = (1, 60, 120, 180, 298)
+    boxes = ",".join(
+        f"drawbox=x={10 + i * 13}:y=15:w=65:h=54:c=white:t=fill:enable='between(t,{at},{at + 4})'"
+        for i, at in enumerate(reveals)
+    )
+    path = tmp_path / "mixed.mkv"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=black:s=160x90:r=8:d=300,{boxes}",
+            "-f",
+            "s16le",
+            "-ar",
+            str(rate),
+            "-i",
+            audio,
+            "-c:v",
+            "libx264",
+            "-threads",
+            "1",
+            "-preset",
+            "ultrafast",
+            "-c:a",
+            "pcm_s16le",
+            path,
+        ],
+        check=True,
+    )
+    store = ProjectStore(tmp_path / "projects", ffprobe)
+    project = store.create("Five minutes", ProjectSettings())
+    (asset,) = store.import_generated(project.id, [path], lambda: None)
+    hooks = {
+        30: ("Why did the door open?", "The cat finally found the switch."),
+        90: ("What happened to our ticket?", "It turns out the driver had it."),
+        210: ("How do you land on Mars?", "You need a rocket and a parachute."),
+    }
+    cues = tuple(
+        TimedText(
+            text=text, start_us=(at - 4 + i * 4) * second, end_us=(at + i * 4) * second
+        )
+        for at, pair in hooks.items()
+        for i, text in enumerate(pair)
+    )
+    store_input(
+        Repository(store, project.id),
+        asset,
+        TranscriptInput(asset_id=asset.id, cues=cues),
+    )
+    jobs = AnalysisJobs("ffmpeg", tmp_path)
+    repo, job = analyze(store, project, asset, jobs)
+    jobs.shutdown()
+    source = source_data(repo, job.id, asset)
+    request = CandidateRequest(revision=0, limit=40)
+    picks, pool, reason = rank_shorts(source, request, job.id, "auto", 10)
+    assert len(picks) == 10 and reason is None, [
+        (c.moment_us, c.explanations[0]) for c in picks
+    ]
+    for at in (*reveals, *hooks, 150, 240):
+        (match,) = [c for c in picks if c.start_us <= at * second < c.end_us]
+        if at in hooks:
+            assert hooks[at][1] in match.excerpt
+        if at == 150:
+            assert match.components["voice_impact"] > 0.5
+    assert all(c.end_us - c.start_us >= 15 * second for c in pool)
+    assert picks[0].start_us >= 0 and max(c.end_us for c in picks) == asset.duration_us
+    with repo.connect() as db:
+        revision = repo.check_revision(job.id, 0, db)
+
+    saved = save_ranked(repo, job.id, request, revision, pool)
+    drafts = produce(
+        store,
+        repo,
+        job.id,
+        Produce(
+            revision=saved.revision,
+            candidate_ids=tuple(c.id for c in picks),
+            style=Style(name="Test", cut="pauses"),
+            output=Output(width=180),
+        ),
+    )
+    assert len(drafts.items) == 10
+    assert len({d.short.project_id for d in drafts.items if d.short}) == 10
+    for item in drafts.items:
+        draft = item.short
+        assert draft.duration_us >= 15 * second
+        plan = build_plan(store.export_snapshot(draft.project_id, draft.revision))
+        assert sum(s.frames for s in plan.segments if s.asset) >= 15 * plan.rate
+
+    def top_visual(recording):
+        visual, _, _ = rank_shorts(recording, request, job.id, "visual_first")
+        assert not any(c.start_us <= 270 * second < c.end_us for c in visual)
+        return visual[0]
+
+    best = top_visual(source)
+    assert any(best.start_us <= at * second < best.end_us for at in reveals)
+    # Mix a loud unrelated soundtrack without re-encoding the picture.
+    noisy = tmp_path / "soundtrack.mkv"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            store.media_path(project.id, asset.id),
+            "-af",
+            "aeval=0.15*val(0)+0.8*sin(2*PI*440*t)",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "pcm_s16le",
+            noisy,
+        ],
+        check=True,
+    )
+    (variant,) = store.import_generated(project.id, [noisy], lambda: None)
+    jobs = AnalysisJobs("ffmpeg", tmp_path)
+    _, noisy_job = analyze(store, project, variant, jobs, speech="none")
+    jobs.shutdown()
+    alternate = top_visual(source_data(repo, noisy_job.id, variant))
+    assert alternate.moment_us == best.moment_us
+
+    # Exercise the real encoder on the late reveal. Count decoded video frames,
+    # since the container can run longer than the picture when it has audio.
+    last = max((item.short for item in drafts.items), key=lambda d: d.end_us or 0)
+    assert last.end_us == asset.duration_us
+    renders = ExportJobs()
+    try:
+        for preview in (True, False):
+            submitted = renders.start(
+                store, last.project_id, last.revision, preview=preview
+            )
+
+            def finished():
+                state = renders.get(last.project_id, submitted.id)
+                return state if state.status not in {"queued", "running"} else None
+
+            state = wait(finished, timeout=60)
+            assert state.status == "succeeded", state.error
+            video = renders.output(store, last.project_id, state.id)
+            frames = int(
+                subprocess.check_output(
+                    [
+                        ffprobe,
+                        "-v",
+                        "error",
+                        "-count_frames",
+                        "-select_streams",
+                        "v:0",
+                        "-show_entries",
+                        "stream=nb_read_frames",
+                        "-of",
+                        "csv=p=0",
+                        video,
+                    ]
+                )
+            )
+            assert frames >= 450 and frames == round(last.duration_us * 30 / second)
+    finally:
+        renders.shutdown()

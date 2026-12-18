@@ -7,7 +7,7 @@ import {
   type ExportStatus, type MediaAsset,
 } from "@/lib/projects"
 
-export type RankingMode = "auto" | "voice_reactions"
+export type RankingMode = "auto" | "voice_reactions" | "visual_first"
 export type Source = { project?: string; file?: File; asset?: MediaAsset }
 export type Draft = { candidate: Candidate; short: Short }
 export type Treatment = {template?:StyleEntry; camera?:string}
@@ -97,6 +97,9 @@ export async function generateShorts(
   }
   if (!project || !asset || asset.kind !== "video") throw new Error("Choose a local video file.")
   signal.throwIfAborted()
+  if (asset.duration_us != null && asset.duration_us < 15_000_000) {
+    throw new Error(`0 of ${target} drafts. Generate Shorts needs at least 15 seconds of video.`)
+  }
   progress("Checking saved analysis")
   const faces = (treatment.camera || treatment.template?.style.camera) === "face"
   const job = await clippingSend<Analysis>(project, "/highlights/analysis", {asset_id:asset.id, faces})
@@ -111,19 +114,44 @@ export async function generateShorts(
   const ranked = await clippingSend<Highlights>(project, path + "/highlights",
     { revision: analysis.candidate_revision, mode, target }, "POST", signal)
   if (!ranked.items.length && mode === "voice_reactions") {
-    throw new Error("0 Shorts found. No clear changes in vocal delivery found. Try Auto to include dialogue and picture highlights.")
+    throw new Error(`0 of ${target} drafts. No clear changes in vocal delivery supported a 15-second cut. Try Auto.`)
   }
-  if (!ranked.items.length) throw new Error("0 Shorts found. No sustained activity or clear dialogue found. Try another video or select a range in the editor.")
-  const count = ranked.items.length
-  const summary = count < ranked.target
-    ? `Found ${count} of ${ranked.target} distinct moments. ${ranked.reason ?? ""}` : ""
-  signal.throwIfAborted()
-  progress("Building editable timelines")
+  if (!ranked.items.length) throw new Error(`0 of ${target} drafts. ${ranked.reason || "No sustained activity or clear dialogue supported a distinct 15-second cut."}`)
   const pool = {treatment, path, revision:ranked.revision, alternatives:ranked.alternatives ?? []}
-  const {drafts, failures} = await buildDrafts(project, pool, ranked.items, signal)
+  const drafts: Draft[] = []
+  const failures: string[] = []
   const warning = faces && analysis.sampled_faces === false ? "Speaker tracking unavailable. Using center framing. Install the OpenCV camera extra to enable tracking." : ""
-  show(drafts, [summary, warning].filter(Boolean).join(" "), pool)
-  if (failures.length) throw new Error(failures.join(" "))
+  // Small groups let the first pair render while more timelines are built.
+  const create = async (items: Candidate[]) => {
+    signal.throwIfAborted()
+    progress(`Building editable timelines · ${drafts.length} of ${target} ready`)
+    const result = await buildDrafts(project, pool, items, signal).catch(error => {
+      signal.throwIfAborted()
+      throw new Error(`${drafts.length} of ${target} drafts ready. Draft creation stopped. ${describe(error)}`)
+    })
+    drafts.push(...result.drafts)
+    failures.push(...result.failures)
+    show([...drafts], warning, pool)
+  }
+  for (let i = 0; i < ranked.items.length; i += 3) {
+    await create(ranked.items.slice(i, i + 3))
+  }
+  if (failures.length) {
+    for (const alternate of pool.alternatives) {
+      if (drafts.length >= target) break
+      if (drafts.some(({candidate:c}) => c.start_us < alternate.end_us && alternate.start_us < c.end_us ||
+        !!c.excerpt && c.excerpt === alternate.excerpt)) continue
+      pool.alternatives = pool.alternatives.filter(c => c !== alternate)
+      await create([alternate])
+    }
+  }
+  const summary = drafts.length < target && ranked.reason
+    ? `Found ${ranked.items.length} of ${target} distinct moments. ${ranked.reason}` : ""
+  show([...drafts], [summary, warning].filter(Boolean).join(" "), pool)
+  if (failures.length) {
+    const details = [...new Set(failures)].join(" ")
+    throw new Error(`${drafts.length} of ${target} drafts ready. Draft creation failed for ${failures.length} ${failures.length === 1 ? "candidate" : "candidates"}. ${details}`)
+  }
 }
 
 export function withShort(candidate: Candidate, short: Short): Draft {
@@ -140,10 +168,10 @@ export async function buildDrafts(project:string, pool:Pool, items:Candidate[], 
   }, "POST", signal)
   const drafts: Draft[] = []
   const failures: string[] = []
-  for (const item of result.items) {
-    const candidate = items.find(c => c.id === item.candidate_id)
-    if (item.short && candidate) drafts.push(withShort(candidate, item.short))
-    else failures.push(item.error || "Unable to build a draft. Check the recording in the editor.")
+  for (const candidate of items) {
+    const item = result.items.find(c => c.candidate_id === candidate.id)
+    if (item?.short) drafts.push(withShort(candidate, item.short))
+    else failures.push(item?.error || "Unable to build a draft. Check the recording in the editor.")
   }
   return {drafts, failures}
 }

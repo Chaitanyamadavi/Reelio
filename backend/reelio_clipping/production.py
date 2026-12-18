@@ -51,6 +51,7 @@ from reelio_render.segmentation import model_available
 
 from .analysis import FILLER, SIGNALS
 from .broll import place_broll
+from .highlights import SHORTS_MINIMUM
 from .models import Produce, Production, ProductionItem, Short, Style
 from .repository import Repository
 
@@ -500,6 +501,18 @@ def _audio(asset, ranges, placements, project, request, style, content_end):
     )
 
 
+def check_footage(plan):
+    """Exclude intro/outro scenes, silence padding and gaps from the floor."""
+    video = [part for part in plan.segments if part.asset is not None]
+    if (
+        sum(part.source_duration_us for part in video) < SHORTS_MINIMUM
+        or sum(part.frames for part in video) < 15 * plan.rate
+    ):
+        raise InvalidEdit(
+            "Generate Shorts requires at least 15 seconds of video after trimming."
+        )
+
+
 def build_short(
     project: Project,
     asset,
@@ -828,6 +841,15 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
                     )
                 if not matched:
                     warning = "No recurring beat was close enough to a shot join. Source pacing kept."
+    generated = candidate.moment_us is not None
+    if generated:
+        if ranges is None:
+            ranges = cut_ranges(candidate, silence, cues, style, signals)
+        if sum(b - a for a, b in ranges) < SHORTS_MINIMUM:
+            ranges = [(candidate.start_us, candidate.end_us)]
+            if matched:
+                matched = 0
+            warning = "Kept the full source cut to preserve 15 seconds of footage."
     broll = ()
     if request.broll_ids:
         if ranges is None:
@@ -858,15 +880,24 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
             ranges,
             broll,
         )
-        build_plan(child.model_copy(update={"timeline": timeline}))
+        plan = build_plan(child.model_copy(update={"timeline": timeline}))
+        if generated:
+            check_footage(plan)
         return timeline
 
     snapshot = store.create_short(
         project.id, identifier, name, settings, tuple(asset_ids), checks, build
     )
+    duration = None
+    if generated:
+        plan = build_plan(snapshot.project)
+        check_footage(plan)
+        duration = round(plan.segments[-1].end_frame * 1_000_000 / plan.rate)
     tracks = snapshot.project.timeline.tracks
     single = tracks[0].clips[0] if tracks and len(tracks[0].clips) == 1 else None
     short = Short(
+        minimum_us=SHORTS_MINIMUM if generated else 0,
+        duration_us=duration,
         start_us=single.source_start_us if single else None,
         end_us=single.source_end_us if single else None,
         project_id=identifier,

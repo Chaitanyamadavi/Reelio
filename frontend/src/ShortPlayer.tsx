@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { Pause, Play } from "lucide-react"
+import { Maximize, Minimize, Pause, Play } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { Layout, Short, Variant } from "@/lib/clipping"
 import { describe, previewShort } from "@/lib/shorts"
@@ -36,7 +36,7 @@ function usePreview(project: string, short: Short, format: Variant) {
             await new Promise(resolve => setTimeout(resolve, 500))
             continue
           }
-          setState({error: describe(error)})
+          setState({error: "Preview failed. " + describe(error)})
           return
         }
       }
@@ -57,7 +57,8 @@ type Props = {
   save: (format: Variant, layout: Layout) => void
 }
 
-function Pane({project, short, format, aspect, disabled, save, active, video, onTime, onReady, pause, time, guides, setGuides}: Props & {
+function Pane({expanded, toggle, project, short, format, aspect, disabled, save, active, video, onTime, onReady, pause, time, guides, setGuides}: Props & {
+  expanded: boolean; toggle: (button: HTMLButtonElement) => void
   guides: boolean; setGuides: (on: boolean) => void
   format: Variant; active: boolean; video: React.RefObject<HTMLVideoElement | null>
   onTime: () => void; onReady: () => void; pause: () => void; time: number
@@ -107,6 +108,9 @@ function Pane({project, short, format, aspect, disabled, save, active, video, on
           </Button>
         </div>}
       {vertical && guides && <span className="short-guides" aria-hidden/>}
+      <Button className="short-fullscreen" size="icon-sm" variant="secondary"
+        aria-label={expanded ? "Exit fullscreen" : `Fullscreen ${format}`}
+        onClick={e => toggle(e.currentTarget)}>{expanded ? <Minimize/> : <Maximize/>}</Button>
     </div>
     <div className="shorts-actions">
       {(["fill", "fit", "split", "timeline"] as const).map(framing => <Button key={framing} size="sm" variant="outline"
@@ -125,6 +129,33 @@ function Pane({project, short, format, aspect, disabled, save, active, video, on
 export default function ShortPlayer(props: Props) {
   const vertical = useRef<HTMLVideoElement>(null)
   const horizontal = useRef<HTMLVideoElement>(null)
+  const shell = useRef<HTMLDivElement>(null)
+  const opener = useRef<HTMLButtonElement | null>(null)
+  const [expanded, expand] = useState<Variant>()
+  function close() {
+    expand(undefined)
+    if (document.fullscreenElement === shell.current) void document.exitFullscreen()
+    opener.current?.focus()
+  }
+  function toggle(format: Variant, button: HTMLButtonElement) {
+    if (expanded) { close(); return }
+    opener.current = button
+    setTab(format)
+    expand(format)
+    button.focus()
+    // Keep the same two video nodes and transport in native and fallback modes.
+    if (shell.current?.requestFullscreen) {
+      void shell.current.requestFullscreen().catch(() => { /* expanded in-app */ })
+    }
+  }
+  useEffect(() => {
+    if (!expanded) return
+    const onExit = () => { if (!document.fullscreenElement) close() }
+    document.addEventListener("fullscreenchange", onExit)
+    return () => {
+      document.removeEventListener("fullscreenchange", onExit)
+    }
+  }, [expanded])
   const [guides, setGuides] = useState(false)
   const [tab, setTab] = useState<Variant>("vertical")
   const [time, setTime] = useState(0)
@@ -163,17 +194,32 @@ export default function ShortPlayer(props: Props) {
     catch { pause(); setError("Playback interrupted. Press play to retry.") }
   }
   return <>
+    <div ref={shell} className="short-player" data-expanded={!!expanded}
+      role={expanded ? "dialog" : undefined} aria-modal={expanded ? true : undefined}
+      aria-label={expanded ? labels[expanded] : undefined}
+      onKeyDown={event => {
+        if (!expanded) return
+        if (event.key === "Escape") { event.preventDefault(); close() }
+        if (event.key === "Tab") {
+          const first = opener.current
+          const last = event.currentTarget.querySelector("input[type=range]") as HTMLInputElement
+          if (event.shiftKey && event.target === first) { event.preventDefault(); last.focus() }
+          if (!event.shiftKey && event.target === last) { event.preventDefault(); first?.focus() }
+        }
+      }}>
     <div className="short-tabs" role="tablist">{variants.map(format =>
       <Button key={format} role="tab" aria-selected={tab === format} variant={tab === format ? "default" : "outline"}
         onClick={() => { sync(); setTab(format) }}>{labels[format]}</Button>)}</div>
     <div className="short-pair">{variants.map(format =>
-      <Pane key={format + JSON.stringify(props.short.layouts?.[format])} {...props} format={format} active={tab === format} guides={guides} setGuides={setGuides}
+      <Pane key={format + JSON.stringify(props.short.layouts?.[format])} {...props} expanded={expanded === format} toggle={button => toggle(format, button)} format={format} active={tab === format} guides={guides} setGuides={setGuides}
         video={format === "vertical" ? vertical : horizontal} pause={pause} time={time} onTime={sync}
         onReady={() => { setDuration(vertical.current?.duration || props.duration); setError("") }}/>)}</div>
     <div className="short-transport">
       <Button size="icon-sm" aria-label={playing ? "Pause" : "Play"} onClick={playing ? pause : play}>{playing ? <Pause/> : <Play/>}</Button>
       <input type="range" aria-label="Seek short" min={0} max={duration} step=".001" value={time} onChange={e => seek(+e.target.value)}/>
       <span>{time.toFixed(1)} / {duration.toFixed(1)} s</span>
+    </div>
+    {error && <p role="status">{error}</p>}
     </div>
     {props.short.review === "approved" && <div className="shorts-actions">
       <Button variant="outline" size="sm" disabled={props.disabled} onClick={() => {
@@ -184,6 +230,5 @@ export default function ShortPlayer(props: Props) {
       }}>Use current frame as thumbnail</Button>
       {props.short.thumbnail_us != null && <small>Thumbnail at {(props.short.thumbnail_us/1e6).toFixed(2)} s</small>}
     </div>}
-    {error && <p role="status">{error}</p>}
   </>
 }
