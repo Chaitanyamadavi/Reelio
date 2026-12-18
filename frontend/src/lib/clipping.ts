@@ -29,7 +29,7 @@ export type Style = {
 }
 export type StyleEntry = { id: string; style: Style }
 export type Variant = "vertical" | "horizontal"
-export type Layout = { framing: "timeline" | "fit" | "fill" | "split"; x: number; y: number; caption_y?: number | null }
+export type Layout = { showcase?: import("./shortTemplates").Showcase | null; facecam_id?:string | null; framing: "timeline" | "fit" | "fill" | "split"; x: number; y: number; caption_y?: number | null }
 export type Short = {
   duration_us?:number | null; minimum_us?: number; thumbnail_us?:number | null; review?: "pending" | "approved" | "rejected"; start_us?: number | null; end_us?: number | null
   layouts?: Partial<Record<Variant, Layout>>; project_id: string; name: string; revision: number; candidate_id: string; title?: string; description?: string }

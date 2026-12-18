@@ -13,7 +13,7 @@ from uuid import UUID
 
 from reelio_core.audio_models import AudioMix
 from reelio_core.camera import output_resolution
-from reelio_core.camera_models import CameraEffect
+from reelio_core.camera_models import CameraEffect, OutputLayout
 from reelio_core.cut import clip_duration, clip_end, ordered_clips, validate_no_overlaps
 from reelio_core.errors import InvalidEdit, UnsupportedExport
 from reelio_core.models import MediaAsset, Project, Resolution
@@ -34,6 +34,7 @@ from .motion import (
     render_motion,
 )
 from .scene import scene_mix
+from .shorts import compose, window_size
 from .subtitles import ass_tick, build_ass
 from .visual import clip_visual_filters, render_clip_mask, restore_subject
 
@@ -69,6 +70,9 @@ class RenderPlan:
     behind_motion: MotionManifest | None = None
     original_frame: bool = False
     caption_resolution: Resolution | None = None
+    layout: OutputLayout | None = None
+    canvas: Resolution | None = None
+    minimum_us: int = 0
 
 
 def _round(value: Fraction) -> int:
@@ -85,6 +89,8 @@ def build_plan(
     resolution: Resolution | None = None,
     audio_only: bool = False,
     original_frame: bool = False,
+    layout: OutputLayout | None = None,
+    minimum_us: int = 0,
 ) -> RenderPlan:
     tracks = project.timeline.tracks
     mix = scene_mix(project)
@@ -131,6 +137,23 @@ def build_plan(
         )
     )
     resolution = resolution or caption_resolution
+    canvas = None
+    if layout and (layout.showcase or layout.facecam_id):
+        canvas = resolution
+        if layout.showcase:
+            clips = tracks[0].clips if tracks else ()
+            size = next(
+                (
+                    a.resolution
+                    for a in project.assets
+                    if clips and a.id == clips[0].asset_id
+                ),
+                None,
+            )
+            if not size:
+                raise UnsupportedExport("Showcase needs a video with known dimensions.")
+            resolution = window_size(canvas, size, layout)
+            caption_resolution = window_size(caption_resolution, size, layout)
     if resolution != project.settings.resolution:
         project = project.model_copy(
             update={
@@ -268,6 +291,9 @@ def build_plan(
         behind_motion,
         original_frame,
         caption_resolution,
+        layout,
+        canvas,
+        minimum_us,
     )
 
 
@@ -483,10 +509,16 @@ def _render_segment(
             f"scale={width}:{height}:force_original_aspect_ratio=decrease:"
             f"force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p"
         )
+    # Generated cuts may never use a cloned tail to satisfy the duration floor.
+    verify = plan.minimum_us and segment.asset is not None
+    padding = "" if verify else f"tpad=stop_mode=clone:stop={segment.frames},"
     video_filters = (
         f"{video_trim}fps=fps={rate}:start_time=0:eof_action=pass,{framing},"
-        f"tpad=stop_mode=clone:stop={segment.frames},trim=end_frame={segment.frames}"
+        f"{padding}trim=end_frame={segment.frames}"
     )
+    counts = video.with_suffix(".frames")
+    if verify:
+        args += ["-stats_mux_pre:v", str(counts), "-stats_mux_pre_fmt:v", "{n}"]
     if inline_captions:
         video_filters += ",ass=captions.ass"
     filter_options = ["-vf", video_filters]
@@ -576,6 +608,12 @@ def _render_segment(
                 watch=video.parent,
                 on_time=on_time,
             )
+    if verify:
+        with counts.open() as packets:
+            if sum(1 for _ in packets) != segment.frames:
+                raise RenderFailed(
+                    "The source ended before the selected cut. Choose another 15-second range."
+                )
     if audio.stat().st_size != samples * 4:
         raise RenderFailed("FFmpeg returned an incomplete audio segment.")
 
@@ -711,7 +749,7 @@ def _picture_options(
     masks: Path | None = None,
 ) -> tuple[list[str], str, list[str], list[str]]:
     overlays = plan.motion or plan.text or plan.behind_text or plan.behind_motion
-    if not overlays:
+    if not overlays and not plan.canvas:
         return [], "0:v:0", ["-c:v", "copy"], []
 
     encode = [
@@ -809,6 +847,12 @@ def _picture_options(
         )
         graph.append(f"[{source}]ass=captions.ass[captioned]")
         source = "captioned"
+    if plan.canvas:
+
+        def run(args, stream):
+            _run(executable, args, deadline, stream, watch=work)
+
+        source = compose(plan, work, media_path, run, inputs, graph, source)
     return inputs, f"[{source}]", encode, graph
 
 

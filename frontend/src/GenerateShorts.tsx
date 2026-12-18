@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react"
-import { ArrowUpFromLine, Download, Film, Scissors } from "lucide-react"
+import { Download } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { listProjects, loadProject, type Project, type ProjectSummary } from "@/lib/projects"
+import type {Treatment} from "@/lib/shorts"
 import { describe, exportShort, generateShorts, buildDrafts, withShort, type Pool, type Draft, type Progress, type RankingMode, type Source } from "@/lib/shorts"
 
-import TemplateGallery from "@/TemplateGallery"
+import ShortSetup from "@/ShortSetup"
 import ShortMetadata from "@/ShortMetadata"
 import ShortEdit from "@/ShortEdit"
 import ShortPlayer from "@/ShortPlayer"
-import { clippingSend, type Layout, type Variant, type Short, type StyleEntry } from "@/lib/clipping"
+import { clippingSend, type Layout, type Variant, type Short } from "@/lib/clipping"
 
 const formats = [
   { format: "vertical", label: "Export Vertical", detail: "720 × 1280" },
@@ -28,64 +28,19 @@ function timestamp(time: number) {
     .map(n => String(n).padStart(2, "0")).join(":") + seconds.toFixed(3).slice(-4).replace(/\.?0+$/, "")
 }
 
-function ExistingVideo({ choose }: { choose: (source: Source) => void }) {
-  const [projects, setProjects] = useState<ProjectSummary[]>()
-  const [project, setProject] = useState<Project>()
-  const [error, setError] = useState("")
-  const request = useRef<AbortController | null>(null)
-  useEffect(() => () => request.current?.abort(), [])
-
-  async function load(id?: string) {
-    request.current?.abort()
-    const controller = new AbortController()
-    request.current = controller
-    setError("")
-    setProject(undefined)
-    try {
-      if (id) setProject(await loadProject(id, controller.signal))
-      else setProjects(await listProjects(controller.signal))
-    } catch (error) {
-      if (!controller.signal.aborted) setError(describe(error))
-    }
-  }
-
-  const videos = project?.assets.filter(asset => asset.kind === "video")
-  return <details className="existing-video" onToggle={e => { if (e.currentTarget.open) void load() }}>
-    <summary>Use a video from a project</summary>
-    {error && <p role="alert">{error}</p>}
-    {projects?.length === 0 && <p>Import a video above to start your first project.</p>}
-    {!!projects?.length && <select aria-label="Source project" value={project?.id ?? ""} onChange={e => void load(e.target.value)}>
-      <option value="">Select a project</option>
-      {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-    </select>}
-    {project && videos?.map(asset => <Button key={asset.id} variant="outline" onClick={() => choose({ project: project.id, asset })}>
-      <Film size={15}/><span className="truncate">{asset.filename}</span>
-    </Button>)}
-    {videos?.length === 0 && <p>This project has no videos.</p>}
-  </details>
-}
-
 export default function GenerateShorts() {
-  const input = useRef<HTMLInputElement>(null)
+  const [reset,restart] = useState(0)
+  const [category,choose] = useState("")
+  const [setup,configure] = useState(true)
+  const [treatment,setTreatment] = useState<Treatment>()
   const active = useRef<AbortController | null>(null)
   useEffect(() => () => active.current?.abort(), [])
-  const [dragging, setDragging] = useState(false)
   const [mode, setMode] = useState<RankingMode>("auto")
   const [source, setSource] = useState<Source>()
   const [drafts, setDrafts] = useState<Draft[]>([])
   const [summary, setSummary] = useState("")
   const [index, select] = useState(0)
   const [saving, setSaving] = useState(false)
-  const [styles, setStyles] = useState<StyleEntry[]>([])
-  const [template, setTemplate] = useState("")
-  const [camera, setCamera] = useState("")
-  async function browseStyles() {
-    try {
-      const response = await fetch("/api/clipping/styles")
-      if (!response.ok) throw new Error("Could not load templates.")
-      setStyles(await response.json())
-    } catch(error) { setError(describe(error)) }
-  }
   const [target, setTarget] = useState(10)
   const [pool, setPool] = useState<Pool>()
   const [editing, setEditing] = useState(false)
@@ -124,7 +79,11 @@ export default function GenerateShorts() {
     }
   }
 
-  function generate(next: Source, selected = mode) {
+  function generate(next: Source, selected = mode, count = target, style = treatment!) {
+    document.scrollingElement?.scrollTo?.({top:0,behavior:"instant"})
+    configure(false)
+    setTarget(count)
+    setTreatment(style)
     setMode(selected)
     setSource(next)
     select(0)
@@ -137,7 +96,7 @@ export default function GenerateShorts() {
       setPool(pool)
       setDrafts(results)
       setSummary(message)
-    }, setSource, target, {template:styles.find(s=>s.id===template), camera}))
+    }, setSource, count, style))
   }
   async function update(path:string, body:object) {
     setSaving(true)
@@ -208,60 +167,15 @@ export default function GenerateShorts() {
     })
   }
 
-  function choose(files: FileList | null) {
-    const file = files?.[0]
-    if (!file || files.length !== 1 || !file.size || !(file.type.startsWith("video/") || /\.(mp4|m4v|mov|mkv|webm)$/i.test(file.name))) {
-      setError("Choose one non-empty video file, such as MP4, MOV or WebM.")
-      return
-    }
-    generate({ file })
-  }
-
-  if (!source) return <section className="hero">
-    <p className="hero-kicker"><Scissors size={15}/> Local video editing</p>
-    <h1>Find the moments<br/><em>worth posting.</em></h1>
-    <p className="hero-copy">Turn one video into up to {target} distinct, editable Shorts in 9:16 and 16:9. Preview each pick and export the ones you like.</p>
-    <div className="shorts-drop" data-dragging={dragging}
-      onDragOver={e => { e.preventDefault(); setDragging(true) }}
-      onDragLeave={e => { if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDragging(false) }}
-      onDrop={e => { e.preventDefault(); setDragging(false); choose(e.dataTransfer.files) }}>
-      <fieldset className="shorts-mode">
-        <legend className="sr-only">Highlight ranking</legend>
-        <label><input type="radio" name="ranking" checked={mode === "auto"} onChange={() => setMode("auto")}/>Auto</label>
-        <label><input type="radio" name="ranking" checked={mode === "visual_first"} onChange={() => setMode("visual_first")}/>Visual-first</label>
-        <label><input type="radio" name="ranking" checked={mode === "voice_reactions"} onChange={() => setMode("voice_reactions")}/>Voice reactions</label>
-      </fieldset>
-      <div className="shorts-mode-hint">{mode === "auto" ? "Action, dialogue and voice reactions, especially when they coincide" : mode === "visual_first" ? "Prioritize reveals, reactions and action in anime or gameplay" : "Focus on changes in voice level and pitch"}</div>
-      <label className="short-count">Target Shorts <select value={target} onChange={e => setTarget(Number(e.target.value))}>
-        {Array.from({length:15}, (_, i) => <option key={i}>{i+1}</option>)}
-      </select></label>
-      <div className="short-treatment">
-        <label>Vertical camera <select value={camera} onChange={e => setCamera(e.target.value)}>
-          <option value="">Template default</option><option value="action">Follow action by shot</option>
-          <option value="face">Track speaker · OpenCV</option><option value="center">Center</option><option value="fit">Fit</option>
-        </select></label>
-        {styles.length ? <>
-          <label>Template <select value={template} onChange={e=>setTemplate(e.target.value)}>
-            <option value="">Continuous · minimal captions</option>
-            {styles.map(s => <option key={s.id} value={s.id}>{s.style.name}</option>)}
-          </select></label>
-          <TemplateGallery styles={styles} selected={template} onSelect={setTemplate}/>
-        </> : <Button variant="outline" size="sm" onClick={browseStyles}>Browse templates</Button>}
-      </div>
-      <input ref={input} type="file" hidden aria-label="Local video" accept="video/*,.mkv,.mov,.webm,.mp4"
-        onChange={e => { choose(e.target.files); e.target.value = "" }} />
-      <Button size="lg" onClick={() => input.current?.click()}><ArrowUpFromLine size={18}/>Generate Shorts</Button>
-      <p>{dragging ? "Drop to start" : "Choose a video or drop it here"}</p>
-      <small>Runs on this computer. No account required.</small>
-      {error && <p role="alert">{error}</p>}
+  return <>
+    <div hidden={!setup}>
+      <ShortSetup key={category+reset} category={category}
+        choose={value=>{choose(value); setSource(undefined)}} start={generate}/>
     </div>
-    <ExistingVideo choose={generate}/>
-  </section>
-
-  return <section className="shorts-workspace" aria-label="Generate Shorts">
+    {!setup && source && <section className="shorts-workspace" aria-label="Generate Shorts">
     <div className="shorts-heading">
       <div><h1>{drafts.length ? "Your Shorts" : "Generate Shorts"}</h1>
-        <p>{source.file?.name ?? source.asset?.filename} · {mode === "auto" ? "Auto" : mode === "visual_first" ? "Visual-first" : "Voice reactions"}</p>
+        <p>{source.file?.name ?? source.asset?.filename} · {treatment?.style.name} · {mode === "dialogue" ? "Complete thoughts" : mode === "auto" ? "Auto" : mode === "visual_first" ? "Visual-first" : "Voice reactions"}</p>
         {drafts.length > 0 && <strong aria-live="polite">Short {index + 1} of {drafts.length}</strong>}
       </div>
       {!busy && <div className="shorts-actions">
@@ -270,7 +184,8 @@ export default function GenerateShorts() {
         </Button>}
         {source.asset && mode !== "visual_first" && <Button variant="secondary" onClick={() => generate(source, "visual_first")}>Run Visual-first</Button>}
         {source.project && <Button variant="outline" asChild><a href={`#editor/${source.project}/manual`}>Open source project</a></Button>}
-        <Button variant="secondary" onClick={() => { setSource(undefined); setError(""); setCancelled(false) }}>Choose another video</Button>
+        <Button variant="outline" onClick={() => configure(true)}>Change template</Button>
+        <Button variant="secondary" onClick={() => { configure(true);restart(n=>n+1);setSource(undefined); setError(""); setCancelled(false) }}>Choose another video</Button>
       </div>}
     </div>
     {summary && <p>{summary}</p>}
@@ -332,6 +247,7 @@ export default function GenerateShorts() {
           {!candidate.excerpt && <small>Captions unavailable · No timed dialogue for this pick</small>}
           <div className="shorts-actions">
             <Button variant="outline" size="sm" asChild><a href={`#editor/${id}/manual`} target="_blank" rel="noopener">Open timeline</a></Button>
+            <Button variant="outline" size="sm" asChild><a href={`#editor/${id}`} target="_blank" rel="noopener">Refine with AI</a></Button>
           </div>
           <fieldset ref={exportPanel} className="short-exports">
             <legend>Export MP4</legend>
@@ -355,5 +271,6 @@ export default function GenerateShorts() {
             })}/>}
         </article>
     </div>}
-  </section>
+  </section>}
+  </>
 }

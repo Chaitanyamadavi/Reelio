@@ -329,7 +329,7 @@ def extract(ffmpeg, path, start, length, args, target):
         )
 
 
-PICTURE_VERSION = 3
+PICTURE_VERSION = 4
 
 
 def _speaker(frames, cascade, voiced):
@@ -414,7 +414,7 @@ def _picture(ffmpeg, asset, path, work, start, end, mode, detector, voice=None):
             "0:V:0",
             "-an",
             "-vf",
-            f"fps=4:round=up,scale={width}:{height}:flags=area,format=gray",
+            f"fps=8:round=up,scale={width}:{height}:flags=area,format=gray",
             "-pix_fmt",
             "gray",
             "-f",
@@ -435,10 +435,11 @@ def _picture(ffmpeg, asset, path, work, start, end, mode, detector, voice=None):
             -1, height, width
         )
         if lead:
-            previous = samples[min(2, len(samples) - 1)]
+            previous = samples[min(4, len(samples) - 1)]
         for offset in range(start, end, BIN_US):
-            index = (offset - start + lead) * 4 // BIN_US
-            frames = samples[index : index + 4]
+            index = (offset - start + lead) * 8 // BIN_US
+            dense = samples[index : index + 8]
+            frames = dense[::2]
             if not len(frames):
                 break
             gray = frames[len(frames) // 2]
@@ -448,14 +449,14 @@ def _picture(ffmpeg, asset, path, work, start, end, mode, detector, voice=None):
                 else 0
             )
             before = samples[max(index - 1, 0)]
-            after = samples[min(index + 4, len(samples) - 1)]
+            after = samples[min(index + 8, len(samples) - 1)]
             reveal = expression = 0.0
             stability = 1.0
             if (
                 difference > 0.008
-                or np.abs(frames[-1].astype(np.int16) - before).mean() > 2
+                or np.abs(dense[-1].astype(np.int16) - before).mean() > 2
             ):
-                reveal, expression, stability = _detail(before, frames, after)
+                reveal, expression, stability = _detail(before, dense, after)
             previous = gray
             motion = min(1.0, difference * 3)
             cuts = int(difference > 0.22)
@@ -465,7 +466,9 @@ def _picture(ffmpeg, asset, path, work, start, end, mode, detector, voice=None):
                 motion > 0.04
                 or np.abs(frames[-1].astype(np.int16) - frames[0]).mean() > 3
             ):
-                changes = np.abs(np.diff(frames.astype(np.int16), axis=0))
+                # Resolve fast motion inside promising bins on the eighth-second
+                # grid. Two interleaved passes keep the same 250 ms baseline.
+                changes = np.abs(dense[2:].astype(np.int16) - dense[:-2])
                 deltas = changes.mean(axis=(1, 2)) / 255
                 weights = np.maximum(changes.mean(axis=0) - 12, 0)
                 if weights.sum() and not cuts:

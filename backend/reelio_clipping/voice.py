@@ -117,6 +117,15 @@ def _changes(signals, index):
     level = voice.level_db - median(other.level_db for other in nearby)
     shift = 12 * log2(voice.pitch_hz / median(other.pitch_hz for other in nearby))
     span_change = voice.pitch_span_st - median(other.pitch_span_st for other in nearby)
+    # A sustained, modulated downward pitch change can be a groan even
+    # without the abrupt increase in loudness typical of a shout.
+    if (
+        shift <= -4
+        and voice.modulation_db >= 7
+        and voice.voiced_ms >= 480
+        and level >= -2
+    ):
+        return (level, shift)
     if level >= 5 and (abs(shift) >= 2 or span_change >= 2):
         return (level, shift)
     return None

@@ -3,7 +3,7 @@ from uuid import UUID, uuid4
 
 from pydantic import Field, StringConstraints, model_validator
 
-from reelio_core.camera_models import OutputLayout
+from reelio_core.camera_models import OutputLayout, Showcase
 from reelio_core.models import Name, TimedText
 from reelio_core.scene_models import Brand
 from reelio_core.schema import Duration, SchemaV1, Timestamp
@@ -202,7 +202,7 @@ class Candidate(SchemaV1):
     end_us: Duration
     score: Unit
     components: dict[
-        Scores | Literal["voice_impact", "opening", "action", "payoff"], Unit
+        Scores | Literal["voice_impact", "opening", "action", "payoff", "thought"], Unit
     ]
     explanations: tuple[str, ...]
     excerpt: Copy = ""
@@ -279,6 +279,9 @@ class Output(SchemaV1):
 
 
 class Produce(SchemaV1):
+    showcase: Showcase | None = None
+    facecam_id: UUID | None = None
+    split_screen: bool = False
     revision: Timestamp
     candidate_ids: Annotated[tuple[UUID, ...], Field(max_length=40)] = ()
     style_id: StyleName | UUID = "clean-podcast"
@@ -361,6 +364,7 @@ class BatchRequest(SchemaV1):
 
 
 class BatchItem(SchemaV1):
+    minimum_us: Timestamp = 0
     project_id: UUID
     revision: Timestamp
     name: Name

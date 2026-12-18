@@ -1,6 +1,6 @@
 # Short-form templates
 
-Choose **Browse templates** in Generate Shorts or open **Intelligent clipping** and expand **Short-form templates**. Search the 13 built-in styles by name, pacing, or caption treatment. Filter by suggested duration to narrow the list. This duration is the target for ranking candidates. Choose **Use template** to apply its style and target. Saved project styles remain in the style selector. Review candidate ranges before building and exporting the editable shorts. Creator Process, Rapid Product, and Recap Montage use scene-change samples taken once per second. They preserve the source range when there is no usable change. Title cards and animated hooks use the optional motion renderer.
+For category templates, follow [Generate Shorts](../README.md#generate-shorts). For the larger gallery, open **Intelligent clipping** and expand **Short-form templates**. Search the 13 built-in styles by name, pacing, or caption treatment. Filter by suggested duration to narrow the list. This duration is the target for ranking candidates. Choose **Use template** to apply its style and target. Saved project styles remain in the style selector. Review candidate ranges before building and exporting the editable shorts. Creator Process, Rapid Product, and Recap Montage use scene-change samples taken once per second. They preserve the source range when there is no usable change. Title cards and animated hooks use the optional motion renderer.
 
 ## Gallery media
 

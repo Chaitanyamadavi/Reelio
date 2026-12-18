@@ -102,6 +102,7 @@ class ExportJobs:
         scene_id: UUID | None = None,
         settings_override: ProjectSettings | None = None,
         original_frame: bool = False,
+        minimum_us: int = 0,
         layout: tuple[Aspect, OutputLayout] | None = None,
         job_id: UUID | None = None,
     ) -> ExportStatus:
@@ -190,12 +191,16 @@ class ExportJobs:
             resolution=preview_resolution,
             audio_only=audio_preview,
             original_frame=original_frame,
+            layout=layout[1] if layout else None,
+            minimum_us=minimum_us,
         )
         input_key = (
             render_input_key(store, snapshot, self.ffmpeg, source_asset_id)
             if preview and job_id is None
             else None
         )
+        if input_key and minimum_us:
+            input_key += f":minimum={minimum_us}"
         if input_key and layout:
             input_key += f":{layout[0]}:{layout[1].model_dump_json()}"
         with self._lock:
