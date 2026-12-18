@@ -88,6 +88,7 @@ class BatchExports:
                 if draft.get("minimum_us"):
                     check_footage(build_plan(source))
                 created = BatchItem(
+                    minimum_us=draft.get("minimum_us", 0),
                     layout=draft.get("layouts", {}).get(item.format),
                     project_id=item.project_id,
                     revision=item.revision,
@@ -306,6 +307,7 @@ class BatchExports:
                                 item.project_id,
                                 item.revision,
                                 mode=initial.mode,
+                                minimum_us=item.minimum_us,
                                 original_frame=item.format == "original",
                                 layout=output_layout(item.format, item.layout),
                             )

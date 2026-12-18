@@ -1,16 +1,18 @@
 import {
   clippingRequest, clippingRoot, clippingSend, uploadLongRecording,
-  type Analysis, type Batch, type Candidate, type Candidates, type Short, type Variant, type StyleEntry,
+  type Analysis, type Batch, type Candidate, type Candidates, type Short, type Variant,
 } from "@/lib/clipping"
 import {
   cancelExport, createProject, exportStatus, exportVideoUrl,
   type ExportStatus, type MediaAsset,
 } from "@/lib/projects"
 
-export type RankingMode = "auto" | "voice_reactions" | "visual_first"
+import type { treatment } from "./shortTemplates"
+
+export type RankingMode = "dialogue" | "auto" | "voice_reactions" | "visual_first"
 export type Source = { project?: string; file?: File; asset?: MediaAsset }
 export type Draft = { candidate: Candidate; short: Short }
-export type Treatment = {template?:StyleEntry; camera?:string}
+export type Treatment = ReturnType<typeof treatment>
 export type Pool = {treatment: Treatment; path: string; revision: number; alternatives: Candidate[]}
 type Highlights = Candidates & { alternatives?: Candidate[]; target: number; reason: string | null }
 export type Progress = (stage: string, percent?: number) => void
@@ -79,10 +81,7 @@ export async function exportShort(
   return {batch: batch.id, url: `/api/projects${clippingRoot(project)}${path}/${short.project_id}/video`}
 }
 
-export async function generateShorts(
-  source: Source, mode: RankingMode, signal: AbortSignal, progress: Progress,
-  show: (drafts: Draft[], summary: string, pool: Pool) => void, save: (source: Source) => void, target = 10, treatment:Treatment = {},
-) {
+export async function prepareSource(source:Source, signal:AbortSignal, progress:Progress, save:(source:Source)=>void) {
   // Keep the same import and project on retry, including after a partial file copy.
   let { project, asset } = source
   if (!asset && source.file) {
@@ -97,11 +96,19 @@ export async function generateShorts(
   }
   if (!project || !asset || asset.kind !== "video") throw new Error("Choose a local video file.")
   signal.throwIfAborted()
+  return {project,asset}
+}
+
+export async function generateShorts(
+  source: Source, mode: RankingMode, signal: AbortSignal, progress: Progress,
+  show: (drafts: Draft[], summary: string, pool: Pool) => void, save: (source: Source) => void, target: number, treatment:Treatment,
+) {
+  const {project,asset} = await prepareSource(source,signal,progress,save)
   if (asset.duration_us != null && asset.duration_us < 15_000_000) {
     throw new Error(`0 of ${target} drafts. Generate Shorts needs at least 15 seconds of video.`)
   }
   progress("Checking saved analysis")
-  const faces = (treatment.camera || treatment.template?.style.camera) === "face"
+  const faces = treatment.style.camera === "face"
   const job = await clippingSend<Analysis>(project, "/highlights/analysis", {asset_id:asset.id, faces})
   const path = `/analyses/${job.id}`
   const analysis = await follow(job, signal,
@@ -146,7 +153,7 @@ export async function generateShorts(
     }
   }
   const summary = drafts.length < target && ranked.reason
-    ? `Found ${ranked.items.length} of ${target} distinct moments. ${ranked.reason}` : ""
+    ? `${drafts.length} of ${target} drafts ready. Found ${ranked.items.length} of ${target} distinct moments. ${ranked.reason}` : ""
   show([...drafts], [summary, warning].filter(Boolean).join(" "), pool)
   if (failures.length) {
     const details = [...new Set(failures)].join(" ")
@@ -159,11 +166,9 @@ export function withShort(candidate: Candidate, short: Short): Draft {
 }
 
 export async function buildDrafts(project:string, pool:Pool, items:Candidate[], signal?:AbortSignal) {
-  const {template,camera} = pool.treatment
-  const style = template?.style ?? { name: "Shorts", cut: "off", captions: "minimal", camera: "center", camera_intensity: 0, motion_intensity: 0 }
   const result = await clippingSend<Production>(project, pool.path + "/shorts", {
     revision: pool.revision, candidate_ids: items.map(item => item.id),
-    style: {...style, camera:camera || style.camera},
+    ...pool.treatment,
     output: { width: 720, fps: 30 },
   }, "POST", signal)
   const drafts: Draft[] = []

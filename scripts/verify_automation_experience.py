@@ -234,7 +234,7 @@ def verify(origin, chrome, output, footage=None, footage_start=105):
             device_scale_factor=1,
         )
         mobile.goto(origin)
-        expect(mobile.get_by_role("button", name="Generate Shorts")).to_be_visible()
+        expect(mobile.get_by_role("button", name="Anime Shorts")).to_be_visible()
         mobile.screenshot(path=output / "mobile-home.png")
         mobile.goto(f"{origin}/#editor/{project}")
         expect(

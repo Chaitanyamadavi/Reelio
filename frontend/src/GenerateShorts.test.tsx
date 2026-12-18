@@ -5,7 +5,7 @@ import { uploadLongRecording } from "@/lib/clipping"
 
 vi.mock("@/lib/clipping", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/clipping")>(),
-  uploadLongRecording: vi.fn(async () => ({ id: "asset", filename: "local.mp4", kind: "video" })),
+  uploadLongRecording: vi.fn(async () => ({ id: "asset", filename: "local.mp4", kind: "video", duration_us: 300_000_000 })),
 }))
 
 afterEach(() => {
@@ -20,6 +20,21 @@ const items = [1, 2].map(id => ({
   id: String(id), explanations: ["Measured motion"], excerpt: "",
   start_us: id * 60_000_000, end_us: id * 60_000_000 + 10_000_000,
 }))
+
+function openUpload(){
+  render(<GenerateShorts/>)
+  fireEvent.click(screen.getByRole("button",{name:"Movie Shorts"}))
+}
+
+async function prepare() {
+  openUpload()
+  fireEvent.change(screen.getByLabelText("Local video"),{target:{files:[file]}})
+  await screen.findByRole("button",{name:"Pick for me"})
+}
+
+function generate() {
+  fireEvent.click(screen.getByRole("button",{name:"Generate Shorts"}))
+}
 
 it("accepts one drop, ranks before production, and waits for each playable preview", async () => {
   const routes: string[] = []
@@ -49,14 +64,17 @@ it("accepts one drop, ranks before production, and waits for each playable previ
     }
     throw new Error(url)
   }))
-  render(<GenerateShorts />)
-  const button = screen.getByRole("button", {name:"Generate Shorts"})
+  openUpload()
+  const button = screen.getByRole("button", {name:"Upload a video"})
   fireEvent.drop(button, { dataTransfer: { files: [file, file] } })
   expect(screen.getByRole("alert").textContent).toContain("one")
   expect(routes).toEqual([])
   fireEvent.drop(button, { dataTransfer: { files: [file] } })
+  fireEvent.click(await screen.findByRole("radio",{name:"Auto"}))
+  expect(routes).toEqual(["/api/projects"])
+  generate()
   const second = await screen.findByLabelText("horizontal preview", {}, {timeout:3000})
-  expect(screen.getByText("Found 2 of 10 distinct moments. Repeated moments were skipped.")).toBeTruthy()
+  expect(screen.getByText("2 of 10 drafts ready. Found 2 of 10 distinct moments. Repeated moments were skipped.")).toBeTruthy()
   expect(second.getAttribute("src")).toBe("/api/projects/draft1/exports/first/video")
   expect(screen.getAllByText(/Captions unavailable/)).toHaveLength(1)
   expect(screen.getAllByRole("link", { name:"Open timeline" })[0].getAttribute("href")).toBe("#editor/draft1/manual")
@@ -96,9 +114,9 @@ it("offers Auto on the same recording when Voice reactions has no evidence", asy
     }
     throw new Error(url)
   }))
-  render(<GenerateShorts />)
+  await prepare()
   fireEvent.click(screen.getByRole("radio", { name: "Voice reactions" }))
-  fireEvent.change(screen.getByLabelText("Local video"), { target: {files:[file]} })
+  generate()
   await screen.findByText(/No clear changes in vocal delivery/)
   expect(screen.queryByRole("article")).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "Run Auto" }))
@@ -118,8 +136,8 @@ it("cancels the analysis and resumes from the same recording without creating fi
     if (url.endsWith("/highlights")) return Response.json({ items: [] })
     return Response.json({ ...analysis, status:cancelled ? "cancelled" : "running" })
   }))
-  render(<GenerateShorts />)
-  fireEvent.change(screen.getByLabelText("Local video"), { target: {files:[file]} })
+  await prepare()
+  generate()
   await screen.findByText(/Sampling/)
   fireEvent.click(screen.getByRole("button", {name:"Cancel"}))
   fireEvent.click(await screen.findByRole("button", {name:"Resume generation"}, {timeout:3000}))
@@ -153,8 +171,8 @@ it("renders only the selected pair and prioritizes a new selection over queued w
     }
     throw new Error(url)
   }))
-  render(<GenerateShorts />)
-  fireEvent.change(screen.getByLabelText("Local video"), { target: {files:[file]} })
+  await prepare()
+  generate()
   await screen.findByText("Short 1 of 10")
   await waitFor(() => expect(previews).toEqual(["draft1"]))
   fireEvent.click(screen.getByRole("button",{name:"Short 10"}))
@@ -185,8 +203,8 @@ it("cancels a running variant, then retries it without rebuilding the other prev
     if (url.endsWith("/cancel")) cancelled = true
     return Response.json({status:cancelled ? "cancelled" : "running"})
   }))
-  render(<GenerateShorts />)
-  fireEvent.change(screen.getByLabelText("Local video"), {target:{files:[file]}})
+  await prepare()
+  generate()
   await screen.findByText(/Encoding/)
   fireEvent.click(screen.getAllByRole("button",{name:"Cancel preview"})[0])
   await screen.findByLabelText("horizontal preview")
@@ -221,10 +239,10 @@ it("keeps distinct timelines on a draft failure and retries just the failed prev
     }
     throw new Error(url)
   }))
-  render(<GenerateShorts/>)
+  await prepare()
   fireEvent.click(screen.getByRole("radio",{name:"Visual-first"}))
   fireEvent.change(screen.getByLabelText("Target Shorts"),{target:{value:"2"}})
-  fireEvent.change(screen.getByLabelText("Local video"),{target:{files:[file]}})
+  generate()
   await screen.findByText("Short 1 of 2")
   expect(screen.getByRole("alert").textContent).toContain("2 of 2 drafts ready")
   expect(screen.getByText("Lower confidence")).toBeTruthy()
@@ -251,8 +269,8 @@ it("selects only approved drafts and checks the exact trim limit before saving",
     }})
     throw new Error(url)
   }))
-  render(<GenerateShorts/>)
-  fireEvent.change(screen.getByLabelText("Local video"), {target:{files:[file]}})
+  await prepare()
+  generate()
   fireEvent.click(await screen.findByRole("button",{name:"Select approved"}))
   expect((screen.getByLabelText("Select short 1") as HTMLInputElement).checked).toBe(true)
   expect((screen.getByLabelText("Select short 2") as HTMLInputElement).checked).toBe(false)
@@ -263,4 +281,60 @@ it("selects only approved drafts and checks the exact trim limit before saving",
   expect(save.disabled).toBe(true)
   fireEvent.change(end,{target:{value:"75"}})
   expect(save.disabled).toBe(false)
+})
+
+it("keeps incompatible templates out of random selection until inputs are available",async()=>{
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({id:"source"})))
+  const random=vi.spyOn(Math,"random").mockReturnValue(.5)
+  try {
+    render(<GenerateShorts/>)
+    const button=(name:string)=>screen.getByRole("button",{name})
+    expect(screen.getAllByRole("button").map(b=>b.textContent?.trim())).toEqual(["Anime Shorts","Podcast Shorts","Movie Shorts","eSports Shorts"])
+    fireEvent.click(button("eSports Shorts"))
+    fireEvent.change(screen.getByLabelText("Local video"),{target:{files:[file]}})
+    await screen.findByText("5:00")
+    const face=button("Gameplay + Facecam") as HTMLButtonElement
+    expect(face.disabled).toBe(true)
+    fireEvent.click(button("Pick for me"))
+    expect(button("Clutch Highlight").getAttribute("aria-pressed")).toBe("true")
+    fireEvent.change(screen.getByLabelText(/Facecam ·/),{target:{files:[file]}})
+    await waitFor(()=>expect(face.disabled).toBe(false))
+    fireEvent.click(button("Pick for me"))
+    expect(face.getAttribute("aria-pressed")).toBe("true")
+  } finally {random.mockRestore()}
+})
+
+it("persists branding and sends one Showcase treatment and the full count",async()=>{
+  const bodies:object[]=[]
+  vi.stubGlobal("fetch",vi.fn(async(url:string,opts:RequestInit)=>{
+    if(url==="/api/projects")return Response.json({id:"source"})
+    if(url.endsWith("/analysis"))return Response.json(analysis)
+    if(url.endsWith("/highlights")){
+      expect(JSON.parse(String(opts.body))).toMatchObject({target:15,mode:"visual_first"})
+      return Response.json({items:Array.from({length:15},(_,i)=>({...items[0],id:String(i)})),target:15,revision:1})
+    }
+    if(url.endsWith("/shorts")){
+      const body=JSON.parse(String(opts.body))
+      bodies.push(body)
+      return Response.json({items:body.candidate_ids.map((id:string)=>({candidate_id:id,short:{revision:1,project_id:id}}))})
+    }
+    if(url.endsWith("/preview"))return Response.json({id:"preview",status:"succeeded"})
+    throw new Error(url)
+  }))
+  const open=async()=>{
+    render(<GenerateShorts/>)
+    fireEvent.click(screen.getByRole("button",{name:"Anime Shorts"}))
+    fireEvent.change(screen.getByLabelText("Local video"),{target:{files:[file]}})
+    return await screen.findByLabelText("Channel name") as HTMLInputElement
+  }
+  fireEvent.change(await open(),{target:{value:"My Studio"}})
+  fireEvent.click(screen.getByText("Save branding preset"))
+  cleanup()
+  expect((await open()).value).toBe("My Studio")
+  fireEvent.change(screen.getByLabelText("Target Shorts"),{target:{value:"15"}})
+  generate()
+  await screen.findByText("Short 1 of 15")
+  expect(bodies).toHaveLength(5)
+  for(const body of bodies)expect(body).toMatchObject({showcase:{channel:"My Studio",window:.94,dim:.48},style:{name:"Anime Showcase",camera:"fit"}})
+  localStorage.removeItem("reelio:shorts:branding")
 })

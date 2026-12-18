@@ -61,3 +61,33 @@ def test_ffprobe_reports_video_and_audio_streams(tmp_path, ffprobe):
     )
     upright = probe_media(portrait, portrait.name, ffprobe)
     assert upright.resolution.model_dump() == {"width": 24, "height": 32}
+
+
+@pytest.mark.parametrize("suffix", ["mp4", "mkv"])
+def test_audio_tail_cannot_make_a_short_video_eligible(tmp_path, ffprobe, suffix):
+    path = tmp_path / f"tail.{suffix}"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=s=64x48:r=10:d=14",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=8000:cl=mono:d=18",
+            "-threads",
+            "1",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            path,
+        ],
+        check=True,
+    )
+    video = probe_media(path, path.name, ffprobe)
+    assert 14_000_000 <= video.duration_us < 15_000_000

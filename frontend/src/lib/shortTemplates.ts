@@ -1,0 +1,135 @@
+import type { Style } from "./clipping"
+
+export type Template = {
+  name: string
+  caption: string
+  needs: string
+  camera: Style["camera"]
+  intensity: number
+  grade?: string
+  composition?: "showcase" | "split" | "facecam"
+}
+
+export const categories: Record<string, Template[]> = {
+  Anime: [
+    {
+      name: "Anime Showcase",
+      caption: "bold",
+      camera: "fit",
+      intensity: 0,
+      composition: "showcase",
+      needs: "Source still or artwork · channel",
+    },
+    {
+      name: "Action Highlight",
+      caption: "karaoke",
+      camera: "action",
+      intensity: 0.72,
+      grade: "high-contrast",
+      needs: "Moving subject · action tracking",
+    },
+    {
+      name: "Character Moment",
+      caption: "minimal",
+      camera: "center",
+      intensity: 0.55,
+      grade: "soft-portrait",
+      needs: "Centered character · slow push",
+    },
+  ],
+  Podcast: [
+    {
+      name: "Clean Captions",
+      caption: "podcast",
+      camera: "center",
+      intensity: 0,
+      needs: "Dialogue · centered crop",
+    },
+    {
+      name: "Speaker Focus",
+      caption: "keyword_highlight",
+      camera: "face",
+      intensity: 0.35,
+      needs: "Visible speaker · OpenCV or center fallback",
+    },
+    {
+      name: "Two-Speaker Split",
+      caption: "bold",
+      camera: "fit",
+      intensity: 0,
+      composition: "split",
+      needs: "Two speakers in opposite halves",
+    },
+  ],
+  Movie: [
+    {
+      name: "Cinematic Scene",
+      caption: "cinematic",
+      camera: "fit",
+      intensity: 0,
+      grade: "cinematic",
+      needs: "Wide scene · full frame",
+    },
+    {
+      name: "Dialogue Moment",
+      caption: "minimal",
+      camera: "face",
+      intensity: 0.16,
+      grade: "warm-film",
+      needs: "Dialogue · OpenCV or center fallback",
+    },
+    {
+      name: "Reveal",
+      caption: "bold",
+      camera: "center",
+      intensity: 0.93,
+      grade: "teal-and-orange",
+      needs: "Centered subject · zoom in",
+    },
+  ],
+  eSports: [
+    { name: "Gameplay Focus", caption: "minimal", camera: "fit", intensity: 0, needs: "Gameplay · full HUD" },
+    {
+      name: "Gameplay + Facecam",
+      caption: "bold",
+      camera: "fit",
+      intensity: 0,
+      composition: "facecam",
+      needs: "Synchronized facecam video",
+    },
+    {
+      name: "Clutch Highlight",
+      caption: "karaoke",
+      camera: "action",
+      intensity: 0.9,
+      grade: "high-contrast",
+      needs: "Gameplay · action tracking",
+    },
+  ],
+}
+
+export type Branding = { channel: string; handle: string; headline: string; avatar?: string }
+export type Showcase = Omit<Branding, "avatar"> & {
+  still_us: number
+  dim: number
+  window: number
+  artwork_id?: string
+  avatar_id?: string
+}
+
+export function treatment(template: Template, camera: string, showcase?: Showcase, facecam_id?: string) {
+  return {
+    style: {
+      name: template.name,
+      cut: "off",
+      camera: camera || template.camera,
+      captions: template.caption,
+      camera_intensity: template.intensity,
+      grade: template.grade,
+      motion_intensity: 0,
+    },
+    split_screen: template.composition === "split",
+    showcase,
+    facecam_id,
+  }
+}

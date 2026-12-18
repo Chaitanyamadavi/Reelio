@@ -396,3 +396,10 @@ def test_held_reveal_keeps_following_action_without_a_long_still_opening():
     )
     assert 20 * SECOND <= picks[0].start_us <= 24 * SECOND
     assert picks[0].end_us >= 31 * SECOND
+
+
+def test_modulated_low_reaction_does_not_need_loudness_or_words():
+    source = recording()
+    add_voice(source, 25, pitch_hz=100, modulation_db=9, voiced_ms=720)
+    (event,) = reactions(source)
+    assert event.start_us == 25 * SECOND

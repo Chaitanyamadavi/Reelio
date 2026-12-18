@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import stat
 import subprocess
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -34,7 +35,7 @@ def probe_media(path: Path, filename: str, executable: str = "ffprobe") -> Media
         "-show_entries",
         "format=format_name,duration:"
         "stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,duration:"
-        "stream_disposition=attached_pic:stream_side_data=rotation",
+        "stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=DURATION",
         "-of",
         "json",
         "-i",
@@ -129,7 +130,24 @@ def _extract_metadata(probe: dict, filename: str) -> MediaAsset:
 
     duration = None
     if not is_image:
-        duration = _duration_us(container.get("duration"))
+        # Audio tails are not usable picture, especially for the 15 s floor.
+        duration = _duration_us(video.get("duration")) if video else None
+        container_duration = _duration_us(container.get("duration"))
+        if video and duration is None and "matroska" in container["format_name"]:
+            # WebM/Matroska often exposes track lengths only in stream tags.
+            tag = video.get("tags", {}).get("DURATION", "")
+            match = re.fullmatch(r"(\d{1,6}):([0-5]\d):([0-5]\d(?:\.\d{1,9})?)", tag)
+            if match:
+                hours, minutes, seconds = match.groups()
+                track = _duration_us(
+                    str(int(hours) * 3600 + int(minutes) * 60 + Decimal(seconds))
+                )
+                if track and (
+                    container_duration is None or track <= container_duration
+                ):
+                    duration = track
+        if duration is None:
+            duration = container_duration
         if duration is None:
             durations = (
                 _duration_us(stream.get("duration"))

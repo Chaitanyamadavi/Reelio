@@ -452,22 +452,28 @@ def verify(args):
         urls = []
         context.on("request", lambda request: urls.append(request.url))
         page.goto(args.origin)
-        page.get_by_role("button", name="Generate Shorts").wait_for()
-        if args.few:
-            page.get_by_role("button", name="Browse templates").click()
-            page.get_by_text("Short-form templates", exact=True).click()
-            expect(page.locator(".short-form-examples video")).to_have_count(13)
-            page.get_by_role("button", name="Use Gaming Highlights").click()
-            page.get_by_text("Short-form templates", exact=True).click()
-            page.get_by_label("Vertical camera").select_option("action")
-        if args.mixed:
-            page.get_by_role("radio", name="Voice reactions").check()
+        page.get_by_role("button", name="Anime Shorts").wait_for()
         page.screenshot(path=args.output / "home.png")
+        for category in ("Anime", "Movie", "eSports", "Podcast"):
+            page.get_by_role("button", name=category + " Shorts").click()
+            if category != "Podcast":
+                page.get_by_role("button", name="All categories").click()
         start = monotonic()
+        with page.expect_file_chooser() as chooser:
+            page.get_by_role("button", name="Upload a video").click()
+        chooser.value.set_files(source)
+        page.get_by_role("button", name="Pick for me").click()
+        expect(
+            page.locator(".template-grid button:enabled[aria-pressed=true]")
+        ).to_have_count(1)
+        page.get_by_role("button", name="Clean Captions").click()
+        if args.few:
+            page.get_by_label("Vertical camera").select_option("action")
+        page.get_by_role(
+            "radio", name="Voice reactions" if args.mixed else "Auto"
+        ).check()
         with page.expect_response(lambda r: r.url.endswith("/highlights")) as ranked:
-            with page.expect_file_chooser() as chooser:
-                page.get_by_role("button", name="Generate Shorts").click()
-            chooser.value.set_files(source)
+            page.get_by_role("button", name="Generate Shorts").click()
         items = ranked.value.json()["items"]
         assert items, page.locator("main").inner_text()
         ranges = [(c["start_us"] / 1e6, c["end_us"] / 1e6) for c in items]
@@ -620,12 +626,15 @@ def verify(args):
             project = ranked.value.url.split("/projects/")[1].split("/")[0]
             old_urls = shorts.locator("video").evaluate_all("vs => vs.map(v => v.src)")
             page.reload()
+            page.get_by_role("button", name="Podcast Shorts").click()
             page.get_by_text("Use a video from a project").click()
             page.get_by_label("Source project").select_option(project)
             with page.expect_response(
                 lambda r: r.url.endswith("/highlights/analysis")
             ) as cached:
                 page.get_by_role("button", name=source.name, exact=True).click()
+                page.get_by_role("radio", name="Auto").check()
+                page.get_by_role("button", name="Generate Shorts").click()
             assert cached.value.json()["status"] == "succeeded"
             expect(shorts.locator("video")).to_have_count(2, timeout=30000)
             assert (
@@ -727,6 +736,8 @@ def verify(args):
                 lambda r: r.url.endswith("/highlights/analysis")
             ) as cached:
                 page.get_by_role("button", name=source.name, exact=True).click()
+                page.get_by_role("radio", name="Auto").check()
+                page.get_by_role("button", name="Generate Shorts").click()
             job = cached.value.json()
             assert job["status"] == "succeeded" and job["id"] in ranked.value.url
             expect(shorts.locator("video")).to_have_count(2, timeout=15000)

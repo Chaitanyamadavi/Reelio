@@ -13,7 +13,7 @@ from reelio_core.audio_models import (
     Ducking,
     Enhancement,
 )
-from reelio_core.camera_models import CameraEffect, CameraKeyframe
+from reelio_core.camera_models import CameraEffect, CameraKeyframe, OutputLayout
 from reelio_core.camera_models import Transform as CameraTransform
 from reelio_core.cut import AddClip, apply_cut
 from reelio_core.errors import (
@@ -504,10 +504,17 @@ def _audio(asset, ranges, placements, project, request, style, content_end):
 def check_footage(plan):
     """Exclude intro/outro scenes, silence padding and gaps from the floor."""
     video = [part for part in plan.segments if part.asset is not None]
-    if (
-        sum(part.source_duration_us for part in video) < SHORTS_MINIMUM
-        or sum(part.frames for part in video) < 15 * plan.rate
-    ):
+    # Timeline refinements may split a source, or insert a replay. Only
+    # count the union of source ranges for each asset toward the minimum.
+    covered = {}
+    unique = 0
+    for part in sorted(video, key=lambda s: s.source_start_us):
+        start = part.source_start_us
+        end = start + part.source_duration_us
+        cursor = covered.get(part.asset.id, 0)
+        unique += max(0, end - max(cursor, start))
+        covered[part.asset.id] = max(cursor, end)
+    if unique < SHORTS_MINIMUM or sum(part.frames for part in video) < 15 * plan.rate:
         raise InvalidEdit(
             "Generate Shorts requires at least 15 seconds of video after trimming."
         )
@@ -774,6 +781,44 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
         (request.brand or project.timeline.brand or Brand()).logo_asset_id,
     } - {None}
     assets = {item.id: item for item in project.assets}
+    layouts = {}
+    if (
+        sum((bool(request.showcase), bool(request.facecam_id), request.split_screen))
+        > 1
+    ):
+        raise InvalidEdit("Choose a single composition for this batch.")
+    if request.showcase:
+        show = request.showcase
+        for key in (show.artwork_id, show.avatar_id):
+            if key:
+                if key not in assets or assets[key].kind != "image":
+                    raise InvalidEdit("Choose an imported image for artwork or avatar.")
+                asset_ids.add(key)
+        if not show.artwork_id and show.still_us >= (asset.duration_us or 0):
+            raise InvalidEdit("Choose a still inside the source video.")
+        layouts = dict.fromkeys(
+            ("vertical", "horizontal"), OutputLayout(framing="fit", showcase=show)
+        )
+    elif request.facecam_id:
+        face = assets.get(request.facecam_id)
+        if (
+            not face
+            or face.kind != "video"
+            or face.id == asset.id
+            or (face.duration_us or 0) < asset.duration_us
+        ):
+            raise InvalidEdit(
+                "Choose a separate, synchronized facecam covering the full recording."
+            )
+        asset_ids.add(face.id)
+        layouts = dict.fromkeys(
+            ("vertical", "horizontal"),
+            OutputLayout(framing="timeline", facecam_id=face.id),
+        )
+    elif request.split_screen:
+        layouts = dict.fromkeys(
+            ("vertical", "horizontal"), OutputLayout(framing="split")
+        )
     if not asset_ids.issubset(assets):
         raise InvalidEdit("A selected support asset does not exist in this project.")
     if len(set(request.broll_ids)) != len(request.broll_ids):
@@ -896,6 +941,7 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
     tracks = snapshot.project.timeline.tracks
     single = tracks[0].clips[0] if tracks and len(tracks[0].clips) == 1 else None
     short = Short(
+        layouts=layouts,
         minimum_us=SHORTS_MINIMUM if generated else 0,
         duration_us=duration,
         start_us=single.source_start_us if single else None,

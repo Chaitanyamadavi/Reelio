@@ -94,7 +94,22 @@ class CameraEffect(SchemaV1):
         return self
 
 
+class Showcase(SchemaV1):
+    artwork_id: UUID | None = None
+    still_us: Timestamp = 0
+    dim: Unit = 0.48
+    window: Annotated[float, Field(ge=0.5, le=1)] = 0.94
+    channel: Annotated[
+        str, Field(min_length=1, max_length=32, pattern=r"^[^\x00-\x1f]+$")
+    ]
+    handle: Annotated[str, Field(max_length=26, pattern=r"^[^\x00-\x1f]*$")] = ""
+    headline: Annotated[str, Field(max_length=52, pattern=r"^[^\x00-\x1f]*$")] = ""
+    avatar_id: UUID | None = None
+
+
 class OutputLayout(SchemaV1):
+    showcase: Showcase | None = None
+    facecam_id: UUID | None = None
     framing: Literal["timeline", "fit", "fill", "split"] = "timeline"
     x: Unit = 0.5
     y: Unit = 0.5

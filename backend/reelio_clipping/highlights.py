@@ -129,6 +129,7 @@ def _dialogue(source, settings, job):
                     + 0.02 * first.topic_boundary
                     + 0.01 * (i == 0 or first.pause_before_us >= 500_000)
                 ),
+                "components": {**item.components, "thought": float(complete)},
                 "lower_confidence": not strong,
                 "moment_us": last_moment(source, end),
                 "explanations": (reason, *item.explanations),
@@ -684,6 +685,82 @@ def _without_replays(source, ranked):
         yield item
 
 
+def _recover(source, settings, job, cuts, picks, ranked):
+    motion = [_motion(s) for s in source.signals]
+    for a, b in _runs(0.045 <= value for value in motion):
+        peak = max(range(a, b), key=motion.__getitem__)
+        at = source.signals[peak].start_us
+        # A broad motion run already represented by a cut is not a
+        # second highlight just because its peak is far from its midpoint.
+        if any(
+            p.start_us < source.signals[b - 1].end_us
+            and source.signals[a].start_us < p.end_us
+            for p in picks
+        ):
+            continue
+        nearby = motion[max(0, a - 15) : a] + motion[b : b + 15]
+        if not nearby or b - a > 22 or sum(v >= 0.045 for v in motion[a:b]) < 3:
+            continue
+        if median(motion[a:b]) < median(nearby) + 0.035:
+            continue
+        start = max(0, source.signals[a].start_us - SECOND)
+        end = min(source.asset.duration_us, source.signals[b - 1].end_us + SECOND)
+        item = score(source, start, end, settings, "gaming", job, event=True)
+        cut = _context(
+            source,
+            item.model_copy(
+                update={
+                    "moment_us": at,
+                    "score": _unit(0.2 + motion[peak] * 0.2),
+                    "lower_confidence": True,
+                    "explanations": (
+                        "Sustained local motion in a quieter section.",
+                        *item.explanations,
+                    ),
+                }
+            ),
+            job,
+            cuts,
+        )
+        if cut:
+            yield cut
+    # Adjacent visual events can have overlapping shoulders. Try shorter,
+    # asymmetric handles, keeping the event and never cutting a spoken line.
+    for item in ranked:
+        if "payoff" not in item.components or item.excerpt or item in picks:
+            continue
+        for lead in (5, 10):
+            start = max(
+                0,
+                min(
+                    item.moment_us - lead * SECOND,
+                    source.asset.duration_us - SHORTS_MINIMUM,
+                ),
+            )
+            end = start + SHORTS_MINIMUM
+            if start < item.start_us - 3 * SECOND or end > item.end_us + 3 * SECOND:
+                continue
+            # Avoid turning the two shoulders of one event into two cuts.
+            if any(abs(item.moment_us - p.moment_us) < 11 * SECOND for p in picks):
+                continue
+            if start == item.start_us and end == item.end_us:
+                continue
+            cut = _context(
+                source,
+                item.model_copy(
+                    update={
+                        "start_us": start,
+                        "end_us": end,
+                        "lower_confidence": True,
+                    }
+                ),
+                job,
+                cuts,
+            )
+            if cut:
+                yield cut
+
+
 def rank_shorts(source, settings, job, mode, target=SHORTS_TARGET):
     generate = (
         reaction_candidates if mode == "voice_reactions" else highlight_candidates
@@ -693,6 +770,18 @@ def rank_shorts(source, settings, job, mode, target=SHORTS_TARGET):
     cuts = [s.start_us for s in source.signals if s.cuts]
     ranked = []
     for item in generate(source, settings, None, job):
+        if mode == "dialogue":
+            thought = item.components.get("thought")
+            item = item.model_copy(
+                update={
+                    "score": _unit(
+                        0.7 * item.score + 0.3 * thought
+                        if thought is not None
+                        else 0.24 * item.score
+                    ),
+                    "lower_confidence": item.lower_confidence or thought is None,
+                }
+            )
         if mode == "visual_first":
             c = item.components
             if "payoff" in c:
@@ -721,6 +810,19 @@ def rank_shorts(source, settings, job, mode, target=SHORTS_TARGET):
     )
     ranked = list(_without_replays(source, ranked))
     picks = distinct_picks(ranked, limit=target, duration_us=source.asset.duration_us)
+    if len(picks) < target and mode != "voice_reactions":
+        # Revisit quieter regions using local contrast, including activity that
+        # never reached the absolute threshold on the first pass.
+        extra = list(_recover(source, settings, job, cuts, picks, ranked))
+        if extra:
+            ranked = list(
+                _without_replays(
+                    source, [*ranked, *sorted(extra, key=lambda c: -c.score)]
+                )
+            )
+            picks = distinct_picks(
+                ranked, limit=target, duration_us=source.asset.duration_us
+            )
     pool = deduplicate(ranked, settings.limit, preferred=picks)
     reason = None
     if len(picks) < target:

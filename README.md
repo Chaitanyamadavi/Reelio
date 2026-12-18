@@ -7,7 +7,7 @@ transcribe speech, animate graphics, mix audio, and export a styled MP4 from the
 
 ## Local installation
 
-Use the npm CLI to run the compiled browser editor and backend from a single loopback address. The CLI uses an isolated Python environment and keeps projects outside npm caches. Drop one local video on **Generate Shorts** for up to 15 editable clips in 9:16 and 16:9. No prompt, account or model download is required. Manual editing, templates and optional agent-assisted editing are also available. [Browser-led editing guide](docs/automation-first.md)
+Use the npm CLI to run the compiled browser editor and backend from a single loopback address. The CLI uses an isolated Python environment and keeps projects outside npm caches. Choose a Shorts category, upload a video and pick a template for up to 15 editable clips in 9:16 and 16:9. No prompt, account or model download is required. Manual editing, templates and optional agent-assisted editing are also available. [Browser-led editing guide](docs/automation-first.md)
 
 ```sh
 npm ci
@@ -76,7 +76,13 @@ A standalone static host for the built frontend would need to route
 
 ## Generate Shorts
 
-Choose a file or drag it onto **Generate Shorts**. Reelio copies the video to its local project store, analyzes the full duration in one-minute chunks and shows thumbnails and source ranges. It renders the selected pair one at a time in Eco mode. Keep the page open while it works. To try again with saved analysis, use **Resume generation** after cancelling or **Use a video from a project** on the homepage. Importing a new file creates a new project.
+Choose **Anime**, **Podcast**, **Movie** or **eSports** on Home. Upload a video, choose the count and select one template for the batch. **Pick for me** randomly selects an available template. You can switch before clicking **Generate Shorts**. To use **Two-Speaker Split**, confirm both speakers are in the same frame. **Gameplay + Facecam** needs a separate video synchronized from the start and at least as long as the main recording.
+
+**Anime Showcase** fits the entire picture in a centered window. Select a source still or local image, then set the dimming, window size and channel header. **Save branding preset** remembers the channel, handle, headline and avatar in this browser. Formatted previews and exports composite the header and backdrop around the captioned video. **Original quality** keeps the source canvas. Use **Refine with AI** on a draft for optional agent editing.
+
+Reelio can use an existing transcript, a cached local speech model or an uploaded SRT, VTT or JSON transcript. Without timed speech, it still ranks picture and sound and skips unavailable captions. Podcast defaults to **Complete thoughts**, which prioritizes timed hooks and answers. The other three categories default to **Visual-first**.
+
+Reelio copies the video to its local project store, analyzes the full duration in one-minute chunks and shows thumbnails and source ranges. It renders the selected pair one at a time in Eco mode. Keep the page open while it works. To try again with saved analysis, use **Resume generation** after cancelling or **Use a video from a project** on the upload screen. Importing a new file creates a new project.
 
 **Auto** looks for action, complete dialogue and strong changes in vocal delivery. It gives extra weight to motion near a vocal reaction. Choose a target of 1–15 distinct moments, with 10 as the default. Each generated Short needs at least 15 seconds of source footage. Nearby cuts may share some setup or aftermath when the payoffs differ. If fewer qualify, it shows how many it found and why. Use the shared play control when both previews are ready.
 
@@ -90,8 +96,8 @@ Choose a thumbnail to compare the 360 × 640 and 640 × 360 previews. They share
 
 **Edit** trims a continuous pick and corrects timed captions in a single history entry. For multi-scene templates, use **Open timeline**. After a timeline change in another tab, generate again from the existing project video to load the saved revision. Changing a layout or saving timeline edits clears approval.
 
-- **Export Vertical** produces 720 × 1280. The default camera centers the crop.
-- **Export Horizontal** produces 1280 × 720. The default fits the whole picture, with padding as needed.
+- **Export Vertical** produces 720 × 1280. The template sets the initial camera.
+- **Export Horizontal** produces 1280 × 720. Most templates fit the whole picture, with padding as needed.
 - **Original quality** keeps the full source frame at its original dimensions and aspect ratio. The renderer supports even dimensions up to 3840 pixels per side and 4K UHD total pixels.
 
 The three options re-encode the same cut and audio on a 30 fps timeline. Check multiple clips to export vertical, horizontal or both in sequence. Each completed file gets its own download link.

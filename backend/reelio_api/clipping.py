@@ -251,7 +251,7 @@ def analyze_highlights(
 
 class HighlightRank(RevisionRequest):
     target: Annotated[int, Field(ge=1, le=15, strict=True)] = SHORTS_TARGET
-    mode: Literal["auto", "voice_reactions", "visual_first"] = "auto"
+    mode: Literal["auto", "voice_reactions", "visual_first", "dialogue"] = "auto"
 
 
 class HighlightPicks(Candidates):
@@ -628,6 +628,12 @@ def save_layout(
     with Repository(projects, project_id).connect(write=True) as db:
         short = _short(db, short_id)
         projects.export_snapshot(short_id, body.revision)
+        original = short.layouts.get(format, OutputLayout())
+        if (body.layout.showcase, body.layout.facecam_id) != (
+            original.showcase,
+            original.facecam_id,
+        ):
+            raise InvalidEdit("Change composition assets when choosing a template.")
         return _save_short(
             db,
             short,
@@ -659,6 +665,7 @@ def preview_short(
         body.revision,
         mode=body.mode,
         preview=True,
+        minimum_us=short.minimum_us,
         layout=output_layout(body.format, short.layouts.get(body.format)),
     )
 

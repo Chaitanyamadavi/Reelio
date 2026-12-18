@@ -959,6 +959,12 @@ def test_five_minute_highlights(tmp_path, ffprobe):
     source = source_data(repo, job.id, asset)
     request = CandidateRequest(revision=0, limit=40)
     picks, pool, reason = rank_shorts(source, request, job.id, "auto", 10)
+    for mode in ("visual_first", "dialogue"):
+        prioritized, _, shortfall = rank_shorts(source, request, job.id, mode, 10)
+        assert len(prioritized) == 10 and shortfall is None
+        assert ("thought" if mode == "dialogue" else "payoff") in prioritized[
+            0
+        ].components
     assert len(picks) == 10 and reason is None, [
         (c.moment_us, c.explanations[0]) for c in picks
     ]
@@ -1034,7 +1040,11 @@ def test_five_minute_highlights(tmp_path, ffprobe):
     try:
         for preview in (True, False):
             submitted = renders.start(
-                store, last.project_id, last.revision, preview=preview
+                store,
+                last.project_id,
+                last.revision,
+                preview=preview,
+                minimum_us=last.minimum_us,
             )
 
             def finished():

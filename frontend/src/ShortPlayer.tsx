@@ -80,7 +80,8 @@ function Pane({expanded, toggle, project, short, format, aspect, disabled, save,
     <div className="short-screen" data-vertical={vertical}>
       {preview.src ? <video ref={video} src={preview.src} aria-label={format + " preview"} playsInline muted={!vertical}
         onLoadedMetadata={e => { e.currentTarget.currentTime = time; onReady() }}
-        onTimeUpdate={vertical ? onTime : undefined} onEnded={pause} onError={() => { pause(); preview.failed() }}
+        onTimeUpdate={vertical ? onTime : undefined} onEnded={vertical ? pause : undefined}
+        onError={() => { pause(); preview.failed() }}
         onPointerDown={e => {
           if (disabled) return
           e.currentTarget.setPointerCapture(e.pointerId)
@@ -95,7 +96,9 @@ function Pane({expanded, toggle, project, short, format, aspect, disabled, save,
           const rect = e.currentTarget.getBoundingClientRect()
           // Ignore the letterboxing around the actual output canvas.
           const ratio = vertical ? 9 / 16 : 16 / 9
-          const height = Math.min(rect.height, rect.width / ratio)
+          // Drag distances refer to the inner picture when using Showcase.
+          const fraction = layout.showcase ? .74 * layout.showcase.window : 1
+          const height = Math.min(rect.height, rect.width / ratio) * fraction
           const width = height * ratio
           const scale = Math.max(width / aspect, height)
           const clamp = (point:number, span:number) => Math.max(span / 2, Math.min(1 - span / 2, point))
@@ -170,6 +173,7 @@ export default function ShortPlayer(props: Props) {
     setPlaying(false)
   }
   function seek(next: number) {
+    if (horizontal.current) horizontal.current.playbackRate = 1
     for (const v of [vertical.current, horizontal.current]) if (v) v.currentTime = next
     setTime(next)
   }
@@ -177,7 +181,16 @@ export default function ShortPlayer(props: Props) {
     const a = vertical.current, b = horizontal.current
     if (!a) return
     setTime(a.currentTime)
-    if (b && !b.seeking && Math.abs(a.currentTime - b.currentTime) > .05) b.currentTime = a.currentTime
+    if (!b || !b.readyState) return
+    // The audible player owns the clock and the end of the clip. Ease out
+    // small decoder differences without repeatedly seeking the muted video.
+    const drift = a.currentTime - b.currentTime
+    if (a.paused || a.ended || Math.abs(drift) > .1) {
+      b.playbackRate = 1
+      if (!b.seeking && Math.abs(drift) > .001) b.currentTime = a.currentTime
+    } else if (!a.seeking && !b.seeking) {
+      b.playbackRate = Math.abs(drift) < .01 ? 1 : 1 + Math.max(-.06, Math.min(.06, drift))
+    }
   }
   async function play() {
     const a = vertical.current, b = horizontal.current
@@ -186,7 +199,7 @@ export default function ShortPlayer(props: Props) {
       return
     }
     setError("")
-    if (a.ended || b.ended) seek(0)
+    if (a.ended) seek(0)
     else if (Math.abs(a.currentTime - b.currentTime) > .01) b.currentTime = a.currentTime
     b.muted = true
     setPlaying(true)

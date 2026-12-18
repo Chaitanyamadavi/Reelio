@@ -1,0 +1,570 @@
+import { useEffect, useRef, useState } from "react"
+import { ArrowLeft, ArrowUpFromLine, Check, Shuffle } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { importAsset, type MediaAsset } from "@/lib/projects"
+import { clippingSend, transcriptCues, uploadLongRecording } from "@/lib/clipping"
+import { describe, prepareSource, type RankingMode, type Source, type Treatment } from "@/lib/shorts"
+import { categories, treatment, type Branding, type Template } from "@/lib/shortTemplates"
+import ShortCategories from "@/ShortCategories"
+import { ExistingVideo } from "@/ExistingVideo"
+
+const presetKey = "reelio:shorts:branding"
+const defaults = { channel: "My Channel", handle: "", headline: "" }
+function loadBrand(): Branding {
+  try {
+    return JSON.parse(localStorage.getItem(presetKey) ?? "null") ?? defaults
+  } catch {
+    return defaults
+  }
+}
+
+function thumbnail(project: string, asset: MediaAsset, at: number) {
+  return `/api/projects/${project}/assets/${asset.id}/thumbnail?at_us=${at}`
+}
+
+function Sample({
+  template,
+  src,
+  face,
+  channel,
+  art,
+  dim,
+  size,
+}: {
+  template: Template
+  src: string
+  face?: string
+  channel: string
+  art?: string
+  dim: number
+  size: number
+}) {
+  return (
+    <span
+      className="template-sample"
+      data-style={template.composition || template.camera}
+      data-caption={template.caption}
+      aria-hidden
+    >
+      {template.composition === "showcase" && (
+        <>
+          <img className="sample-bg" alt="" src={art ?? src} style={{ opacity: 1 - dim }} />
+          <b>{channel}</b>
+        </>
+      )}
+      <img
+        alt=""
+        src={src}
+        style={template.composition === "showcase" ? { width: size * 100 + "%" } : undefined}
+      />
+      {template.composition === "split" && <img alt="" src={src} />}
+      {template.composition === "facecam" &&
+        (face ? <img className="sample-face" alt="" src={face} /> : <b className="sample-face">+</b>)}
+      <span>
+        One more <em>moment</em>
+      </span>
+    </span>
+  )
+}
+
+type Ready = { project: string; asset: MediaAsset }
+type Props = {
+  start: (source: Ready, mode: RankingMode, target: number, style: Treatment) => void
+  category?: string
+  choose: (category: string) => void
+}
+
+export default function ShortSetup({ start, category, choose }: Props) {
+  const input = useRef<HTMLInputElement>(null)
+  const active = useRef<AbortController | null>(null)
+  useEffect(() => () => active.current?.abort(), [])
+  const [dragging, drag] = useState(false)
+  const [source, setSource] = useState<Ready>()
+  const [progress, report] = useState("")
+  const [error, fail] = useState("")
+  const [partial, resume] = useState<Source>()
+  const [mode, setMode] = useState<RankingMode>(category === "Podcast" ? "dialogue" : "visual_first")
+  const [target, setTarget] = useState(10)
+  const [camera, setCamera] = useState("")
+  const [index, select] = useState(0)
+  const [brand, update] = useState<Branding>(loadBrand)
+  const [saved, save] = useState(false)
+  const [still, setStill] = useState(0)
+  // Debounce source seeks so a slider gesture does not launch a decoder for every pixel.
+  const [sample, setSample] = useState(still)
+  useEffect(() => {
+    const timer = setTimeout(() => setSample(still), 180)
+    return () => clearTimeout(timer)
+  }, [still])
+  const [dim, setDim] = useState(0.48)
+  const [size, resize] = useState(0.94)
+  const [art, setArt] = useState<{ file: File; url: string }>()
+  const [face, setFace] = useState<MediaAsset>()
+  const [subs, setSubs] = useState<File>()
+  const [two, setTwo] = useState(false)
+  useEffect(
+    () => () => {
+      if (art) URL.revokeObjectURL(art.url)
+    },
+    [art],
+  )
+  async function run(label: string, work: (signal: AbortSignal) => Promise<void>) {
+    if (active.current) return
+    const controller = new AbortController()
+    active.current = controller
+    fail("")
+    report(label)
+    try {
+      await work(controller.signal)
+    } catch (error) {
+      fail(controller.signal.aborted ? "Cancelled." : describe(error))
+    } finally {
+      active.current = null
+      report("")
+    }
+  }
+
+  function load(next: Source) {
+    void run("Opening video", async (signal) => {
+      const video = await prepareSource(
+        next,
+        signal,
+        (stage, p) => report(stage + (p != null ? ` · ${p}%` : "")),
+        resume,
+      )
+      setSource(video)
+      resume(undefined)
+      const at = Math.floor((video.asset.duration_us ?? 0) * 0.35)
+      setStill(at)
+      setSample(at)
+    })
+  }
+
+  function files(list: FileList | null) {
+    const file = list?.[0]
+    if (
+      !file ||
+      list?.length !== 1 ||
+      !file.size ||
+      !(file.type.startsWith("video/") || /\.(mp4|m4v|mov|mkv|webm)$/i.test(file.name))
+    ) {
+      fail("Choose one non-empty video file, such as MP4, MOV or WebM.")
+      return
+    }
+    load({ file })
+  }
+
+  if (!category) return <ShortCategories choose={choose} />
+  const options = categories[category]
+  const template = options[index]
+  const showcase = template.composition === "showcase"
+  const duration = source?.asset.duration_us ?? 0
+  const compatible = (t: Template) =>
+    (t.composition !== "showcase" || !!brand.channel.trim()) &&
+    (t.composition !== "facecam" || !!face) &&
+    (t.composition !== "split" || two)
+  const choices = options.filter(compatible)
+  const notice = (
+    <>
+      {progress && (
+        <p role="status">
+          {progress}{" "}
+          <Button size="sm" variant="outline" onClick={() => active.current?.abort()}>
+            Cancel
+          </Button>
+        </p>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </>
+  )
+
+  function generate({ project, asset }: Ready) {
+    void run("Preparing template", async (signal) => {
+      if (subs) {
+        if (subs.size > 16 * 1024 * 1024) throw new Error("Choose a transcript up to 16 MiB.")
+        await clippingSend(
+          project,
+          "/inputs/transcript",
+          { asset_id: asset.id, cues: transcriptCues(subs.name, await subs.text()) },
+          "PUT",
+          signal,
+        )
+      }
+      const { channel, handle, headline, avatar } = brand
+      let avatar_id
+      if (showcase && avatar) {
+        const bytes = Uint8Array.from(atob(avatar.split(",")[1]), (c) => c.charCodeAt(0))
+        avatar_id = (await importAsset(project, new File([bytes], "avatar.png"), signal)).id
+      }
+      const show = showcase
+        ? {
+            channel: channel.trim(),
+            handle: handle.trim(),
+            headline: headline.trim(),
+            avatar_id,
+            dim,
+            window: size,
+            still_us: still,
+            artwork_id: art ? (await importAsset(project, art.file, signal)).id : undefined,
+          }
+        : undefined
+      signal.throwIfAborted()
+      start(
+        { project, asset },
+        mode,
+        target,
+        treatment(
+          template,
+          template.composition ? "" : camera,
+          show,
+          template.composition === "facecam" ? face?.id : undefined,
+        ),
+      )
+    })
+  }
+
+  function avatarFile(file: File) {
+    void run("Preparing avatar", async () => {
+      const image = await createImageBitmap(file)
+      const canvas = document.createElement("canvas")
+      canvas.width = canvas.height = 192
+      const size = Math.min(image.width, image.height)
+      canvas
+        .getContext("2d")!
+        .drawImage(image, (image.width - size) / 2, (image.height - size) / 2, size, size, 0, 0, 192, 192)
+      image.close()
+      update({ ...brand, avatar: canvas.toDataURL() })
+      save(false)
+    })
+  }
+
+  return (
+    <section className="short-setup">
+      <Button variant="ghost" disabled={!!progress} onClick={() => choose("")}>
+        <ArrowLeft />
+        All categories
+      </Button>
+      <h1>{category} Shorts</h1>
+      {!source ? (
+        <>
+          <div
+            className="shorts-drop"
+            data-dragging={dragging}
+            onDragOver={(e) => {
+              e.preventDefault()
+              drag(true)
+            }}
+            onDragLeave={() => drag(false)}
+            onDrop={(e) => {
+              e.preventDefault()
+              drag(false)
+              files(e.dataTransfer.files)
+            }}
+          >
+            <input
+              ref={input}
+              type="file"
+              hidden
+              aria-label="Local video"
+              accept="video/*,.mkv,.mov,.webm,.mp4"
+              onChange={(e) => {
+                files(e.target.files)
+                e.target.value = ""
+              }}
+            />
+            <Button size="lg" disabled={!!progress} onClick={() => input.current?.click()}>
+              <ArrowUpFromLine />
+              Upload a video
+            </Button>
+            <p>{dragging ? "Drop to import" : "Or drop a video here"}</p>
+            <small>At least 15 seconds · Processed locally</small>
+            {!progress && partial?.file && (
+              <p>
+                <Button variant="outline" onClick={() => load(partial)}>
+                  Resume import
+                </Button>
+              </p>
+            )}
+          </div>
+          {notice}
+          {!progress && <ExistingVideo choose={load} />}
+        </>
+      ) : (
+        <>
+          <div className="source-info">
+            <strong>{source.asset.filename}</strong>
+            <span>
+              {Math.floor(duration / 60e6)}:{String(Math.floor(duration / 1e6) % 60).padStart(2, "0")}
+            </span>
+            <Button
+              variant="outline"
+              disabled={!!progress}
+              onClick={() => {
+                setSource(undefined)
+                setFace(undefined)
+                setArt(undefined)
+                setSubs(undefined)
+                select(0)
+                fail("")
+                setTwo(false)
+              }}
+            >
+              Change video
+            </Button>
+          </div>
+          {duration < 15e6 ? (
+            <p role="alert">Generate Shorts needs at least 15 seconds of video. Choose a longer recording.</p>
+          ) : (
+            <fieldset disabled={!!progress} className="setup-fields">
+              <div className="setup-row">
+                <label>
+                  Target Shorts{" "}
+                  <select value={target} onChange={(e) => setTarget(+e.target.value)}>
+                    {Array.from({ length: 15 }, (_, i) => (
+                      <option key={i}>{i + 1}</option>
+                    ))}
+                  </select>
+                </label>
+                <fieldset className="shorts-mode">
+                  <legend className="sr-only">Highlight ranking</legend>
+                  {(
+                    [
+                      ["auto", "Auto"],
+                      ["visual_first", "Visual-first"],
+                      ["dialogue", "Complete thoughts"],
+                      ["voice_reactions", "Voice reactions"],
+                    ] as const
+                  ).map(([key, name]) => (
+                    <label key={key}>
+                      <input name="ranking" type="radio" checked={mode === key} onChange={() => setMode(key)} />
+                      {name}
+                    </label>
+                  ))}
+                </fieldset>
+              </div>
+              {category === "eSports" && (
+                <label>
+                  Facecam · same start and full duration{" "}
+                  <input
+                    type="file"
+                    accept="video/*"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0]
+                      setFace(undefined)
+                      if (template.composition === "facecam") select(0)
+                      if (file)
+                        void run("Importing facecam", async (signal) => {
+                          const cam = await uploadLongRecording(source.project, file, signal, false, (p) =>
+                            report("Importing facecam · " + Math.round(100 * p) + "%"),
+                          )
+                          if (cam.kind !== "video" || (cam.duration_us ?? 0) < duration)
+                            throw new Error("Facecam must cover the whole source video.")
+                          setFace(cam)
+                        })
+                    }}
+                  />
+                </label>
+              )}
+              {category === "Podcast" && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={two}
+                    onChange={(e) => {
+                      setTwo(e.target.checked)
+                      if (!e.target.checked && template.composition === "split") select(0)
+                    }}
+                  />{" "}
+                  My video shows two speakers side by side
+                </label>
+              )}
+              <div className="setup-row">
+                <h2>Pick a template</h2>
+                <Button
+                  variant="outline"
+                  onClick={() => select(options.indexOf(choices[Math.floor(Math.random() * choices.length)]))}
+                >
+                  <Shuffle />
+                  Pick for me
+                </Button>
+              </div>
+              <div className="template-grid">
+                {options.map((t, i) => (
+                  <button
+                    type="button"
+                    key={t.name}
+                    aria-label={t.name}
+                    aria-pressed={i === index}
+                    disabled={!compatible(t) && t.composition !== "showcase"}
+                    onClick={() => select(i)}
+                  >
+                    <Sample
+                      template={t}
+                      src={thumbnail(source.project, source.asset, sample)}
+                      face={face && thumbnail(source.project, face, sample)}
+                      channel={brand.channel}
+                      art={art?.url}
+                      dim={dim}
+                      size={size}
+                    />
+                    <strong>
+                      {t.name} {i === index && <Check size={16} />}
+                    </strong>
+                    <small>{t.needs}</small>
+                  </button>
+                ))}
+              </div>
+              {showcase && (
+                <div className="show-options">
+                  <div>
+                    <img
+                      className="art-preview"
+                      alt="Backdrop"
+                      src={art ? art.url : thumbnail(source.project, source.asset, sample)}
+                    />
+                    <label>
+                      Source still · {(still / 1e6).toFixed(1)} s
+                      <input
+                        type="range"
+                        min="0"
+                        max={duration - 250000}
+                        step="100000"
+                        disabled={!!art}
+                        value={still}
+                        onChange={(e) => setStill(+e.target.value)}
+                      />
+                    </label>
+                    <label hidden={!!art}>
+                      Or local artwork
+                      <input
+                        key={art?.url}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0]
+                          if (file) setArt({ file, url: URL.createObjectURL(file) })
+                        }}
+                      />
+                    </label>
+                    {art && (
+                      <Button variant="outline" onClick={() => setArt(undefined)}>
+                        Use source still
+                      </Button>
+                    )}
+                    <label>
+                      Dimming · {Math.round(dim * 100)}%
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step=".01"
+                        value={dim}
+                        onChange={(e) => setDim(+e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      Window size · {Math.round(size * 100)}%
+                      <input
+                        type="range"
+                        min=".5"
+                        max="1"
+                        step=".01"
+                        value={size}
+                        onChange={(e) => resize(+e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <div>
+                    {(["channel", "handle", "headline"] as const).map((key, i) => (
+                      <label key={key}>
+                        {["Channel name", "@handle (optional)", "Headline (optional)"][i]}
+                        <input
+                          type="text"
+                          value={brand[key]}
+                          maxLength={[32, 26, 52][i]}
+                          onChange={(e) => {
+                            update({ ...brand, [key]: e.target.value })
+                            save(false)
+                          }}
+                        />
+                      </label>
+                    ))}
+                    <label>
+                      Avatar (optional)
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0]
+                          if (file) avatarFile(file)
+                        }}
+                      />
+                    </label>
+                    {brand.avatar && (
+                      <Button
+                        variant="ghost"
+                        onClick={() => {
+                          update({ ...brand, avatar: undefined })
+                          save(false)
+                        }}
+                      >
+                        <img width="28" alt="" src={brand.avatar} />
+                        Remove avatar
+                      </Button>
+                    )}
+                    <Button
+                      variant="outline"
+                      disabled={!brand.channel.trim()}
+                      onClick={() => {
+                        try {
+                          localStorage.setItem(presetKey, JSON.stringify(brand))
+                          save(true)
+                        } catch {
+                          fail("Could not save branding on this device.")
+                        }
+                      }}
+                    >
+                      {saved ? "Preset saved on this device" : "Save branding preset"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {!template.composition && (
+                <label>
+                  Vertical camera{" "}
+                  <select value={camera} onChange={(e) => setCamera(e.target.value)}>
+                    <option value="">Template default</option>
+                    <option value="action">Follow action by shot</option>
+                    <option value="face">Track speaker · OpenCV</option>
+                    <option value="center">Center</option>
+                    <option value="fit">Fit</option>
+                  </select>
+                </label>
+              )}
+              <details>
+                <summary>Captions use a saved transcript or cached local speech model. Add subtitles</summary>
+                <label>
+                  Timed transcript{" "}
+                  <input type="file" accept=".srt,.vtt,.json" onChange={(e) => setSubs(e.target.files?.[0])} />
+                </label>
+              </details>
+              <div className="setup-row">
+                <strong>
+                  {template.name} · up to {target} shorts
+                </strong>
+                <Button
+                  size="lg"
+                  disabled={!compatible(template) || (showcase && !brand.channel.trim())}
+                  onClick={() => generate(source)}
+                >
+                  Generate Shorts
+                </Button>
+              </div>
+            </fieldset>
+          )}
+          {notice}
+        </>
+      )}
+    </section>
+  )
+}
