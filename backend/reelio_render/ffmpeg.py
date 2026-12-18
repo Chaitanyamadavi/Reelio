@@ -16,7 +16,7 @@ from reelio_core.camera import output_resolution
 from reelio_core.camera_models import CameraEffect, OutputLayout
 from reelio_core.cut import clip_duration, clip_end, ordered_clips, validate_no_overlaps
 from reelio_core.errors import InvalidEdit, UnsupportedExport
-from reelio_core.models import MediaAsset, Project, Resolution
+from reelio_core.models import MediaAsset, Project, Resolution, TextStyle
 from reelio_core.probe import IMAGE_FORMATS
 from reelio_core.typography import TextOccurrence, resolve_text
 from reelio_core.visual_models import VisualSettings
@@ -230,6 +230,50 @@ def build_plan(
     ):
         raise UnsupportedExport("A text element extends beyond the exported timeline.")
     text = resolve_text(project.timeline)
+    # Core installations can render simple title shots without Chromium.
+    # Keep the authored scenes intact in the project and history.
+    graphics = []
+    for scene in project.timeline.scenes:
+        if scene.title_animation is None or any(
+            layer.kind not in {"text", "audio"} for layer in scene.layers
+        ):
+            graphics.append(scene)
+            continue
+        for layer in scene.layers:
+            if layer.kind != "text" or not layer.text.strip():
+                continue
+            start = max(0, layer.start_us - scene.content_offset_us)
+            end = min(
+                scene.duration_us,
+                (layer.end_us or scene.content_duration_us or scene.duration_us)
+                - scene.content_offset_us,
+            )
+            if end <= start:
+                continue
+            text += (
+                TextOccurrence(
+                    element_id=layer.id,
+                    text=layer.text,
+                    start_us=scene.start_us + start,
+                    end_us=scene.start_us + end,
+                    style=TextStyle(
+                        font_weight="bold",
+                        font_size=layer.font_size or 44,
+                        animation=scene.title_animation,
+                        x=max(0, min(100, round(layer.transform.x))),
+                        y=max(0, min(100, round(layer.transform.y))),
+                        colour=layer.colour or "#FFFFFF",
+                    ),
+                ),
+            )
+    if len(graphics) != len(project.timeline.scenes):
+        project = project.model_copy(
+            update={
+                "timeline": project.timeline.model_copy(
+                    update={"scenes": tuple(graphics)}
+                )
+            }
+        )
     if any(ass_tick(item.end_us) <= ass_tick(item.start_us) for item in text):
         raise UnsupportedExport("A visible text interval is too short for ASS timing.")
     visual = project.timeline.visual

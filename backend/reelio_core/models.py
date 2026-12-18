@@ -139,7 +139,24 @@ Keyword = Annotated[
 Keywords = Annotated[tuple[Keyword, ...], Field(max_length=30)]
 
 
+Animation = Literal["none", "fade", "pop", "slide", "reveal"]
+AnimationMs = Annotated[int, Field(strict=True, ge=40, le=2000)]
+
+
+class WordAccent(SchemaV1):
+    index: Annotated[int, Field(strict=True, ge=0, le=2048)]
+    colour: Colour | None = None
+    scale: Annotated[int, Field(strict=True, ge=60, le=180)] = 125
+    glow: Stroke = 0
+    animation: Animation = "pop"
+    duration_ms: AnimationMs = 180
+
+
 class TextStyle(SchemaV1):
+    accents: Annotated[tuple[WordAccent, ...], Field(max_length=256)] = ()
+    animation: Animation = "none"
+    duration_ms: AnimationMs = 200
+    glow: Stroke = 0
     font_family: FontFamily = "DejaVu Sans"
     font_size: FontSize = 42
     font_weight: Literal["normal", "bold"] = "normal"

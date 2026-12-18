@@ -52,8 +52,8 @@ export function loadProject(id: string, signal?: AbortSignal) {
   return request<Project>(`/${encodeURIComponent(id)}`, { signal })
 }
 
-export function createProject(name: string) {
-  return postJson<Project>("", { name })
+export function createProject(name: string, settings?: Partial<Project["settings"]>) {
+  return postJson<Project>("", { name, settings })
 }
 
 export function assetUrl(projectId: string, assetId: string) {
@@ -89,7 +89,7 @@ export type Timeline = {
   visual?: import("@/lib/visual").Visual
   output_aspect_ratio?: import("@/lib/camera").Aspect
   transitions?: { id: string }[]
-  text?: { id: string; start_us: number; end_us: number; asset_id: string | null; text: string; style: import("@/lib/typography").TextStyle }[]
+  text?: { words?: {text:string; start_us:number; end_us:number}[]; id: string; start_us: number; end_us: number; asset_id: string | null; text: string; style: import("@/lib/typography").TextStyle }[]
   motion?: import("@/lib/motion").MotionElement[]
 }
 export type TimelineState = {

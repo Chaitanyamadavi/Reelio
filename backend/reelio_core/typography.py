@@ -95,11 +95,11 @@ def edit_text(
             if (
                 changes.get("words") == ()
                 and isinstance(style, TextStyle)
-                and style.effect != "none"
+                and (style.effect != "none" or style.accents)
             ):
                 changes = {
                     **changes,
-                    "style": style.model_copy(update={"effect": "none"}),
+                    "style": style.model_copy(update={"effect": "none", "accents": ()}),
                 }
             items[index] = TextElement.model_validate({**dict(item), **changes})
         except ValidationError as error:
@@ -200,6 +200,18 @@ def resolve_text(timeline: Timeline) -> tuple[TextOccurrence, ...]:
             text = item.text
             if cropped and visible:
                 text = text[visible[0][1][0] : visible[-1][1][1]]
+            style = item.style
+            if cropped and visible and style.accents:
+                first = spans.index(visible[0][1])
+                style = style.model_copy(
+                    update={
+                        "accents": tuple(
+                            accent.model_copy(update={"index": accent.index - first})
+                            for accent in style.accents
+                            if first <= accent.index < first + len(visible)
+                        )
+                    }
+                )
             words = tuple(
                 word.model_copy(
                     update={
@@ -214,6 +226,7 @@ def resolve_text(timeline: Timeline) -> tuple[TextOccurrence, ...]:
                     **{
                         **data,
                         "clip_id": clip.id,
+                        "style": style,
                         "text": text,
                         "start_us": start + offset,
                         "end_us": end + offset,

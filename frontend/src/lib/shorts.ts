@@ -3,7 +3,7 @@ import {
   type Analysis, type Batch, type Candidate, type Candidates, type Short, type Variant,
 } from "@/lib/clipping"
 import {
-  cancelExport, createProject, exportStatus, exportVideoUrl,
+  ProjectRequestError, cancelExport, createProject, exportStatus, exportVideoUrl,
   type ExportStatus, type MediaAsset,
 } from "@/lib/projects"
 
@@ -23,8 +23,22 @@ export function describe(error: unknown) {
   return error instanceof Error ? error.message : "Reelio could not finish this step. Try again."
 }
 
+// Retry only explicit local worker contention. A failed network request may have started a job.
+export async function queueLocal<T>(start:()=>Promise<T>, signal:AbortSignal, report:Progress): Promise<T> {
+  for (;;) {
+    signal.throwIfAborted()
+    try {
+      return await start()
+    } catch (error) {
+      if (!(error instanceof ProjectRequestError && error.status === 409 && /processing media|already running/.test(error.message))) throw error
+      report("Waiting for render slot…")
+      await new Promise(resolve=>setTimeout(resolve,450))
+    }
+  }
+}
+
 // Wait for job creation even if cancelled in flight, so we can stop the actual worker.
-async function follow<T extends Analysis | ExportStatus | Batch["items"][number]>(
+export async function follow<T extends Analysis | ExportStatus | Batch["items"][number]>(
   job: T, signal: AbortSignal, report: (job: T) => void, read: () => Promise<T>, cancel: () => Promise<unknown>,
 ) {
   let cancelling = false
@@ -109,7 +123,7 @@ export async function generateShorts(
   }
   progress("Checking saved analysis")
   const faces = treatment.style.camera === "face"
-  const job = await clippingSend<Analysis>(project, "/highlights/analysis", {asset_id:asset.id, faces})
+  const job = await queueLocal(()=>clippingSend<Analysis>(project, "/highlights/analysis", {asset_id:asset.id, faces}),signal,progress)
   const path = `/analyses/${job.id}`
   const analysis = await follow(job, signal,
     current => progress(`${current.stage} · ${current.completed_chunks} of ${current.total_chunks} sections complete`, current.progress),
@@ -127,7 +141,7 @@ export async function generateShorts(
   const pool = {treatment, path, revision:ranked.revision, alternatives:ranked.alternatives ?? []}
   const drafts: Draft[] = []
   const failures: string[] = []
-  const warning = faces && analysis.sampled_faces === false ? "Speaker tracking unavailable. Using center framing. Install the OpenCV camera extra to enable tracking." : ""
+  const warning = [analysis.speech_unavailable ? "Local transcription stopped. Remaining sections use picture and audio evidence." : "", faces && analysis.sampled_faces === false ? "Speaker tracking unavailable. Using center framing. Install the OpenCV camera extra to enable tracking." : ""].filter(Boolean).join(" ")
   // Small groups let the first pair render while more timelines are built.
   const create = async (items: Candidate[]) => {
     signal.throwIfAborted()

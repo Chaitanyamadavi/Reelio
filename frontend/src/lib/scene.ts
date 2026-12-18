@@ -10,6 +10,7 @@ export type Options = {
 }
 
 export type BoardShot = {
+  tool?: "Remotion"|"FFmpeg"
   template: string; description?: string; required_assets?: string[]
   narration?: string; audio_cue?: string; audio_asset_id?: string | null
   transition?: Scene["transition"]; options: Options

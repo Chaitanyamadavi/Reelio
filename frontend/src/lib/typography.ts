@@ -8,7 +8,13 @@ export const presets: [Preset, string][] = [
 type Model = "tiny" | "base" | "small"
 export type ModelSizes = Record<Model, number>
 
+export type Animation = "none" | "fade" | "pop" | "slide" | "reveal"
+export type Accent = {index:number; colour?:string|null; scale:number; glow:number; animation:Animation;duration_ms:number}
 export type TextStyle = {
+  animation?: Animation
+  accents?: Accent[]
+  duration_ms?:number
+  glow?:number
   font_family: string
   font_size: number
   font_weight: "normal" | "bold"

@@ -12,7 +12,7 @@ Use the npm CLI to run the compiled browser editor and backend from a single loo
 ```sh
 npm ci
 npm run pack:cli
-npm exec --ignore-scripts --package ./artifacts/cli-distribution/reelio-0.15.3.tgz -- reelio
+npm exec --ignore-scripts --package ./artifacts/cli-distribution/reelio-0.15.5.tgz -- reelio
 ```
 
 See the [installation guide](docs/install.md) for building or installing a local tarball, system requirements, optional engines, updates and MCP setup. The registry commands `npx reelio` and `npx --package @your-scope/reelio reelio` are proposed distribution forms. No package has been published. [Clean-install verification and benchmarks](docs/cli-verification.md)
@@ -74,11 +74,15 @@ Vite supplies the same-origin API proxy in development and local preview.
 A standalone static host for the built frontend would need to route
 `/api` to the backend.
 
+## Create Video
+
+Choose **Create Video** on Home. Add a brief, local media or both. Plan with offline rules or approve a structured request to a signed-in Codex or Claude Code client. Review the storyboard, revise individual shots, then assemble and export the editable timeline. FFmpeg handles simple titles. Layered media requires the optional Remotion renderer. [Workflow, provider comparison and limitations](docs/create-video.md)
+
 ## Generate Shorts
 
 Choose **Anime**, **Podcast**, **Movie** or **eSports** on Home. Upload a video, choose the count and select one template for the batch. **Pick for me** randomly selects an available template. You can switch before clicking **Generate Shorts**. To use **Two-Speaker Split**, confirm both speakers are in the same frame. **Gameplay + Facecam** needs a separate video synchronized from the start and at least as long as the main recording.
 
-**Anime Showcase** fits the entire picture in a centered window. Select a source still or local image, then set the dimming, window size and channel header. **Save branding preset** remembers the channel, handle, headline and avatar in this browser. Formatted previews and exports composite the header and backdrop around the captioned video. **Original quality** keeps the source canvas. Use **Refine with AI** on a draft for optional agent editing.
+**Anime Showcase** fits the entire picture in a centered window. Select a source still or local image, then set the dimming, window size and channel header. **Save branding preset** remembers the channel, handle, headline and avatar in this browser. Formatted previews and exports composite the header and backdrop around the captioned video. **Original quality** keeps the source canvas. **Anime Kinetic** uses tighter timed phrases, individual word accents and a reaction zoom. **Edit with Agent** opens a revision-scoped proposal before export. Play it, apply it or discard it. **Undo edit** restores the previous timeline. Use **Captions & motion** to adjust the result.
 
 Reelio can use an existing transcript, a cached local speech model or an uploaded SRT, VTT or JSON transcript. Without timed speech, it still ranks picture and sound and skips unavailable captions. Podcast defaults to **Complete thoughts**, which prioritizes timed hooks and answers. The other three categories default to **Visual-first**.
 

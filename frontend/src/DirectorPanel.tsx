@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react"
+import DraftDirector, { type DraftScope } from "@/DraftDirector"
 import { AgentSetup } from "@/Landing"
 import { Button } from "@/components/ui/button"
 import {
@@ -80,9 +81,12 @@ function RenderCard({ root, render, canCompare, onError }: {
   </article>
 }
 
-export default function DirectorPanel({ project, mode, onEdited, children }: {
-  project: Project; mode: RenderMode; onEdited: () => void; children: ReactNode;
-}) {
+type ProjectScope = {project: Project; mode: RenderMode; onEdited: () => void; children: ReactNode}
+export default function DirectorPanel(props: ProjectScope | {scope:DraftScope}) {
+  return "scope" in props ? <DraftDirector {...props.scope}/> : <ProjectDirector {...props}/>
+}
+
+function ProjectDirector({project,mode,onEdited,children}:ProjectScope) {
   const root = `/projects/${project.id}/director`
   const [sessions, setSessions] = useState<SessionItem[]>([])
   const [session, setSession] = useState<Session | null>(null)
