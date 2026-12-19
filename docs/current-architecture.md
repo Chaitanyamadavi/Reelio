@@ -2,6 +2,8 @@
 
 Phase 0 snapshot · 19 December 2026 · `a8b1639` · CLI 0.15.3
 
+**Phase 3 update** — The [Multi-Agent AI Director](multi-agent-director.md) coordinates eight roles through persistent tasks, model approvals and Director plan validation.
+
 **Phase 2 update** — The [model gateway](model-gateway.md) routes typed inference requests and editor proposals, stores model profiles and usage, and checks task-specific consent.
 
 **Phase 1 update** — [Persistent workflows](workflow-orchestration.md) adds a scheduler, SQLite journal, workflow routes, five MCP tools and an editor inspector. The inventory and measurements below describe the Phase 0 baseline. Existing standalone jobs still follow their original lifecycles.

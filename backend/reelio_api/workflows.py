@@ -11,6 +11,7 @@ from reelio_core.errors import ExportNotFound
 from reelio_gateway.models import Approval, Completion, Generated, Plan
 from reelio_workflow.executors import Engines, video_path
 from reelio_workflow.models import Command, Event, Run, Summary, TaskId, Video, Workflow
+from reelio_workflow.production import ProductionRequest, production_tasks
 from reelio_workflow.scheduler import Scheduler
 
 from .clipping_uploads import finish_upload
@@ -20,9 +21,12 @@ from .typography import transcriptions
 router = APIRouter(prefix="/api/projects/{project_id}/workflows", tags=["workflows"])
 
 
-def create_scheduler(store, exports, gateway):
+def create_scheduler(store, exports, gateway, app, director):
+    from .delegation import Delegation
+
+    delegate = Delegation(app, store, director)
     return Scheduler(
-        store, Engines(store, exports, transcriptions, finish_upload, gateway)
+        store, Engines(store, exports, transcriptions, finish_upload, gateway, delegate)
     )
 
 
@@ -37,6 +41,20 @@ Cursor = Annotated[int, Query(ge=0, le=2**53 - 1)]
 @router.post("", status_code=202)
 def start(project_id: UUID, body: Workflow, jobs: Jobs) -> Run:
     return jobs.start(project_id, body)
+
+
+@router.post("/production", status_code=202)
+def produce(project_id: UUID, body: ProductionRequest, jobs: Jobs) -> Run:
+    return jobs.start(
+        project_id,
+        Workflow(
+            name="AI Director",
+            request_id=body.request_id,
+            revision=body.revision,
+            production=body.production,
+            tasks=production_tasks(body.production),
+        ),
+    )
 
 
 @router.get("")

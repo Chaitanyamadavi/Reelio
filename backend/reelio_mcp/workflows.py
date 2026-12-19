@@ -6,6 +6,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from pydantic import Field
 
 from reelio_workflow.models import Command, Event, Run, Summary, Workflow
+from reelio_workflow.production import ProductionRequest
 
 from .client import ReelioClient
 
@@ -15,12 +16,24 @@ Cursor = Annotated[int, Field(ge=0, le=2**53 - 1)]
 def register_workflow_tools(server: FastMCP, api: Callable[[Context], ReelioClient]):
     @server.tool()
     async def start_workflow(ctx: Context, project_id: UUID, workflow: Workflow) -> Run:
-        """Submit an immutable DAG at a timeline revision. Reuse request_id on retry. Import an existing asset or staged upload, analyze, select, edit, render preview, export. For model tasks choose a capability and prompt, never a provider or key. Model tasks, edits and final exports require editor approval."""
+        """Submit an immutable DAG at a timeline revision. Reuse request_id on retry. Import an existing asset or staged upload, analyze, select, edit, render preview, export. For model tasks choose a capability and prompt, optionally pin a configured profile ID, never send a key. Model tasks, edits and final exports require editor approval."""
         return await api(ctx).request(
             Run,
             "POST",
             f"/{project_id}/workflows",
             json=workflow.model_dump(mode="json"),
+        )
+
+    @server.tool()
+    async def start_production(
+        ctx: Context, project_id: UUID, request: ProductionRequest
+    ) -> Run:
+        """Delegate a brief and ordered video IDs on an empty timeline or one unedited selected clip. Plan mode stops after validation. Review model requests, edits and exports in the local editor. Inspect receipts via get_workflow."""
+        return await api(ctx).request(
+            Run,
+            "POST",
+            f"/{project_id}/workflows/production",
+            json=request.model_dump(mode="json"),
         )
 
     @server.tool()

@@ -40,7 +40,10 @@ def video_path(store, project, video: Video):
 
 
 class Engines:
-    def __init__(self, store, exports, transcripts, finish_upload, gateway=None):
+    def __init__(
+        self, store, exports, transcripts, finish_upload, gateway=None, delegate=None
+    ):
+        self.delegate = delegate
         self.gateway = gateway
         self.store = store
         self.exports = exports
@@ -51,6 +54,8 @@ class Engines:
         project = ctx.run.project_id
         action = ctx.task.action
         match action.kind:
+            case "agent":
+                return self.delegate(ctx), False
             case "model":
                 return self.gateway.execute(ctx)
             case "import":
@@ -157,7 +162,24 @@ class Engines:
                 ),
             )
             snapshot = snapshot.model_copy(update={"timeline": timeline})
-        if treatment := ctx.task.action.treatment:
+        if spec := ctx.run.workflow.production:
+            review, *sources = ctx.inputs
+            plan = review.output.plan
+            if plan.brief.sources != spec.sources or plan.target_revision != revision:
+                raise EditConflict(
+                    "Review the production against the current revision."
+                )
+            for source in sources:
+                self._source(ctx, source)
+            self.delegate.validate(project, plan)
+            snapshot = simulate_edit(
+                snapshot,
+                plan.stages[0].action,
+                plan.brief,
+                self.store,
+                self.transcripts,
+            )
+        elif treatment := ctx.task.action.treatment:
             sources = tuple(dict.fromkeys(i.source.asset_id for i in selected))
             brief = CreativeBrief(objective=ctx.run.workflow.name, sources=sources)
             snapshot = simulate_edit(
@@ -201,6 +223,15 @@ class Engines:
         )
         if not preview and ctx.inputs[0].input_hash != input_hash:
             raise EditConflict("The preview inputs changed. Review a new preview.")
+        if not preview and ctx.run.workflow.production:
+            reviewed = ctx.inputs[0]
+            if (
+                file_hash(video_path(self.store, project, reviewed), ctx.check)
+                != reviewed.sha256
+            ):
+                raise EditConflict(
+                    "The inspected preview changed. Review a new preview."
+                )
         key = key_for(
             [
                 "workflow-video-v1",

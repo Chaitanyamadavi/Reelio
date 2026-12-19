@@ -22,10 +22,16 @@ MEDIA = {"analyze", "render", "export"}
 MAX_WORKERS = 4
 
 
+def uses_media(task):
+    return task.action.kind in MEDIA or (
+        task.action.kind == "agent" and task.action.inspect
+    )
+
+
 def requirements(task):
     r = task.resources
     mode = getattr(task.action, "mode", "eco")
-    media = task.action.kind in MEDIA
+    media = uses_media(task)
     return Resources(
         cpu=max(r.cpu, PROFILES[mode].threads if media else 1),
         ram_mib=max(r.ram_mib, (256 if mode == "eco" else 384) if media else 1),
@@ -253,7 +259,7 @@ class Scheduler:
             ):
                 continue
             required = requirements(task)
-            media = task.action.kind in MEDIA
+            media = uses_media(task)
             waiting = self._waiting(required, media)
             if waiting:
                 if state.message != waiting:

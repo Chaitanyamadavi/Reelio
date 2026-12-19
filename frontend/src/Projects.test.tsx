@@ -150,3 +150,39 @@ it("shows external fallback and requires a separate transmission grant", async (
   fireEvent.click(button)
   expect(approve).toHaveBeenCalledWith({ digest: "review-id", allow_external: true })
 })
+
+it("submits a guided Director brief with only the selected agent model", async () => {
+  const root = "/api/projects/test-id/workflows"
+  const fetch = vi.fn(async (path: string, init: RequestInit) => {
+    if (path.endsWith("/timeline/state")) return Response.json({ revision: 3 })
+    if (path === "/api/models") return Response.json({ settings: { profiles: [
+      { id: "local-summary", capabilities: ["summary"], enabled: true },
+    ] } })
+    if (path === root || path.includes("/events?")) return Response.json([])
+    if (path.endsWith("/production")) expect(init.method).toBe("POST")
+    return Response.json({
+      id: "run", updated_at: 1, cursor: 1, status: "succeeded",
+      workflow: { name: "AI Director", revision: 3, tasks: [{ id: "story", action: { kind: "agent", role: "story" }, needs: [] }] },
+      tasks: { story: { status: "succeeded", progress: 100, attempts: 1, artifact: {
+        kind: "agent", profile: "local-summary", summary: "Open on sunrise", output: { role: "story" },
+      } } },
+    })
+  })
+  vi.stubGlobal("fetch", fetch)
+  const { container } = render(<WorkflowInspector project={{ ...project, assets: [video] }} />)
+  const dialog = container.querySelector("dialog")!
+  dialog.showModal = () => { dialog.open = true }
+  fireEvent.click(screen.getByText("Workflows"))
+  fireEvent.click(screen.getByText("New AI Director production"))
+  fireEvent.change(await screen.findByLabelText("Production brief"), { target: { value: "Make a 1 second cut." } })
+  fireEvent.click(screen.getByText("Models by role"))
+  await screen.findAllByText("local-summary · summary")
+  fireEvent.change(screen.getByLabelText(/Story and screenplay/), { target: { value: "local-summary:summary" } })
+  fireEvent.click(screen.getByText("Start production"))
+  expect(await screen.findByText("Open on sunrise")).toBeTruthy()
+  const submitted = fetch.mock.calls.find(([url]) => url === root + "/production")
+  expect(JSON.parse(String(submitted?.[1].body))).toMatchObject({
+    revision: 3, production: { instruction: "Make a 1 second cut.", sources: [video.id],
+      models: { story: { profile: "local-summary", capability: "summary" } }, autonomy: "guided", refinement_limit: 2 },
+  })
+})

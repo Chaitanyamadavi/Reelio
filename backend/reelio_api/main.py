@@ -63,7 +63,12 @@ async def lifespan(_app: FastAPI):
             )
         )
         _app.state.workflows = await to_thread.run_sync(
-            create_scheduler, projects, get_export_jobs(), _app.state.gateway
+            create_scheduler,
+            projects,
+            get_export_jobs(),
+            _app.state.gateway,
+            _app,
+            director,
         )
         try:
             yield

@@ -121,7 +121,13 @@ class Gateway:
         if not task or not isinstance(task.action, Inference):
             raise InvalidEdit("Choose a model task.")
         req = task.action
-        if task.needs:
+        facts = ""
+        if task.needs and req.capability == "reasoning":
+            facts = run.reasoning_facts(task)
+            req = req.model_copy(
+                update={"prompt": req.prompt + "\nProduction facts. " + facts}
+            )
+        if task.needs and req.capability in MEDIA:
             source = run.tasks[task.needs[0]].artifact
             if source is None:
                 raise InvalidEdit("Wait for import to finish.")
@@ -130,7 +136,9 @@ class Gateway:
         routes = tuple(
             p
             for p in settings.profiles
-            if p.enabled and req.capability in p.capabilities
+            if p.enabled
+            and req.capability in p.capabilities
+            and (req.profile is None or req.profile == p.id)
         )
         if not settings.fallback:
             routes = routes[:1]
@@ -156,7 +164,9 @@ class Gateway:
                 digest=signature,
                 routes=routes,
                 external=any(p.external for p in routes),
-                disclosure=DISCLOSURE.get(
+                disclosure=("Also sharing these production facts. " + facts)
+                if facts
+                else DISCLOSURE.get(
                     req.capability, "Prompt text only. No project media."
                 ),
             ),
