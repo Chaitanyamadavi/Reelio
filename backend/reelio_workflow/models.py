@@ -14,6 +14,7 @@ from pydantic import (
 from reelio_core.models import Name
 from reelio_core.schema import Duration, SchemaV1, Timestamp
 from reelio_director.plans import EditAction
+from reelio_gateway.models import MEDIA, Completion, Inference
 from reelio_render.control import Mode
 
 TaskId = Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,47}$")]
@@ -58,7 +59,8 @@ class Export(SchemaV1):
 
 
 Action = Annotated[
-    ImportVideo | Analyze | Select | Edit | Render | Export, Field(discriminator="kind")
+    ImportVideo | Analyze | Select | Edit | Render | Export | Inference,
+    Field(discriminator="kind"),
 ]
 
 
@@ -84,7 +86,7 @@ class Task(SchemaV1):
 
     @property
     def gated(self):
-        return self.approval or self.action.kind in ("edit", "export")
+        return self.approval or self.action.kind in ("edit", "export", "model")
 
 
 def _stable_ids(value, namespace, path):
@@ -156,6 +158,13 @@ class Workflow(SchemaV1):
                     and ("select" in inputs or task.action.treatment is not None)
                 )
                 prior_edit = key
+            elif kind == "model":
+                if task.action.capability in MEDIA:
+                    valid = inputs == ([] if task.action.asset_id else ["import"]) and (
+                        task.action.capability != "vision" or bool(task.action.asset_id)
+                    )
+                else:
+                    valid = not inputs
             elif kind == "render":
                 valid = inputs in ([], ["edit"])
             else:
@@ -214,7 +223,8 @@ class Video(SchemaV1):
 
 
 Artifact = Annotated[
-    Source | Analysis | Selection | Timeline | Video, Field(discriminator="kind")
+    Source | Analysis | Selection | Timeline | Video | Completion,
+    Field(discriminator="kind"),
 ]
 
 
@@ -226,6 +236,7 @@ class TaskState(BaseModel):
     attempts: int = 0
     failures: int = 0
     approved: bool = False
+    model_grant: Digest | None = None
     progress: int = 0
     message: str = ""
     retry_at: float = 0

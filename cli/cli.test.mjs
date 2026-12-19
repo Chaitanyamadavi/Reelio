@@ -8,7 +8,7 @@ import { parse } from "./bin.mjs"
 import { active, atomic, cleanEnv, executable, locked, paths, run, windows } from "./common.mjs"
 import { mcp, scope } from "./mcp.mjs"
 import { bundledUpgrade, compareVersions, supportedNode, verifyPackage } from "./runtime.mjs"
-import { backendHealthy } from "./supervisor.mjs"
+import { backendHealthy, gatewayEnv } from "./supervisor.mjs"
 
 const project = "abcd1234-1234-4321-1111-abcd1234abcd"
 
@@ -158,4 +158,10 @@ test("readiness requires the correct instance, even if an unrelated server serve
   const port = server.address().port
   assert.equal(await backendHealthy(port, "different"), false)
   assert.equal(await backendHealthy(port, "correct"), true)
+})
+
+test("only the service receives model gateway configuration", () => {
+  const settings = { REELIO_GATEWAY_KEY: "test-only", REELIO_MODEL_API_ORIGINS: "https://model.example", REELIO_COMFY_DIR: "/graphs" }
+  assert.deepEqual(gatewayEnv({ ...settings, UNRELATED_SECRET: "discard" }), settings)
+  assert.equal(cleanEnv().REELIO_GATEWAY_KEY, undefined)
 })

@@ -41,7 +41,7 @@ try {
   for (const file of await readdir(join(root, "cli"))) {
     if (file.endsWith(".mjs") && !file.endsWith(".test.mjs")) await copy(`cli/${file}`, file)
   }
-  for (const name of ["api", "capture", "clipping", "core", "director", "mcp", "render", "transcribe", "workflow"]) {
+  for (const name of ["api", "capture", "clipping", "core", "director", "mcp", "render", "transcribe", "workflow","gateway"]) {
     await copy(`backend/reelio_${name}`, `payload/backend/reelio_${name}`, file =>
       !/(?:^|[/\\])(?:__pycache__|demo\.py|\w+_demo\.py)$/.test(file))
   }

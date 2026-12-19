@@ -1194,6 +1194,7 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "anyio" },
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "mcp" },
@@ -1227,6 +1228,7 @@ dev = [
 requires-dist = [
     { name = "ai-edge-litert", marker = "extra == 'visual'", specifier = ">=2,<3" },
     { name = "anyio", specifier = ">=4,<5" },
+    { name = "cryptography", specifier = ">=46,<52" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "faster-whisper", marker = "extra == 'transcription'", specifier = ">=1.2,<2" },
     { name = "httpx", specifier = ">=0.28,<1" },

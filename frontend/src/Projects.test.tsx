@@ -130,3 +130,23 @@ it("submits a revision-bound workflow and approves just the waiting edit", async
   await screen.findByRole("button", { name: "Resume" })
   expect(approved).toBe(true)
 })
+
+it("shows external fallback and requires a separate transmission grant", async () => {
+  const { Consent } = await import("@/Models")
+  const approve = vi.fn()
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    digest: "review-id", external: true, disclosure: "Prompt and JPEG",
+    routes: [
+      { id: "one", provider: "ollama", model: "local" },
+      { id: "two", provider: "ollama_api", model: "vision", origin: "https://model.example" },
+    ],
+  })))
+  render(<Consent path="/project/workflows/job/tasks/inference" disabled={false} approve={approve} />)
+  const button = await screen.findByRole("button", { name: "Approve model request" })
+  expect(screen.getByText(/Fallback.*model.example/)).toBeTruthy()
+  fireEvent.click(button)
+  expect(approve).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole("checkbox", { name: /I authorize/ }))
+  fireEvent.click(button)
+  expect(approve).toHaveBeenCalledWith({ digest: "review-id", allow_external: true })
+})

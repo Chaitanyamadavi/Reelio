@@ -411,7 +411,7 @@ class Automation:
             )
         return saved
 
-    def start(self, projects, exports, project, body):
+    def start(self, projects, exports, project, body, gateway):
         snapshot = projects.project_snapshot(project)
         with self.lock:
             if self.worker:
@@ -478,6 +478,7 @@ class Automation:
                     videos,
                     job.id,
                     cancelled,
+                    gateway,
                 ),
                 daemon=True,
             )
@@ -556,7 +557,17 @@ class Automation:
         ) else "Timed captions were unavailable for some footage."
 
     def _run(
-        self, projects, exports, snapshot, saved, brief, body, videos, key, cancelled
+        self,
+        projects,
+        exports,
+        snapshot,
+        saved,
+        brief,
+        body,
+        videos,
+        key,
+        cancelled,
+        gateway,
     ):
         project = snapshot.project.id
         try:
@@ -588,7 +599,13 @@ class Automation:
                 if traits:
                     context["reference_traits"].append({"samples": traits})
             self._update(key, stage="Your agent is planning the edit")
-            direction = agent.propose(body.provider, context, cancelled)
+            direction = gateway.direct(
+                body.provider,
+                context,
+                cancelled,
+                agent.Direction,
+                agent.proposal_instruction(),
+            )
             style = direction.style if body.style == "custom" else body.style
             transcripts, warning = [], ""
             if style in {"caption-studio", "podcast-polish"}:
@@ -683,7 +700,7 @@ def start(
 ):
     if not editor_request(request):
         raise InvalidEdit("Authorize the agent from the editor.")
-    return automation.start(projects, exports, project, body)
+    return automation.start(projects, exports, project, body, request.app.state.gateway)
 
 
 @router.get("/projects/{project}/automation")

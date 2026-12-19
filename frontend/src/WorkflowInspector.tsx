@@ -2,16 +2,17 @@ import { useEffect, useRef, useState } from "react"
 import { Check, GitBranch, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { loadTimeline, request, type Project } from "@/lib/projects"
+import { Models, ModelForm, Consent } from "@/Models"
 import { seconds } from "@/lib/time"
 
 type Task = {
   id: string
   needs: string[]
-  action: { kind: "import" | "analyze" | "select" | "edit" | "render" | "export"; treatment?: unknown }
+  action: { kind: "import" | "analyze" | "select" | "edit" | "render" | "export" | "model"; asset_id?: string; prompt?: string; capability?: string; treatment?: unknown }
 }
 type State = {
   status: string; progress: number; attempts: number; message: string; approved: boolean
-  artifact?: { kind: string; start_us?: number; end_us?: number; revision?: number; asset_id?: string } | null
+  artifact?: { kind: string; profile?: string; latency_ms?: number; output?: unknown; start_us?: number; end_us?: number; revision?: number; asset_id?: string } | null
 }
 type Run = {
   id: string; status: string; cursor: number
@@ -21,7 +22,7 @@ type Run = {
 type Summary = { id: string; name: string; updated_at: number }
 type Entry = { cursor: number; time: number; task_id?: string; message: string }
 
-const titles = { import: "Import video", analyze: "Analyze source", select: "Select clip", edit: "Edit timeline", render: "Render preview", export: "Export MP4" }
+const titles = { model: "Model request", import: "Import video", analyze: "Analyze source", select: "Select clip", edit: "Edit timeline", render: "Render preview", export: "Export MP4" }
 const describe = (error: unknown) => error instanceof Error ? error.message : "Workflow request failed."
 const active = (status: string) => ["running", "pausing", "cancelling"].includes(status)
 
@@ -92,11 +93,11 @@ function RunDetails({ root, project, id }: { root: string; project: Project; id:
     return () => { controller.abort(); stream?.close(); window.clearTimeout(timer) }
   }, [path, attempt])
 
-  async function send(suffix: string) {
+  async function send(suffix: string, body?: object) {
     setBusy(true)
     setError("")
     try {
-      setRun(await request<Run>(path + suffix, { method: "POST" }))
+      setRun(await request<Run>(path + suffix, { method: "POST", ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) }))
     } catch (e) { setError(describe(e)) }
     finally { setBusy(false); refresh(n => n + 1) }
   }
@@ -134,7 +135,19 @@ function RunDetails({ root, project, id }: { root: string; project: Project; id:
             {data?.revision != null && <span>Revision {data.revision}</span>}
             {data?.kind === "render" && <video controls preload="metadata" className="w-full max-h-64 rounded-lg bg-black" src={url} aria-label="Workflow preview" />}
             {data?.kind === "export" && <a className="font-semibold text-primary underline" href={url} download="reelio-export.mp4">Download MP4</a>}
-            {state.status === "approval" && <>
+            {action.kind === "model" && <>
+              <strong>{action.capability}</strong>
+              {action.prompt && <p className="whitespace-pre-wrap break-words">{action.prompt}</p>}
+              {action.asset_id && <span>{project.assets.find(a => a.id === action.asset_id)?.filename ?? action.asset_id}</span>}
+              {state.status === "approval" && <Consent key={attempt} path={path + "/tasks/" + id} disabled={busy || !["running", "approval"].includes(run.status)} approve={body => send("/tasks/" + id + "/approve", body)} />}
+              {data?.kind === "model" && <>
+                <p>{data.profile} · {data.latency_ms} ms</p>
+                {data.output && typeof data.output === "object" && "mime" in data.output ?
+                  <a className="text-primary underline" href={"/api/projects" + path + "/tasks/" + id + "/generated"} download>Download generated media</a> :
+                  <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(data.output, null, 2)}</pre>}
+              </>}
+            </>}
+            {state.status === "approval" && action.kind !== "model" && <>
               {action.kind === "edit" && <p>Apply the selected cuts and any listed operations as one undoable timeline edit.</p>}
               <details><summary className="cursor-pointer">Review task settings</summary><pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify(action, null, 2)}</pre></details>
               <Button size="sm" disabled={busy || !["running", "approval"].includes(run.status)} onClick={() => send("/tasks/" + id + "/approve")}>Approve {titles[action.kind].toLowerCase()}</Button>
@@ -153,6 +166,7 @@ export default function WorkflowInspector({ project }: { project: Project }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const formPanel = useRef<HTMLDetailsElement>(null)
   const [open, setOpen] = useState(false)
+  const [configVersion, reload] = useState(0)
   const [offset, setOffset] = useState(0)
   const [runs, setRuns] = useState<Summary[]>([])
   const [selected, select] = useState("")
@@ -177,7 +191,10 @@ export default function WorkflowInspector({ project }: { project: Project }) {
     setBusy(true)
     try {
       const { revision } = await loadTimeline(project.id, AbortSignal.timeout(10000))
-      const body = {
+      const body = form.has("capability") ? {
+        request_id: crypto.randomUUID(), name: "Model · " + form.get("capability"), revision,
+        tasks: [{ id: "inference", action: { kind: "model", ...Object.fromEntries(form) } }],
+      } : {
         request_id: crypto.randomUUID(), name: "Clip to MP4", revision,
         tasks: [
           { id: "source", action: { kind: "import", asset_id: form.get("asset") } },
@@ -205,6 +222,8 @@ export default function WorkflowInspector({ project }: { project: Project }) {
           <Button size="icon-sm" variant="ghost" aria-label="Close workflows" onClick={() => dialog.current?.close()}><X size={16} /></Button>
         </div>
         {error && <p role="alert" className="text-destructive">{error}</p>}
+        <Models onSave={() => reload(v => v + 1)} />
+        <ModelForm project={project} submit={form => void start(form)} busy={busy} />
         {videos.length ? <details ref={formPanel} className="rounded-xl border bg-card p-3">
           <summary className="cursor-pointer font-semibold">New clip workflow</summary>
           <p className="my-3">Select a clip from a project video, append it to the timeline, preview and export. You approve the edit and final export separately.</p>
@@ -221,7 +240,7 @@ export default function WorkflowInspector({ project }: { project: Project }) {
           <Button size="sm" variant="outline" disabled={!offset} onClick={() => setOffset(offset - 50)}>Newer workflows</Button>
           <Button size="sm" variant="outline" disabled={runs.length < 50} onClick={() => setOffset(offset + 50)}>Older workflows</Button>
         </div>}
-        {selected && <RunDetails root={root} project={project} id={selected} key={selected} />}
+        {selected && <RunDetails root={root} project={project} id={selected} key={selected + configVersion} />}
       </div>}
     </dialog>
   </>

@@ -7,6 +7,8 @@ transcribe speech, animate graphics, mix audio, and export a styled MP4 from the
 
 Open **Workflows** inside a project to run and review a clip workflow, approve edits and exports, or resume an interrupted run. See [Persistent workflows and recovery demo](docs/workflow-orchestration.md) for the DAG format, API and MCP tools.
 
+For local inference, optional signed-in providers, and external transmission controls, see the [model gateway guide](docs/model-gateway.md). Open **Workflows → Models and usage** to configure routing.
+
 ## Local installation
 
 Use the npm CLI to run the compiled browser editor and backend from a single loopback address. The CLI uses an isolated Python environment and keeps projects outside npm caches. Choose a Shorts category, upload a video and pick a template for up to 15 editable clips in 9:16 and 16:9. No prompt, account or model download is required. Manual editing, templates and optional agent-assisted editing are also available. [Browser-led editing guide](docs/automation-first.md)
