@@ -510,12 +510,15 @@ rendering tests use local synthetic FFmpeg media.
 frontend/   React app, shadcn/ui components, and frontend tooling
 backend/    FastAPI, Reelio Core, FFmpeg orchestration, stdio MCP server, and Python tests
 renderer/   Remotion compositions, animation evaluator, and controlled Node renderer
-docs/       Architecture and technology plan
-scripts/    Combined local development launcher
+cli/        Installation, local service supervision and MCP client setup
+docs/       Architecture, verification reports and guides
+scripts/    Development launcher, packaging, benchmarks and workflow checks
 ```
 
-See the [architecture plan](docs/architecture.md) for the planned editing
-engine, agent integration, and rendering approach.
+The [current architecture](docs/current-architecture.md) maps the modules and follows an edit from import to export.
+See the [Phase 0 baseline](docs/baseline-test-report.md) and [technical debt](docs/technical-debt.md)
+for measurements and limitations. The [proposed architecture](docs/proposed-architecture.md)
+and [implementation roadmap](docs/architecture-roadmap.md) describe future work.
 
 ## Connect an external agent with MCP
 
