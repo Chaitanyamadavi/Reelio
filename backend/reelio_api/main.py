@@ -9,6 +9,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from reelio_core.errors import ProjectError
+from reelio_gateway.registry import isolated_key
+from reelio_gateway.service import Gateway
 
 from .audio import catalog as audio_catalog
 from .audio import router as audio_router
@@ -27,6 +29,7 @@ from .director import director
 from .director import router as director_router
 from .editing import get_export_jobs
 from .editing import router as editing_router
+from .models import router as models_router
 from .motion import catalog as motion_catalog
 from .motion import router as motion_router
 from .projects import get_project_store, handle_project_error, router
@@ -49,10 +52,18 @@ from .workflows import router as workflows_router
 async def lifespan(_app: FastAPI):
     get_store = _app.dependency_overrides.get(get_project_store, get_project_store)
     projects = get_store()
-    with projects.lease():
+    with projects.lease(), isolated_key() as master_key:
         await to_thread.run_sync(projects.sweep_temporary)
+        _app.state.gateway = await to_thread.run_sync(
+            lambda: Gateway(
+                projects,
+                transcriptions,
+                get_export_jobs().ffmpeg,
+                master_key=master_key,
+            )
+        )
         _app.state.workflows = await to_thread.run_sync(
-            create_scheduler, projects, get_export_jobs()
+            create_scheduler, projects, get_export_jobs(), _app.state.gateway
         )
         try:
             yield
@@ -72,6 +83,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Reelio API", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.include_router(router)
 app.include_router(workflows_router)
+app.include_router(models_router)
 app.include_router(automation_router)
 app.include_router(diagnostics_router)
 app.include_router(editing_router)

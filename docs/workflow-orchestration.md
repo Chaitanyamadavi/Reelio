@@ -2,6 +2,8 @@
 
 Phase 1 adds background execution to the local FastAPI process. The editor and MCP client can disconnect while jobs run. Keep the API running to make progress. After a restart, open **Workflows** and choose **Resume** on an interrupted run.
 
+Model tasks are documented in [Unified model gateway](model-gateway.md). They require their own editor review and can consume the output of an import.
+
 ## Make a clip
 
 1. Open a project with a video. Choose **Workflows → New clip workflow**, choose the video and a maximum length, and start the run.
@@ -43,6 +45,7 @@ Replaying the same definition and request UUID in the same project returns the o
 | Action | Dependencies | Engine and output |
 | --- | --- | --- |
 | `import` | None | Bind one `asset_id` or complete one `upload_id`. Record duration, audio flag and SHA-256. |
+| `model` | None or one video import for sampling or transcription | Resolve a capability through the approved model profiles. Return a typed result or file receipt. |
 | `analyze` | One import | Use Reelio audio analysis to find first activity. Sample exposure through visual analysis for video without audio. |
 | `select` | One analysis | Produce a source range in microseconds. Use explicit `start_us` or the first activity with room for the requested duration, falling back to zero. Clamp the end to the media duration. |
 | `edit` | Selections and, for later edits, the preceding edit | Append selections in dependency order with the cut engine. Optional `treatment.operations` uses Director's typed edit operations and validation. A treatment can edit the existing timeline without new selections. Commit one undoable revision. |

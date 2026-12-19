@@ -40,7 +40,8 @@ def video_path(store, project, video: Video):
 
 
 class Engines:
-    def __init__(self, store, exports, transcripts, finish_upload):
+    def __init__(self, store, exports, transcripts, finish_upload, gateway=None):
+        self.gateway = gateway
         self.store = store
         self.exports = exports
         self.transcripts = transcripts
@@ -50,6 +51,8 @@ class Engines:
         project = ctx.run.project_id
         action = ctx.task.action
         match action.kind:
+            case "model":
+                return self.gateway.execute(ctx)
             case "import":
                 if action.upload_id:
                     asset = self.finish_upload(

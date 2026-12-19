@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
 from reelio_core.errors import ExportNotFound
+from reelio_gateway.models import Approval, Completion, Generated, Plan
 from reelio_workflow.executors import Engines, video_path
 from reelio_workflow.models import Command, Event, Run, Summary, TaskId, Video, Workflow
 from reelio_workflow.scheduler import Scheduler
@@ -19,8 +20,10 @@ from .typography import transcriptions
 router = APIRouter(prefix="/api/projects/{project_id}/workflows", tags=["workflows"])
 
 
-def create_scheduler(store, exports):
-    return Scheduler(store, Engines(store, exports, transcriptions, finish_upload))
+def create_scheduler(store, exports, gateway):
+    return Scheduler(
+        store, Engines(store, exports, transcriptions, finish_upload, gateway)
+    )
 
 
 def scheduler(request: Request):
@@ -53,11 +56,47 @@ def control(project_id: UUID, run_id: UUID, command: Command, jobs: Jobs) -> Run
 
 @router.post("/{run_id}/tasks/{task_id}/approve")
 def approve(
-    project_id: UUID, run_id: UUID, task_id: TaskId, jobs: Jobs, request: Request
+    project_id: UUID,
+    run_id: UUID,
+    task_id: TaskId,
+    jobs: Jobs,
+    request: Request,
+    body: Approval | None = None,
 ) -> Run:
     if not editor_request(request):
         raise HTTPException(403, "Approve this workflow task in the local editor.")
-    return jobs.control(project_id, run_id, "approve", task_id)
+    run = jobs.journal.get(project_id, run_id)
+    grant = None
+    if any(t.id == task_id and t.action.kind == "model" for t in run.workflow.tasks):
+        grant = request.app.state.gateway.authorize(run, task_id, body)
+    return jobs.control(project_id, run_id, "approve", task_id, model_grant=grant)
+
+
+@router.get("/{run_id}/tasks/{task_id}/destinations")
+def destinations(
+    project_id: UUID, run_id: UUID, task_id: TaskId, jobs: Jobs, request: Request
+) -> Plan:
+    run = jobs.journal.get(project_id, run_id)
+    return request.app.state.gateway.plan(run, task_id)[0]
+
+
+@router.get("/{run_id}/tasks/{task_id}/generated")
+def generated(
+    project_id: UUID, run_id: UUID, task_id: TaskId, jobs: Jobs, request: Request
+) -> FileResponse:
+    state = jobs.journal.get(project_id, run_id).tasks.get(task_id)
+    if (
+        not state
+        or state.status != "succeeded"
+        or not isinstance(state.artifact, Completion)
+        or not isinstance(state.artifact.output, Generated)
+    ):
+        raise ExportNotFound("Generated media unavailable.")
+    output = state.artifact.output
+    path = request.app.state.gateway.file(project_id, output)
+    return FileResponse(
+        path, media_type=output.mime, filename="reelio." + output.mime.split("/")[1]
+    )
 
 
 @router.get("/{run_id}/tasks/{task_id}/video")

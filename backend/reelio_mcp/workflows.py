@@ -15,7 +15,7 @@ Cursor = Annotated[int, Field(ge=0, le=2**53 - 1)]
 def register_workflow_tools(server: FastMCP, api: Callable[[Context], ReelioClient]):
     @server.tool()
     async def start_workflow(ctx: Context, project_id: UUID, workflow: Workflow) -> Run:
-        """Submit an immutable DAG at a timeline revision. Reuse request_id on retry. Import an existing asset or staged upload, analyze, select, edit, render preview, export. Approve edits and final exports in the editor."""
+        """Submit an immutable DAG at a timeline revision. Reuse request_id on retry. Import an existing asset or staged upload, analyze, select, edit, render preview, export. For model tasks choose a capability and prompt, never a provider or key. Model tasks, edits and final exports require editor approval."""
         return await api(ctx).request(
             Run,
             "POST",

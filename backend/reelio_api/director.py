@@ -496,7 +496,7 @@ def suggest(body: Suggestion, request: Request, consent: Consent = None):
         model = agent.StoryDirection
         instruction += "Write original, concise on-screen copy for 1-6 scenes following this brief. Use Remotion for motion graphics, FFmpeg for simple text or local footage. Respect requested durations. Return a single scene for a retry."
     try:
-        return agent.structured(
+        return request.app.state.gateway.direct(
             body.provider, body.context, Event(), model, instruction
         )
     except agent.AgentError as error:

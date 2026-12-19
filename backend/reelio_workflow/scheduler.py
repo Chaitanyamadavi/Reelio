@@ -1,18 +1,16 @@
 """Admission and durable transitions for a single leased Reelio instance."""
 
 import logging
-import os
-import subprocess
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
 from threading import Condition, Event, Thread
 from time import monotonic, time
 from uuid import UUID, uuid5
 
 from reelio_core.errors import EditConflict, InvalidEdit, ProjectError
-from reelio_core.resources import heavy_work
+from reelio_core.resources import Capacity as Capacity
+from reelio_core.resources import available, heavy_work
 from reelio_render.control import PROFILES
 from reelio_render.errors import RenderFailed
 
@@ -22,55 +20,6 @@ from .repository import ARTIFACT, Journal
 LOG = logging.getLogger(__name__)
 MEDIA = {"analyze", "render", "export"}
 MAX_WORKERS = 4
-
-
-@dataclass(frozen=True)
-class Capacity:
-    cpu: int
-    ram_mib: int
-    gpu_mib: int
-
-
-def available(gpu=False):
-    cpu = (
-        len(os.sched_getaffinity(0))
-        if hasattr(os, "sched_getaffinity")
-        else os.cpu_count() or 1
-    )
-    ram = 512
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            if line.startswith("MemAvailable:"):
-                ram = int(line.split()[1]) // 1024
-                break
-    except OSError:
-        if hasattr(os, "sysconf"):
-            try:
-                ram = (
-                    os.sysconf("SC_AVPHYS_PAGES")
-                    * os.sysconf("SC_PAGE_SIZE")
-                    // 1024**2
-                )
-            except (ValueError, OSError):
-                pass
-    vram = 0
-    if gpu:
-        try:
-            result = subprocess.check_output(
-                [
-                    "nvidia-smi",
-                    "--id=0",
-                    "--query-gpu=memory.free",
-                    "--format=csv,noheader,nounits",
-                ],
-                timeout=2,
-                text=True,
-                stderr=subprocess.DEVNULL,
-            )
-            vram = int(result.strip())
-        except (ValueError, OSError, subprocess.SubprocessError):
-            pass
-    return Capacity(cpu, ram, vram)
 
 
 def requirements(task):
@@ -180,7 +129,7 @@ class Scheduler:
             self.lock.notify_all()
             return run.model_copy(deep=True)
 
-    def control(self, project, identifier, command, task_id=None):
+    def control(self, project, identifier, command, task_id=None, *, model_grant=None):
         with self.lock:
             run = self.journal.get(project, identifier)
             run = self.active.get(identifier, run)
@@ -192,6 +141,13 @@ class Scheduler:
                     or state.status != "approval"
                 ):
                     raise EditConflict("This task is not waiting for approval.")
+                if (
+                    next(t for t in run.workflow.tasks if t.id == task_id).action.kind
+                    == "model"
+                ):
+                    if not model_grant:
+                        raise InvalidEdit("Review the model request first.")
+                    state.model_grant = model_grant
                 state.approved = True
                 state.status = "pending"
                 state.message = "Approved in editor"

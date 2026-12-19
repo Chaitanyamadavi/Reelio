@@ -8,6 +8,12 @@ import { setTimeout as delay } from "node:timers/promises"
 import { active, atomic, cleanEnv, executable, file, json, paths, windows } from "./common.mjs"
 import { backendEnv, pythonPath } from "./runtime.mjs"
 
+// Keep gateway secrets out of the installer, MCP bridge and browser launcher.
+export function gatewayEnv(env = process.env) {
+  return Object.fromEntries(["REELIO_GATEWAY_KEY", "REELIO_MODEL_API_ORIGINS", "REELIO_COMFY_DIR"]
+    .filter(key => env[key]).map(key => [key, env[key]]))
+}
+
 const stateFile = p => join(p.state, "service.json")
 const logFile = p => join(p.logs, "backend.log")
 const controlPort = p => 28000 + createHash("sha256").update(windows ? p.root.toLowerCase() : p.root).digest().readUInt32LE(0) % 4000
@@ -61,7 +67,7 @@ export async function start(p, runtime, port = 0) {
   const log = await open(logs, "a", 0o600)
   let launchError
   const child = spawn(process.execPath, [join(runtime.root, "cli/supervisor.mjs"), p.root, String(port)],
-    { detached: true, windowsHide: true, stdio: ["ignore", log.fd, log.fd], env: cleanEnv() })
+    { detached: true, windowsHide: true, stdio: ["ignore", log.fd, log.fd], env: { ...cleanEnv(), ...gatewayEnv() } })
   child.on("error", error => { launchError = error })
   child.unref()
   await log.close()
@@ -169,7 +175,7 @@ async function supervise(p, port) {
     await atomic(stateFile(p), JSON.stringify({ token, instance }))
     const cwd = join(runtime.root, "app/backend")
     child = spawn(pythonPath(runtime), ["serve.py", "serve", String(port)], {
-      cwd, env: { ...backendEnv(p, runtime), REELIO_INSTANCE_ID: instance },
+      cwd, env: { ...backendEnv(p, runtime), ...gatewayEnv(), REELIO_INSTANCE_ID: instance },
       stdio: ["pipe", "pipe", "inherit"], windowsHide: true,
     })
     child.stdin.on("error", () => {})
