@@ -30,6 +30,13 @@ from .ffmpeg import RenderPlan, build_plan, render_mp4
 logger = logging.getLogger(__name__)
 
 
+def proposal_key(timeline, layout):
+    value = timeline.model_dump_json()
+    if layout:
+        value += layout[0] + layout[1].model_dump_json()
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
 def render_input_key(
     store: ProjectStore, project: Project, executable: str, source: UUID | None = None
 ) -> str:
@@ -69,6 +76,7 @@ class ExportStatus(BaseModel):
     progress: int = 0
     preview: bool = False
     audio_preview: bool = False
+    proposal: str | None = None
     visual_baseline: bool = False
     mode: Mode = "eco"
     source_asset_id: UUID | None = None
@@ -105,8 +113,15 @@ class ExportJobs:
         minimum_us: int = 0,
         layout: tuple[Aspect, OutputLayout] | None = None,
         job_id: UUID | None = None,
+        preview_timeline: Timeline | None = None,
     ) -> ExportStatus:
         snapshot = store.export_snapshot(project_id, revision)
+        proposal = None
+        if preview_timeline is not None:
+            if not preview:
+                raise InvalidEdit("A proposal must be previewed before applying.")
+            proposal = proposal_key(preview_timeline, layout)
+            snapshot = snapshot.model_copy(update={"timeline": preview_timeline})
         if layout:
             snapshot = apply_layout(snapshot, *layout)
         if settings_override is not None:
@@ -199,6 +214,8 @@ class ExportJobs:
             if preview and job_id is None
             else None
         )
+        if input_key and proposal:
+            input_key += ":proposal=" + proposal
         if input_key and minimum_us:
             input_key += f":minimum={minimum_us}"
         if input_key and layout:
@@ -235,6 +252,7 @@ class ExportJobs:
                 project_id=project_id,
                 revision=revision,
                 preview=preview,
+                proposal=proposal,
                 audio_preview=audio_preview,
                 visual_baseline=visual_baseline,
                 mode=mode,

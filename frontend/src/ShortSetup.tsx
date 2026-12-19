@@ -42,7 +42,7 @@ function Sample({
   return (
     <span
       className="template-sample"
-      data-style={template.composition || template.camera}
+      data-style={template.name === "Anime Kinetic" ? "kinetic" : template.composition || template.camera}
       data-caption={template.caption}
       aria-hidden
     >

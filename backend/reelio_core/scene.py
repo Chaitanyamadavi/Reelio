@@ -84,6 +84,11 @@ class SetBoard(SchemaV1):
     storyboard: Storyboard | None
 
 
+class Assemble(SchemaV1):
+    operation: Literal["assemble"]
+    storyboard: Storyboard
+
+
 class BuildBoard(SchemaV1):
     operation: Literal["build_storyboard"]
     replace: bool = False
@@ -104,6 +109,7 @@ SceneEdit = Annotated[
     | LayerLayout
     | ApplyTemplate
     | SetBrand
+    | Assemble
     | SetBoard
     | BuildBoard
     | ApplySkill,
@@ -437,6 +443,23 @@ def _build(project: Project, board: Storyboard, start: int) -> Iterable[Scene]:
         ):
             raise InvalidEdit(f"Assign the required screen assets for {shot.template}.")
         scene = make_scene(project, shot.template, shot.options, start)
+        if shot.tool == "FFmpeg":
+            if shot.options.assets or shot.transition:
+                raise InvalidEdit(
+                    "Use Remotion for layered media or scene transitions."
+                )
+            scene = _copy(
+                scene,
+                layers=tuple(layer for layer in scene.layers if layer.kind == "text"),
+                background=Background(colour="#000000"),
+                title_animation=(
+                    "slide"
+                    if shot.options.intensity > 0.7
+                    else "fade"
+                    if shot.options.intensity
+                    else "none"
+                ),
+            )
         if shot.audio_asset_id:
             scene = _copy(
                 scene,
@@ -467,6 +490,31 @@ def edit_scenes(
     scenes = list(timeline.scenes)
     if isinstance(command, SetBrand):
         return _copy(timeline, brand=command.brand)
+    if isinstance(command, Assemble):
+        # The caller holds a revision. Preserve unrelated scene/layer IDs and
+        # retime only the starts displaced by a changed duration.
+        old = timeline.storyboard
+        if scenes and (not old or len(scenes) != len(old.scenes)):
+            raise InvalidEdit("The scene list changed. Continue in the timeline.")
+        board = command.storyboard
+        base = _copy(
+            timeline,
+            storyboard=board,
+            output_aspect_ratio=board.aspect_ratio,
+            scenes=(),
+        )
+        view = project.model_copy(update={"timeline": base})
+        rebuilt = []
+        for i, scene in enumerate(_build(view, board, 0)):
+            if (
+                old
+                and i < len(scenes)
+                and old.aspect_ratio == board.aspect_ratio
+                and old.scenes[i] == board.scenes[i]
+            ):
+                scene = _copy(scenes[i], start_us=scene.start_us)
+            rebuilt.append(scene)
+        return _copy(base, scenes=tuple(rebuilt))
     if isinstance(command, SetBoard):
         return _copy(timeline, storyboard=command.storyboard)
     if isinstance(command, (BuildBoard, ApplySkill)):

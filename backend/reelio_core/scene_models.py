@@ -146,6 +146,9 @@ class SceneTransition(SchemaV1):
 
 
 class Scene(SchemaV1):
+    title_animation: Literal["none", "fade", "slide"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     id: UUID = Field(default_factory=uuid4)
     name: Label = "Scene"
     start_us: Timestamp = 0
@@ -198,6 +201,9 @@ class TemplateOptions(SchemaV1):
 
 
 class BoardScene(SchemaV1):
+    tool: Literal["FFmpeg", "Remotion"] = Field(
+        default="Remotion", exclude_if=lambda v: v == "Remotion"
+    )
     template: Template
     description: Copy = ""
     required_assets: Annotated[tuple[Label, ...], Field(max_length=12)] = ()

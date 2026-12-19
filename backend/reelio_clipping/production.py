@@ -13,6 +13,7 @@ from reelio_core.audio_models import (
     Ducking,
     Enhancement,
 )
+from reelio_core.camera import accent_motion
 from reelio_core.camera_models import CameraEffect, CameraKeyframe, OutputLayout
 from reelio_core.camera_models import Transform as CameraTransform
 from reelio_core.cut import AddClip, apply_cut
@@ -28,6 +29,7 @@ from reelio_core.models import (
     Resolution,
     TextElement,
     Timeline,
+    WordAccent,
     word_spans,
 )
 from reelio_core.motion import make_preset
@@ -281,7 +283,7 @@ def align_shot_cuts(ranges, beats, opening):
     return [*aligned, ranges[-1]], matched
 
 
-def _caption_cues(cues, style, source_id):
+def _caption_cues(cues, style, source_id, kinetic=False):
     for item in cues:
         cue = item.cue
         # Use bounded caption lines for vertical reading. Word timestamps remain source-relative.
@@ -303,8 +305,8 @@ def _caption_cues(cues, style, source_id):
             stop = cursor + 1
             while (
                 stop < len(cue.words)
-                and stop - cursor < 8
-                and spans[stop][1] - spans[cursor][0] <= 42
+                and stop - cursor < (4 if kinetic else 8)
+                and spans[stop][1] - spans[cursor][0] <= (21 if kinetic else 42)
                 and cue.words[stop].end_us - cue.words[cursor].start_us <= 3_000_000
             ):
                 stop += 1
@@ -665,7 +667,45 @@ def build_short(
                 "colour": brand.text,
             }
         )
-        text = tuple(_caption_cues(cues, caption, asset.id))
+        kinetic = style.name == "Anime Kinetic"
+        if kinetic:
+            caption = caption.model_copy(
+                update={
+                    "animation": "pop",
+                    "duration_ms": 150,
+                    "outline": 4,
+                    "font_size": 44,
+                    "shadow": 2,
+                }
+            )
+        elif style.captions in ("minimal", "cinematic"):
+            caption = caption.model_copy(update={"font_weight": "bold"})
+        text = tuple(_caption_cues(cues, caption, asset.id, kinetic))
+        if kinetic and text:
+            peak = candidate.moment_us or (candidate.start_us + candidate.end_us) // 2
+
+            def emphasize(cue):
+                tokens = [w.text for w in cue.words] or cue.text.split()
+                if not tokens:
+                    return cue
+                index = max(
+                    range(len(tokens)),
+                    key=lambda i: (tokens[i].isupper(), len(tokens[i])),
+                )
+                if (
+                    not tokens[index].isupper()
+                    and not cue.start_us - 500000 <= peak <= cue.end_us + 500000
+                ):
+                    return cue
+                return cue.model_copy(
+                    update={
+                        "style": caption.model_copy(
+                            update={"accents": (WordAccent(index=index, glow=2),)}
+                        )
+                    }
+                )
+
+            text = tuple(emphasize(c) for c in text)
     if asset.kind == "audio":
         text = tuple(
             TextElement(
@@ -717,6 +757,11 @@ def build_short(
             )
             >= 400_000
         )
+    camera = tuple(_camera(clip, style, signals) for clip in picture)
+    if style.name == "Anime Kinetic" and len(camera) == 1:
+        effect = camera[0]
+        peak = candidate.moment_us or (effect.start_us + effect.end_us) // 2
+        camera = (accent_motion(effect, peak - effect.start_us, 1.23, 120000),)
     return Timeline.model_validate(
         {
             **dict(timeline),
@@ -727,7 +772,7 @@ def build_short(
             "audio": _audio(
                 asset, ranges, placements, project, request, style, source_end + closing
             ),
-            "camera": tuple(_camera(clip, style, signals) for clip in picture),
+            "camera": camera,
             "visual": _picture_visual(picture, style, motion, enabled_person)
             if picture
             else None,
@@ -941,6 +986,8 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
     tracks = snapshot.project.timeline.tracks
     single = tracks[0].clips[0] if tracks and len(tracks[0].clips) == 1 else None
     short = Short(
+        template=style.name,
+        moment_us=candidate.moment_us,
         layouts=layouts,
         minimum_us=SHORTS_MINIMUM if generated else 0,
         duration_us=duration,
@@ -995,6 +1042,7 @@ def produce(store, repo: Repository, job: UUID, request: Produce) -> Production:
                     short = short.model_copy(
                         update={
                             "layouts": saved.layouts,
+                            "proposal_revision": saved.proposal_revision,
                             "title": saved.title,
                             "description": saved.description,
                             "thumbnail_us": saved.thumbnail_us

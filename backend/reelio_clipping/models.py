@@ -315,6 +315,9 @@ Review = Literal["pending", "approved", "rejected"]
 
 
 class Short(SchemaV1):
+    proposal_revision: Timestamp | None = None
+    template: Name | None = None
+    moment_us: Timestamp | None = None
     minimum_us: Timestamp = 0
     duration_us: Duration | None = None
     thumbnail_us: Timestamp | None = None

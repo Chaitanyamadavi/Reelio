@@ -954,7 +954,17 @@ class AnalysisJobs:
             ) as directory:
                 work = Path(directory)
                 control.check(work)
-                control.check_memory()
+                try:
+                    control.check_memory()
+                except RenderFailed:
+                    # Optional recognition can hold most of the available RAM
+                    # between chunks. Keep prior cues and finish the signal pass.
+                    if request.speech != "auto" or not speech.process:
+                        raise
+                    speech.close(force=True)
+                    recognize = False
+                    repo.update(job.id, speech_unavailable=True)
+                    control.check_memory()
                 if start not in indexed:
                     repo.update(job.id, stage="Sampling audio and picture")
                     signals, silence = _signals(

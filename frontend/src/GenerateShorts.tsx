@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import type {Treatment} from "@/lib/shorts"
 import { describe, exportShort, generateShorts, buildDrafts, withShort, type Pool, type Draft, type Progress, type RankingMode, type Source } from "@/lib/shorts"
 
+import DirectorPanel from "@/DirectorPanel"
 import ShortSetup from "@/ShortSetup"
 import ShortMetadata from "@/ShortMetadata"
 import ShortEdit from "@/ShortEdit"
@@ -28,7 +29,7 @@ function timestamp(time: number) {
     .map(n => String(n).padStart(2, "0")).join(":") + seconds.toFixed(3).slice(-4).replace(/\.?0+$/, "")
 }
 
-export default function GenerateShorts() {
+export default function GenerateShorts({visible=true}:{visible?:boolean}) {
   const [reset,restart] = useState(0)
   const [category,choose] = useState("")
   const [setup,configure] = useState(true)
@@ -43,6 +44,7 @@ export default function GenerateShorts() {
   const [saving, setSaving] = useState(false)
   const [target, setTarget] = useState(10)
   const [pool, setPool] = useState<Pool>()
+  const [director,openDirector]=useState<"agent"|"manual">()
   const [editing, setEditing] = useState(false)
   const [checked, setChecked] = useState<string[]>([])
   const approved = drafts.filter(d => d.short.review === "approved").map(d => d.short.project_id)
@@ -82,6 +84,7 @@ export default function GenerateShorts() {
   function generate(next: Source, selected = mode, count = target, style = treatment!) {
     document.scrollingElement?.scrollTo?.({top:0,behavior:"instant"})
     configure(false)
+    openDirector(undefined)
     setTarget(count)
     setTreatment(style)
     setMode(selected)
@@ -104,7 +107,7 @@ export default function GenerateShorts() {
     try {
       const saved = await clippingSend<Short>(source!.project!, `/shorts/${id}/${path}`, {revision:short.revision, ...body}, "PUT")
       setDrafts(current => current.map(d => d.short.project_id === id ? withShort(d.candidate, saved) : d))
-      if (saved.review === "rejected") setChecked(ids => ids.filter(key => key !== id))
+      if (saved.review !== "approved") setChecked(ids => ids.filter(key => key !== id))
       if (path === "edit") setEditing(false)
       return true
     } catch (error) {
@@ -127,6 +130,7 @@ export default function GenerateShorts() {
     try {
       const next = [...drafts]
       const alternate = pool.alternatives.find(item => item.id === value)
+      openDirector(undefined)
       if (alternate) {
         const result = await buildDrafts(source!.project!, pool, [alternate])
         if (!result.drafts.length) throw new Error(result.failures.join(" "))
@@ -217,15 +221,19 @@ export default function GenerateShorts() {
         <div key={short.project_id}>
         <input type="checkbox" aria-label={`Select short ${i+1}`} disabled={busy || short.review === "rejected"} checked={checked.includes(short.project_id)}
           onChange={e => setChecked(e.target.checked ? [...checked, short.project_id] : checked.filter(key => key !== short.project_id))}/>
-        <button aria-label={`Short ${i + 1}`} aria-pressed={index === i} disabled={saving} onClick={() => {select(i); setEditing(false)}}>
+        <button aria-label={`Short ${i + 1}`} aria-pressed={index === i} disabled={saving} onClick={() => {select(i); setEditing(false);openDirector(undefined)}}>
           <img alt="" loading="lazy" src={`/api/projects/${source.project}/assets/${candidate.asset_id}/thumbnail?at_us=${candidate.moment_us ?? Math.floor((candidate.start_us + candidate.end_us) / 2)}`}/>
           <span>Short {i + 1}<small>{timestamp(candidate.start_us)} – {timestamp(candidate.end_us)}</small>{candidate.lower_confidence && <small>Lower confidence</small>}</span>
         {short.review && short.review !== "pending" && <small>{short.review}</small>}
-        </button></div>)}</nav>
+        </button>
+        <Button size="sm" variant="ghost" disabled={saving} onClick={()=>{select(i);setEditing(false);openDirector("agent")}}>Edit with Agent</Button></div>)}</nav>
       <article key={id}>
           <div className="shorts-actions short-toolbar">
             <h2>Short {index + 1} · {+duration.toFixed(3)} s</h2>
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => setEditing(!editing)}>{editing ? "Close edit" : "Edit"}</Button>
+            <Button size="sm" disabled={saving} onClick={()=>{setEditing(false);openDirector("agent")}}>Edit with Agent</Button>
+            <Button size="sm" variant="outline" disabled={saving} onClick={()=>{setEditing(false);openDirector("manual")}}>Captions & motion</Button>
+            {short.proposal_revision===short.revision&&<Button variant="outline" size="sm" disabled={busy} onClick={()=>update("undo",{})}>Undo edit</Button>}
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => {openDirector(undefined);setEditing(!editing)}}>{editing ? "Close edit" : "Edit"}</Button>
             <Button size="sm" disabled={busy} onClick={() => update("review",{review:"approved"})}>{short.review === "approved" ? "Approved" : "Approve"}</Button>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => update("review",{review:"rejected"})}>{short.review === "rejected" ? "Rejected" : "Reject"}</Button>
             <Button size="sm" variant="secondary" onClick={() => exportPanel.current?.scrollIntoView({block:"center"})}>Export</Button>
@@ -236,8 +244,9 @@ export default function GenerateShorts() {
             </select>}
           </div>
           {editing && <ShortEdit draft={selected} disabled={busy} save={body => update("edit",body)}/>}
+          {!visible?null:director?<DirectorPanel key={director+short.revision} scope={{project:source.project!,short,manual:director==="manual",apply:body=>update("proposal",body),close:()=>openDirector(undefined)}}/>:
           <ShortPlayer key={short.revision} project={source.project!} short={short} duration={duration} save={save} thumbnail={thumbnail_us => update("thumbnail",{thumbnail_us})}
-            disabled={busy} aspect={resolution ? resolution.width / resolution.height : 16 / 9}/>
+            disabled={busy} aspect={resolution ? resolution.width / resolution.height : 16 / 9}/>}
           <p className="short-range">Source {timestamp(candidate.start_us)} – {timestamp(candidate.end_us)}</p>
           <p className="short-reason">{candidate.explanations[0]}</p>
           {candidate.explanations.length > 1 && <details className="short-evidence">

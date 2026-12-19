@@ -11,6 +11,7 @@ from .camera_models import (
     OutputLayout,
     Preset,
     Primitive,
+    Region,
     Transform,
 )
 from .errors import InvalidEdit
@@ -265,8 +266,35 @@ def apply_layout(project: Project, aspect: Aspect, layout: OutputLayout) -> Proj
     timeline = project.timeline
     camera = timeline.camera
     if layout.framing == "fit":
-        camera = ()
+        # Fit controls the base crop. Retain intentional zoom animation.
+        camera = tuple(
+            effect.model_copy(update={"framing": "fit", "region": Region()})
+            for effect in camera
+            if any(frame.zoom != 1 for frame in effect.keyframes)
+        )
     elif layout.framing in {"fill", "split"}:
+        effects = {effect.clip_id: effect for effect in camera}
+
+        def zoom_frames(clip):
+            effect = effects.get(clip.id)
+            if not effect:
+                return ()
+            return tuple(
+                frame.model_copy(
+                    update={
+                        "x": layout.x,
+                        "y": layout.y,
+                        "offset_us": effect.start_us
+                        + frame.offset_us
+                        - clip.source_start_us,
+                    }
+                )
+                for frame in effect.keyframes
+                if clip.source_start_us
+                <= effect.start_us + frame.offset_us
+                <= clip.source_end_us
+            )
+
         camera = tuple(
             CameraEffect(
                 clip_id=clip.id,
@@ -274,6 +302,7 @@ def apply_layout(project: Project, aspect: Aspect, layout: OutputLayout) -> Proj
                 end_us=clip.source_end_us,
                 framing="split" if layout.framing == "split" else "manual",
                 transform=Transform(x=layout.x, y=layout.y),
+                keyframes=zoom_frames(clip),
             )
             for track in timeline.tracks
             for clip in track.clips
@@ -294,4 +323,32 @@ def apply_layout(project: Project, aspect: Aspect, layout: OutputLayout) -> Proj
                 update={"output_aspect_ratio": aspect, "camera": camera, "text": text}
             )
         }
+    )
+
+
+def accent_motion(
+    effect: CameraEffect, at: int, zoom: float, attack: int
+) -> CameraEffect:
+    """Insert a short zoom at a clip-relative peak without moving the source clock."""
+    length = effect.end_us - effect.start_us
+    at = min(length - 1, max(1, at))
+    start, end = max(0, at - attack), min(length, at + 850_000)
+    points = {
+        p.offset_us: p
+        for p in effect.keyframes
+        if p.offset_us < start or p.offset_us > end
+    }
+    for offset in (start, at, min(end - 1, at + 240_000), end):
+        pose = pose_at(effect, effect.start_us + min(length - 1, offset))
+        points[offset] = CameraKeyframe(
+            offset_us=offset,
+            x=pose.x,
+            y=pose.y,
+            rotation=pose.rotation,
+            zoom=zoom if start < offset < end else pose.zoom,
+        )
+    if len(points) > 96:
+        raise InvalidEdit("Reduce camera keyframes before inserting a punch-in.")
+    return CameraEffect.model_validate(
+        {**dict(effect), "keyframes": tuple(points[k] for k in sorted(points))}
     )

@@ -30,6 +30,7 @@ from reelio_clipping.models import (
     SegmentPage,
     Selection,
     Style,
+    Variant,
 )
 from reelio_core.schema import MAX_TIMESTAMP_US, Timestamp
 from reelio_render.control import Mode
@@ -384,6 +385,7 @@ def register_clipping_tools(
         short_id: UUID,
         revision: Timestamp,
         mode: Mode = "eco",
+        format: Variant = "vertical",
     ) -> ExportStatus:
         """Start a lower-resolution review of an editable short. Poll its regular export job."""
         return await call(
@@ -392,7 +394,7 @@ def register_clipping_tools(
             "POST",
             project_id,
             f"/shorts/{short_id}/preview",
-            {"revision": revision, "mode": mode},
+            {"revision": revision, "mode": mode, "format": format},
         )
 
     @server.tool()

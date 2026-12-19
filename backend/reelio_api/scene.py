@@ -192,3 +192,17 @@ def get_scene(project_id: UUID, scene_id: UUID, projects: Store) -> Scene:
         if scene.id == scene_id:
             return scene
     raise ExportNotFound("Scene not found.")
+
+
+@catalog.get("/capabilities")
+def scene_capabilities():
+    from reelio_render.motion import RENDER_ENTRY
+
+    return {
+        "remotion": any(
+            (
+                base / "node_modules" / "@remotion" / "renderer" / "package.json"
+            ).is_file()
+            for base in (RENDER_ENTRY.parent, RENDER_ENTRY.parent.parent)
+        )
+    }

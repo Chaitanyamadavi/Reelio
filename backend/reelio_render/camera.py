@@ -68,9 +68,16 @@ def camera_filters(
             f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
         )
         stack = "vstack" if portrait else "hstack"
+        zoom = value_expression(effect, "zoom", clock("on"))
+        fps = f"{rate.numerator}/{rate.denominator}"
+        push = (
+            ""
+            if zoom == "1"
+            else f",zoompan=z='{zoom}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=1:s={width}x{height}:fps={fps}"
+        )
         return (
             f"format=yuv444p,split[a][b];[a]crop={split}:0:0,{resize}[first];"
-            f"[b]crop={split}:{origin},{resize}[second];[first][second]{stack},format=yuv420p"
+            f"[b]crop={split}:{origin},{resize}[second];[first][second]{stack}{push},format=yuv420p"
         )
     aspect = width / height
     region = effect.region

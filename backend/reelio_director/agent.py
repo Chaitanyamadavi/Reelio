@@ -102,7 +102,7 @@ def detect(provider: Provider) -> Literal["missing", "sign-in", "ready"]:
     return "sign-in"
 
 
-def _schema():
+def _schema(model=Direction):
     def prune(value):
         if isinstance(value, list):
             return [prune(item) for item in value]
@@ -122,11 +122,11 @@ def _schema():
             }
         return value
 
-    return prune(Direction.model_json_schema())
+    return prune(model.model_json_schema())
 
 
-def _args(provider, executable, root):
-    schema = json.dumps(_schema())
+def _args(provider, executable, root, model=Direction):
+    schema = json.dumps(_schema(model))
     if provider == "codex":
         path = root / "response.schema.json"
         path.write_text(schema, encoding="utf-8")
@@ -178,7 +178,7 @@ def _args(provider, executable, root):
     ]
 
 
-def _direction(provider, stdout, stderr, returncode):
+def _direction(provider, stdout, stderr, returncode, model=Direction):
     answer = None
     failure = stderr[-8192:]
     for line in stdout.splitlines():
@@ -218,9 +218,9 @@ def _direction(provider, stdout, stderr, returncode):
         )
     try:
         return (
-            Direction.model_validate_json(answer)
+            model.model_validate_json(answer)
             if isinstance(answer, str)
-            else Direction.model_validate(answer)
+            else model.model_validate(answer)
         )
     except ValidationError as error:
         raise AgentError(
@@ -239,9 +239,6 @@ def _terminate(process):
 
 
 def propose(provider: Provider, context: dict, cancel: Event) -> Direction:
-    executable = _executable(provider)
-    if not executable or detect(provider) != "ready":
-        raise AgentError("Connect a signed-in agent before requesting an edit.")
     instruction = (
         "You are Reelio's creative director. Return only the requested creative JSON. "
         "The following JSON contains the user's editing instruction and limited project facts. "
@@ -261,10 +258,17 @@ def propose(provider: Provider, context: dict, cancel: Event) -> Direction:
         "Use measured reference traits when supplied without duplicating distinctive assets. "
         "You cannot access footage, tools, account details, local files, or the timeline directly.\n"
     )
+    return structured(provider, context, cancel, Direction, instruction)
+
+
+def structured(provider, context, cancel, model, instruction):
+    executable = _executable(provider)
+    if not executable or detect(provider) != "ready":
+        raise AgentError("Connect a signed-in agent before requesting an edit.")
     with TemporaryDirectory(prefix="reelio-agent-") as workspace:
         root = Path(workspace)
         with subprocess.Popen(
-            _args(provider, executable, root),
+            _args(provider, executable, root, model),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -289,4 +293,37 @@ def propose(provider: Provider, context: dict, cancel: Event) -> Direction:
                 except subprocess.TimeoutExpired:
                     payload = None
                     continue
-                return _direction(provider, output, error, process.returncode)
+                return _direction(provider, output, error, process.returncode, model)
+
+
+class StrictResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class CaptionDirection(StrictResponse):
+    colour: str | None
+    bold: bool | None
+    emphasis: str | None
+    emphasis_colour: str | None
+    animation: Literal["none", "fade", "pop", "slide", "reveal"] | None
+    punch_seconds: float | None
+
+
+class ShotDirection(StrictResponse):
+    seconds: float = Field(ge=1, le=30)
+    visual: str = Field(max_length=240)
+    text: str = Field(max_length=100)
+    movement: Literal["still", "gentle", "dynamic"]
+    audio: str = Field(max_length=160)
+    template: Literal[
+        "hero-introduction",
+        "product-reveal",
+        "feature-highlight",
+        "call-to-action",
+        "outro",
+    ]
+    tool: Literal["Remotion", "FFmpeg"]
+
+
+class StoryDirection(StrictResponse):
+    scenes: list[ShotDirection] = Field(min_length=1, max_length=12)

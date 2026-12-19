@@ -61,8 +61,9 @@ from reelio_core.errors import ExportNotFound, InvalidEdit, MediaTooLarge, Proje
 from reelio_core.models import MAX_TIMESTAMP_US, Timestamp
 from reelio_core.store import media_fingerprint
 from reelio_core.typography import edit_text, resolve_text
+from reelio_director.draft import Treatment
 from reelio_render.ffmpeg import build_plan
-from reelio_render.jobs import ExportStatus
+from reelio_render.jobs import ExportStatus, proposal_key
 from reelio_transcribe.jobs import runtime_signature
 from reelio_transcribe.models import MODEL_DOWNLOAD_MB, TranscriptionOptions
 
@@ -825,3 +826,94 @@ def youtube_upload(
     ):
         raise InvalidEdit("The draft changed. Check the metadata before uploading.")
     return {"id": upload_private(path, short.title, short.description)}
+
+
+class DraftProposal(RevisionRequest):
+    treatment: Treatment
+
+
+class ApplyProposal(DraftProposal):
+    preview_id: UUID
+
+
+@router.post("/shorts/{short_id}/proposal", status_code=202)
+def preview_proposal(
+    project_id: UUID,
+    short_id: UUID,
+    body: DraftProposal,
+    projects: Store,
+    exports: Jobs,
+) -> ExportStatus:
+    with Repository(projects, project_id).connect() as db:
+        short = _short(db, short_id)
+    snapshot = projects.export_snapshot(short_id, body.revision)
+    timeline = body.treatment.apply(snapshot)
+    return exports.start(
+        projects,
+        short_id,
+        body.revision,
+        preview=True,
+        preview_timeline=timeline,
+        minimum_us=short.minimum_us,
+        layout=output_layout("vertical", short.layouts.get("vertical")),
+    )
+
+
+@router.put("/shorts/{short_id}/proposal")
+def apply_proposal(
+    project_id: UUID,
+    short_id: UUID,
+    body: ApplyProposal,
+    projects: Store,
+    exports: Jobs,
+    request: Request,
+) -> Short:
+    if not editor_request(request):
+        raise InvalidEdit("Review and apply the proposal from the editor.")
+    with Repository(projects, project_id).connect(write=True) as db:
+        short = _short(db, short_id)
+        preview = exports.get(short_id, body.preview_id)
+        layout = output_layout("vertical", short.layouts.get("vertical"))
+
+        def edit(project):
+            timeline = body.treatment.apply(project)
+            if (
+                preview.status != "succeeded"
+                or preview.revision != body.revision
+                or preview.proposal != proposal_key(timeline, layout)
+            ):
+                raise InvalidEdit("Preview this exact change before applying it.")
+            if short.minimum_us:
+                check_footage(
+                    build_plan(project.model_copy(update={"timeline": timeline}))
+                )
+            return timeline
+
+        state = projects.edit_timeline(short_id, body.revision, edit)
+        return _save_short(
+            db,
+            short,
+            revision=state.revision,
+            review="pending",
+            proposal_revision=state.revision,
+        )
+
+
+@router.put("/shorts/{short_id}/undo")
+def undo_proposal(
+    project_id: UUID,
+    short_id: UUID,
+    body: RevisionRequest,
+    projects: Store,
+    request: Request,
+) -> Short:
+    if not editor_request(request):
+        raise InvalidEdit("Undo the proposal from the editor.")
+    with Repository(projects, project_id).connect(write=True) as db:
+        short = _short(db, short_id)
+        if body.revision != short.proposal_revision:
+            raise InvalidEdit("The latest edit is no longer this proposal.")
+        state = projects.edit_timeline(short_id, body.revision, "undo")
+        return _save_short(
+            db, short, revision=state.revision, review="pending", proposal_revision=None
+        )
