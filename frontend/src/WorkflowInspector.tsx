@@ -3,30 +3,33 @@ import { Check, GitBranch, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { loadTimeline, request, type Project } from "@/lib/projects"
 import { Models, ModelForm, Consent } from "@/Models"
+import { AgentResult, ProductionForm, type Production } from "@/Production"
+import { MediaIntelligence, MediaResult, type MediaJob, type MediaData } from "@/MediaIntelligence"
+import { roles } from "@/lib/production"
 import { seconds } from "@/lib/time"
 
 type Task = {
   id: string
   needs: string[]
-  action: { kind: "import" | "analyze" | "select" | "edit" | "render" | "export" | "model"; asset_id?: string; prompt?: string; capability?: string; treatment?: unknown }
+  action: { kind: "import" | "analyze" | "select" | "edit" | "render" | "export" | "model" | "agent" | "media_index" | "clip_speech"; start_us?: number; end_us?: number; deep?: boolean; role?: keyof typeof roles; inspect?: boolean; asset_id?: string; prompt?: string; capability?: string; treatment?: unknown }
 }
 type State = {
   status: string; progress: number; attempts: number; message: string; approved: boolean
-  artifact?: { kind: string; profile?: string; latency_ms?: number; output?: unknown; start_us?: number; end_us?: number; revision?: number; asset_id?: string } | null
+  artifact?: MediaData & { kind: string; summary?: string; tools?: string[]; profile?: string; latency_ms?: number; output?: unknown; start_us?: number; end_us?: number; revision?: number; asset_id?: string } | null
 }
 type Run = {
   id: string; status: string; cursor: number
-  workflow: { name: string; revision: number; tasks: Task[] }
+  workflow: { name: string; production?: Production; revision: number; tasks: Task[] }
   tasks: Record<string, State>
 }
 type Summary = { id: string; name: string; updated_at: number }
 type Entry = { cursor: number; time: number; task_id?: string; message: string }
 
-const titles = { model: "Model request", import: "Import video", analyze: "Analyze source", select: "Select clip", edit: "Edit timeline", render: "Render preview", export: "Export MP4" }
+const titles = { media_index: "Media index", clip_speech: "Clip transcription", agent: "Agent", model: "Model request", import: "Import video", analyze: "Analyze source", select: "Select clip", edit: "Edit timeline", render: "Render preview", export: "Export MP4" }
 const describe = (error: unknown) => error instanceof Error ? error.message : "Workflow request failed."
 const active = (status: string) => ["running", "pausing", "cancelling"].includes(status)
 
-function RunDetails({ root, project, id }: { root: string; project: Project; id: string }) {
+function RunDetails({ root, project, id, submit, starting }: { submit: (job: MediaJob) => Promise<boolean>; starting: boolean; root: string; project: Project; id: string }) {
   const [run, setRun] = useState<Run>()
   const [log, setLog] = useState<Entry[]>([])
   const [error, setError] = useState("")
@@ -117,19 +120,26 @@ function RunDetails({ root, project, id }: { root: string; project: Project; id:
     {run && <>
       <progress aria-label="Workflow progress" className="w-full accent-primary" max={tasks.length * 100} value={progress} />
       <p>Starting revision {run.workflow.revision} · {run.id.slice(0, 8)}</p>
+      {run.workflow.production && <div className="rounded-xl bg-muted p-3">
+        <strong>AI Director · {run.workflow.production.autonomy}</strong>
+        <p className="break-words">{run.workflow.production.instruction}</p>
+      </div>}
       <ol className="grid gap-2">
         {tasks.map(({ id, action, needs }) => {
           const state = run.tasks[id]
+          const title = action.inspect ? "Preview inspection" : action.role ? roles[action.role] : titles[action.kind]
           const data = state.artifact
           const url = "/api/projects" + path + "/tasks/" + id + "/video"
           return <li key={id} className="grid gap-2 rounded-xl border bg-card p-3">
             <div className="flex flex-wrap items-center gap-2">
               {state.status === "succeeded" && <Check size={16} className="text-emerald-700" />}
-              <strong>{titles[action.kind]}</strong>
+              <strong>{title}</strong>
               <span className="ml-auto text-primary">{state.status} · {state.progress}%</span>
             </div>
             <small className="break-words text-muted-foreground">{id}{needs.length > 0 && " ← " + needs.join(", ")} · Attempts {state.attempts}{state.approved && " · Approved"}</small>
             {state.message && <p className={state.status === "failed" ? "text-destructive" : ""}>{state.message}</p>}
+            {(data?.kind === "media_index" || data?.kind === "clip_speech") && <MediaResult data={data} project={project} busy={starting} submit={submit} />}
+            {data?.kind === "agent" && <AgentResult data={data} assets={project.assets} />}
             {data?.asset_id && <span>{project.assets.find(a => a.id === data.asset_id)?.filename ?? data.asset_id}</span>}
             {data?.start_us != null && data.end_us != null && <span>Source range {seconds(data.start_us)}–{seconds(data.end_us)} s</span>}
             {data?.revision != null && <span>Revision {data.revision}</span>}
@@ -148,9 +158,11 @@ function RunDetails({ root, project, id }: { root: string; project: Project; id:
               </>}
             </>}
             {state.status === "approval" && action.kind !== "model" && <>
+              {action.kind === "media_index" && action.deep && <p>Compute visual embeddings locally with the configured CLIP model.</p>}
+              {action.kind === "clip_speech" && <p>Transcribe {seconds(action.start_us!)}–{seconds(action.end_us!)} seconds locally with Whisper.</p>}
               {action.kind === "edit" && <p>Apply the selected cuts and any listed operations as one undoable timeline edit.</p>}
               <details><summary className="cursor-pointer">Review task settings</summary><pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify(action, null, 2)}</pre></details>
-              <Button size="sm" disabled={busy || !["running", "approval"].includes(run.status)} onClick={() => send("/tasks/" + id + "/approve")}>Approve {titles[action.kind].toLowerCase()}</Button>
+              <Button size="sm" disabled={busy || !["running", "approval"].includes(run.status)} onClick={() => send("/tasks/" + id + "/approve")}>Approve {title.toLowerCase()}</Button>
             </>}
           </li>
         })}
@@ -186,12 +198,13 @@ export default function WorkflowInspector({ project }: { project: Project }) {
     return () => controller.abort()
   }, [open, root, offset])
 
-  async function start(form: FormData) {
+  async function start(form: FormData | Production | MediaJob) {
     setError("")
     setBusy(true)
     try {
       const { revision } = await loadTimeline(project.id, AbortSignal.timeout(10000))
-      const body = form.has("capability") ? {
+      const route = "action" in form ? root + "/media" : "instruction" in form ? root + "/production" : root
+      const body = "action" in form ? { request_id: crypto.randomUUID(), revision, ...form } : "instruction" in form ? { request_id: crypto.randomUUID(), revision, production: form } : form.has("capability") ? {
         request_id: crypto.randomUUID(), name: "Model · " + form.get("capability"), revision,
         tasks: [{ id: "inference", action: { kind: "model", ...Object.fromEntries(form) } }],
       } : {
@@ -205,12 +218,13 @@ export default function WorkflowInspector({ project }: { project: Project }) {
           { id: "final", needs: ["preview"], action: { kind: "export" } },
         ],
       }
-      const run = await request<Run & { updated_at: number }>(root, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      const run = await request<Run & { updated_at: number }>(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       if (formPanel.current) formPanel.current.open = false
       setOffset(0)
-      setRuns(old => [{ id: run.id, name: body.name, updated_at: run.updated_at }, ...old])
+      setRuns(old => [{ id: run.id, name: run.workflow.name, updated_at: run.updated_at }, ...old])
       select(run.id)
-    } catch (e) { setError(describe(e)) }
+      return true
+    } catch (e) { setError(describe(e)); return false }
     finally { setBusy(false) }
   }
 
@@ -222,7 +236,9 @@ export default function WorkflowInspector({ project }: { project: Project }) {
           <Button size="icon-sm" variant="ghost" aria-label="Close workflows" onClick={() => dialog.current?.close()}><X size={16} /></Button>
         </div>
         {error && <p role="alert" className="text-destructive">{error}</p>}
+        {videos.length > 0 && <MediaIntelligence project={project} videos={videos} submit={start} busy={busy} />}
         <Models onSave={() => reload(v => v + 1)} />
+        {videos.length > 0 && <ProductionForm videos={videos} version={configVersion} busy={busy} submit={start} />}
         <ModelForm project={project} submit={form => void start(form)} busy={busy} />
         {videos.length ? <details ref={formPanel} className="rounded-xl border bg-card p-3">
           <summary className="cursor-pointer font-semibold">New clip workflow</summary>
@@ -240,7 +256,7 @@ export default function WorkflowInspector({ project }: { project: Project }) {
           <Button size="sm" variant="outline" disabled={!offset} onClick={() => setOffset(offset - 50)}>Newer workflows</Button>
           <Button size="sm" variant="outline" disabled={runs.length < 50} onClick={() => setOffset(offset + 50)}>Older workflows</Button>
         </div>}
-        {selected && <RunDetails root={root} project={project} id={selected} key={selected + configVersion} />}
+        {selected && <RunDetails submit={start} starting={busy} root={root} project={project} id={selected} key={selected + configVersion} />}
       </div>}
     </dialog>
   </>

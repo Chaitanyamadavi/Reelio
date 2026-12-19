@@ -7,6 +7,10 @@ transcribe speech, animate graphics, mix audio, and export a styled MP4 from the
 
 Open **Workflows** inside a project to run and review a clip workflow, approve edits and exports, or resume an interrupted run. See [Persistent workflows and recovery demo](docs/workflow-orchestration.md) for the DAG format, API and MCP tools.
 
+Open **Workflows → Media intelligence** to [find scenes, rank highlights and transcribe selected ranges](docs/media-intelligence.md) in imported videos.
+
+Open **Workflows → New AI Director production** to turn a brief into a reviewed edit and MP4. See the [multi-agent guide and browser demo](docs/multi-agent-director.md).
+
 For local inference, optional signed-in providers, and external transmission controls, see the [model gateway guide](docs/model-gateway.md). Open **Workflows → Models and usage** to configure routing.
 
 ## Local installation

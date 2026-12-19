@@ -51,6 +51,8 @@ Pass this body to the [workflow API](workflow-orchestration.md) or the existing 
 
 The [workflow models](../backend/reelio_workflow/models.py) import the [gateway contracts](../backend/reelio_gateway/models.py). The [service](../backend/reelio_gateway/service.py) resolves profiles and dispatches through a typed [adapter](../backend/reelio_gateway/providers.py). New model tasks require a separate review even when initiated through MCP. Approval binds the run and task, input and media hashes, settings and configuration version. The editor lists all eligible routes. If any destination is external, the user must explicitly authorize transmission to the listed destinations, including retries and fallback. Changes to the input media, credentials or routing invalidate previous review. Start a fresh request if an approved task's settings changed.
 
+The [Multi-Agent AI Director](multi-agent-director.md) adds the structured contracts `recommendation` and `screenplay`. An optional `profile` ID on an inference request restricts routing to that enabled profile.
+
 The first enabled match wins by default. With fallback enabled, the service tries compatible profiles in order on capacity, transport, availability or validation failures. External requests can consume quota even if the response is invalid. Cancellation stops further attempts. Local admission uses available CPUs, RAM and free GPU memory on NVIDIA device 0. Profile thresholds are operator estimates and share the existing heavy-media lock. An absent GPU reading counts as zero. Remote calls can run without a GPU.
 
 ### Optional credentials

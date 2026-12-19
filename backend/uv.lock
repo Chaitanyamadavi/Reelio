@@ -1210,6 +1210,11 @@ camera = [
 capture = [
     { name = "playwright" },
 ]
+intelligence = [
+    { name = "onnxruntime" },
+    { name = "opencv-python-headless" },
+    { name = "tokenizers" },
+]
 transcription = [
     { name = "faster-whisper" },
 ]
@@ -1234,12 +1239,15 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "mcp", specifier = ">=1.28.1,<2" },
     { name = "numpy", specifier = ">=1.26,<3" },
+    { name = "onnxruntime", marker = "extra == 'intelligence'", specifier = ">=1.20,<2" },
     { name = "opencv-python-headless", marker = "extra == 'camera'", specifier = ">=4.12,<5" },
+    { name = "opencv-python-headless", marker = "extra == 'intelligence'", specifier = ">=4.12,<5" },
     { name = "playwright", marker = "extra == 'capture'", specifier = ">=1.51,<2" },
     { name = "pydantic", specifier = ">=2.12,<3" },
+    { name = "tokenizers", marker = "extra == 'intelligence'", specifier = ">=0.21,<1" },
     { name = "uvicorn", specifier = ">=0.34,<1" },
 ]
-provides-extras = ["transcription", "camera", "visual", "capture"]
+provides-extras = ["intelligence", "transcription", "camera", "visual", "capture"]
 
 [package.metadata.requires-dev]
 dev = [

@@ -161,7 +161,7 @@ test("readiness requires the correct instance, even if an unrelated server serve
 })
 
 test("only the service receives model gateway configuration", () => {
-  const settings = { REELIO_GATEWAY_KEY: "test-only", REELIO_MODEL_API_ORIGINS: "https://model.example", REELIO_COMFY_DIR: "/graphs" }
+  const settings = { REELIO_GATEWAY_KEY: "test-only", REELIO_MODEL_API_ORIGINS: "https://model.example", REELIO_COMFY_DIR: "/graphs", REELIO_CLIP_DIR: "/models/clip" }
   assert.deepEqual(gatewayEnv({ ...settings, UNRELATED_SECRET: "discard" }), settings)
   assert.equal(cleanEnv().REELIO_GATEWAY_KEY, undefined)
 })

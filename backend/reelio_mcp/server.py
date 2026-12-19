@@ -381,9 +381,7 @@ def create_server(
         limit: PageSize = 25,
     ) -> ProjectInfo:
         """Get project counts and revision. Set include_assets for output settings and a page of media IDs."""
-        snapshot = await _api(ctx).request(
-            ProjectSnapshot, "GET", f"/{project_id}/snapshot"
-        )
+        snapshot = await _api(ctx).get_project(project_id)
         return _project(snapshot, include_assets, offset, limit)
 
     @server.tool()
@@ -398,9 +396,7 @@ def create_server(
         ctx: Context, project_id: UUID, asset_id: UUID
     ) -> MediaAsset:
         """Get one imported asset's duration, dimensions, frame rate, codecs, and audio availability."""
-        return await _api(ctx).request(
-            MediaAsset, "GET", f"/{project_id}/assets/{asset_id}"
-        )
+        return await _api(ctx).get_media_metadata(project_id, asset_id)
 
     @server.tool()
     async def get_timeline(

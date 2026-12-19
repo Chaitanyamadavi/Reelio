@@ -30,7 +30,9 @@ Capability = Literal[
 Provider = Literal[
     "ollama", "ollama_api", "codex", "claude", "whisper", "flite", "comfyui", "numpy"
 ]
-Contract = Literal["brief", "direction", "storyboard", "caption"]
+Contract = Literal[
+    "screenplay", "recommendation", "brief", "direction", "storyboard", "caption"
+]
 Digest = Annotated[str, Field(pattern="^[a-f0-9]{64}$")]
 Name = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}$")]
 Rate = Annotated[FiniteFloat, Field(ge=0, le=1e6)]
@@ -62,7 +64,26 @@ class Brief(agent.StrictResponse):
     summary: str = Field(min_length=1, max_length=2000)
 
 
+class Recommendation(agent.StrictResponse):
+    choice: str = Field(min_length=1, max_length=32)
+    headline: str = Field(min_length=1, max_length=100)
+    summary: str = Field(min_length=1, max_length=400)
+
+
+class SceneNote(agent.StrictResponse):
+    purpose: str = Field(min_length=1, max_length=200)
+    line: str = Field(max_length=200)
+    weight: int = Field(ge=1, le=5)
+
+
+class ScriptAdvice(Recommendation):
+    choice: Literal["chronological", "reverse"]
+    beats: list[SceneNote] = Field(min_length=1, max_length=4)
+
+
 CONTRACTS = {
+    "screenplay": ScriptAdvice,
+    "recommendation": Recommendation,
     "brief": Brief,
     "direction": agent.Direction,
     "storyboard": agent.StoryDirection,
@@ -73,6 +94,7 @@ CONTRACTS = {
 class Inference(Record):
     kind: Literal["model"] = "model"
     capability: Capability
+    profile: Name | None = Field(None, exclude_if=lambda value: value is None)
     prompt: Annotated[
         str, StringConstraints(strip_whitespace=True, max_length=16000)
     ] = ""
@@ -213,6 +235,8 @@ class Completion(Record):
     output: (
         Answer
         | Brief
+        | ScriptAdvice
+        | Recommendation
         | agent.Direction
         | agent.StoryDirection
         | agent.CaptionDirection

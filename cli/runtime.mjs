@@ -287,7 +287,7 @@ export async function install(p, source, options, expectedName, approve) {
     }
     const uvArgs = ["sync", "--locked", "--no-dev", "--no-install-project", "--no-python-downloads", "--no-config",
       "--no-build", "--link-mode", "copy", "--python", dependencies.tools.python]
-    if (extended) uvArgs.push("--extra", "capture", "--extra", "transcription", "--extra", "camera", "--extra", "visual")
+    if (extended) uvArgs.push("--extra", "capture", "--extra", "transcription", "--extra", "camera", "--extra", "visual", "--extra", "intelligence")
     if (options.offline) uvArgs.push("--offline")
     const sync = run(dependencies.tools.uv, uvArgs, {
       cwd: join(root, "app/backend"),

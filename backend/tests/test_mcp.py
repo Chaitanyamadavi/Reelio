@@ -20,6 +20,9 @@ from reelio_mcp.client import loopback_origin
 
 BACKEND = Path(__file__).resolve().parents[1]
 TOOL_NAMES = {
+    "analyze_media",
+    "search_media",
+    "start_production",
     "start_workflow",
     "list_workflows",
     "get_workflow",
@@ -1208,5 +1211,44 @@ def test_stdio_workflow_submission_progress_and_control(local_api, synthetic_vid
             assert not (await until("approval"))["tasks"]["measure"]["approved"]
             await call(session, "control_workflow", **key, command="cancel")
             await until("cancelled")
+            production = await call(
+                session,
+                "start_production",
+                **scope,
+                request={
+                    "request_id": str(uuid4()),
+                    "revision": 0,
+                    "production": {
+                        "sources": [asset["id"]],
+                        "autonomy": "plan",
+                        "instruction": "Make a 1 second edit.",
+                    },
+                },
+            )
+            key = {**scope, "run_id": production["id"]}
+            tasks = (await until("succeeded"))["tasks"]
+            assert (
+                "apply" not in tasks
+                and tasks["quality"]["artifact"]["output"]["validation"]["valid"]
+            )
+
+            indexed = await call(
+                session,
+                "analyze_media",
+                **scope,
+                request={
+                    "request_id": str(uuid4()),
+                    "revision": 0,
+                    "asset_id": asset["id"],
+                    "action": {"kind": "media_index", "ocr": False},
+                },
+            )
+            key = {**scope, "run_id": indexed["id"]}
+            media = (await until("succeeded"))["tasks"]["analysis"]["artifact"]
+            assert media["frames"] and media["highlights"]
+            page = await call(
+                session, "search_media", **scope, request={"query": "cyan"}
+            )
+            assert page["matches"][0]["asset_id"] == asset["id"]
 
     asyncio.run(exercise())

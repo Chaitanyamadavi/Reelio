@@ -150,3 +150,64 @@ it("shows external fallback and requires a separate transmission grant", async (
   fireEvent.click(button)
   expect(approve).toHaveBeenCalledWith({ digest: "review-id", allow_external: true })
 })
+
+it("submits a guided Director brief with only the selected agent model", async () => {
+  const root = "/api/projects/test-id/workflows"
+  const fetch = vi.fn(async (path: string, init: RequestInit) => {
+    if (path.endsWith("/timeline/state")) return Response.json({ revision: 3 })
+    if (path === "/api/models") return Response.json({ settings: { profiles: [
+      { id: "local-summary", capabilities: ["summary"], enabled: true },
+    ] } })
+    if (path === root || path.includes("/events?")) return Response.json([])
+    if (path.endsWith("/production")) expect(init.method).toBe("POST")
+    return Response.json({
+      id: "run", updated_at: 1, cursor: 1, status: "succeeded",
+      workflow: { name: "AI Director", revision: 3, tasks: [{ id: "story", action: { kind: "agent", role: "story" }, needs: [] }] },
+      tasks: { story: { status: "succeeded", progress: 100, attempts: 1, artifact: {
+        kind: "agent", profile: "local-summary", summary: "Open on sunrise", output: { role: "story" },
+      } } },
+    })
+  })
+  vi.stubGlobal("fetch", fetch)
+  const { container } = render(<WorkflowInspector project={{ ...project, assets: [video] }} />)
+  const dialog = container.querySelector("dialog")!
+  dialog.showModal = () => { dialog.open = true }
+  fireEvent.click(screen.getByText("Workflows"))
+  fireEvent.click(screen.getByText("New AI Director production"))
+  fireEvent.change(await screen.findByLabelText("Production brief"), { target: { value: "Make a 1 second cut." } })
+  fireEvent.click(screen.getByText("Models by role"))
+  await screen.findAllByText("local-summary · summary")
+  fireEvent.change(screen.getByLabelText(/Story and screenplay/), { target: { value: "local-summary:summary" } })
+  fireEvent.click(screen.getByText("Start production"))
+  expect(await screen.findByText("Open on sunrise")).toBeTruthy()
+  const submitted = fetch.mock.calls.find(([url]) => url === root + "/production")
+  expect(JSON.parse(String(submitted?.[1].body))).toMatchObject({
+    revision: 3, production: { instruction: "Make a 1 second cut.", sources: [video.id],
+      models: { story: { profile: "local-summary", capability: "summary" } }, autonomy: "guided", refinement_limit: 2 },
+  })
+})
+
+it("indexes without speech, reranks by profile and requests only a selected audio range", async () => {
+  const { MediaIntelligence } = await import("@/MediaIntelligence")
+  const submit = vi.fn().mockResolvedValue(true)
+  const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => Response.json({
+    indexed: [video.id], warnings: [], matches: [{
+      asset_id: video.id, start_us: 200000, end_us: 1000000, dialogue: "", score: 0.7,
+      evidence: { start_us: 400000, scene: 2, shot: "graphic", text: "FINAL SCORE", motion: 0.4, energy_dbfs: -30, events: ["cut"], concepts: ["text"], subjects: [] },
+    }],
+  }))
+  vi.stubGlobal("fetch", fetch)
+  render(<MediaIntelligence videos={[video]} project={{ ...project, assets: [video] }} submit={submit} busy={false} />)
+  fireEvent.click(screen.getByText("Media intelligence"))
+  fireEvent.change(screen.getByLabelText(/Analysis profile/), { target: { value: "sports" } })
+  fireEvent.click(screen.getByText("Index video"))
+  expect(submit).toHaveBeenCalledWith({ asset_id: video.id, action: { kind: "media_index", profile: "sports", ocr: true, deep: false } })
+  fireEvent.change(screen.getByLabelText("Search indexed media"), { target: { value: "final score" } })
+  fireEvent.click(screen.getByText("Search or rank highlights"))
+  expect(await screen.findByText(/FINAL SCORE/)).toBeTruthy()
+  expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ query: "final score", profile: "sports", asset_id: video.id })
+  fireEvent.click(screen.getByText("Preview match"))
+  fireEvent.click(screen.getAllByText("Transcribe a selected range")[1])
+  fireEvent.click(screen.getAllByText("Review clip transcription")[1])
+  expect(submit).toHaveBeenLastCalledWith({ asset_id: video.id, action: { kind: "clip_speech", model: "tiny", start_us: 200000, end_us: 1000000 } })
+})

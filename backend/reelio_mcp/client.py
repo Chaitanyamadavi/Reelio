@@ -186,6 +186,14 @@ class ReelioClient:
                 "The Reelio API returned an unexpected response. Check that the API and MCP server are from the same Reelio version."
             ) from error
 
+    async def get_project(self, project_id: UUID):
+        from reelio_core.store import ProjectSnapshot
+
+        return await self.request(ProjectSnapshot, "GET", f"/{project_id}/snapshot")
+
+    async def get_media_metadata(self, project_id: UUID, asset_id: UUID) -> MediaAsset:
+        return await self.request(MediaAsset, "GET", f"/{project_id}/assets/{asset_id}")
+
     async def import_file(self, project_id: UUID, source: str) -> MediaAsset:
         self.check_scope(f"{PROJECTS_PATH}/{project_id}/assets")
         with open_authorized_media(source, self.media_roots) as stream:

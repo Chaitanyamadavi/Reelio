@@ -11,11 +11,15 @@ from pydantic import (
     model_validator,
 )
 
+from reelio_core.errors import InvalidEdit
 from reelio_core.models import Name
 from reelio_core.schema import Duration, SchemaV1, Timestamp
 from reelio_director.plans import EditAction
 from reelio_gateway.models import MEDIA, Completion, Inference
+from reelio_intelligence.models import ClipSpeech, Dialogue, Indexed, IndexMedia
 from reelio_render.control import Mode
+
+from .production import Delegate, Production, Receipt, production_tasks
 
 TaskId = Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,47}$")]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -59,7 +63,16 @@ class Export(SchemaV1):
 
 
 Action = Annotated[
-    ImportVideo | Analyze | Select | Edit | Render | Export | Inference,
+    ImportVideo
+    | Analyze
+    | Select
+    | Edit
+    | Render
+    | Export
+    | Inference
+    | Delegate
+    | IndexMedia
+    | ClipSpeech,
     Field(discriminator="kind"),
 ]
 
@@ -86,7 +99,11 @@ class Task(SchemaV1):
 
     @property
     def gated(self):
-        return self.approval or self.action.kind in ("edit", "export", "model")
+        return (
+            self.approval
+            or self.action.kind in ("edit", "export", "model", "clip_speech")
+            or (self.action.kind == "media_index" and self.action.deep)
+        )
 
 
 def _stable_ids(value, namespace, path):
@@ -113,6 +130,7 @@ class Workflow(SchemaV1):
     request_id: UUID
     revision: Timestamp
     tasks: tuple[Task, ...] = Field(min_length=1, max_length=32)
+    production: Production | None = Field(None, exclude_if=lambda v: v is None)
     parallelism: int = Field(default=2, ge=1, le=4)
 
     @field_validator("tasks")
@@ -144,6 +162,14 @@ class Workflow(SchemaV1):
             order = tuple(graph.static_order())
         except CycleError as error:
             raise ValueError("Workflow dependencies contain a cycle.") from error
+        if self.production:
+            if self.tasks != production_tasks(self.production):
+                raise ValueError(
+                    "Production tasks must match the approved delegation graph."
+                )
+            return self
+        if any(isinstance(t.action, Delegate) for t in self.tasks):
+            raise ValueError("Agent tasks require a production definition.")
         prior_edit = None
         for key in order:
             task = nodes[key]
@@ -165,6 +191,8 @@ class Workflow(SchemaV1):
                     )
                 else:
                     valid = not inputs
+            elif kind == "select":
+                valid = inputs in (["analyze"], ["media_index"])
             elif kind == "render":
                 valid = inputs in ([], ["edit"])
             else:
@@ -173,7 +201,8 @@ class Workflow(SchemaV1):
                     == {
                         "import": [],
                         "analyze": ["import"],
-                        "select": ["analyze"],
+                        "media_index": ["import"],
+                        "clip_speech": ["import"],
                         "export": ["render"],
                     }[kind]
                 )
@@ -223,7 +252,15 @@ class Video(SchemaV1):
 
 
 Artifact = Annotated[
-    Source | Analysis | Selection | Timeline | Video | Completion,
+    Source
+    | Analysis
+    | Selection
+    | Timeline
+    | Video
+    | Completion
+    | Receipt
+    | Indexed
+    | Dialogue,
     Field(discriminator="kind"),
 ]
 
@@ -263,6 +300,51 @@ class Run(BaseModel):
     created_at: float
     updated_at: float
     cursor: int = 0
+
+    def reasoning_facts(self, task: Task) -> str:
+        """Project only numeric measurements and fixed choices onto a model edge."""
+        facts = []
+        for key in task.needs:
+            item = self.tasks[key].artifact
+            if item is None:
+                raise InvalidEdit("Wait for the delegated inputs to finish.")
+            if isinstance(item, Source):
+                facts.append(f"Video {item.duration_us} µs, audio {item.has_audio}")
+            elif isinstance(item, Analysis):
+                facts.append(
+                    f"Activity onset {item.activity_us} µs, exposure {item.exposure}"
+                )
+            elif isinstance(item, Receipt):
+                data = item.output
+                match data.role:
+                    case "planning":
+                        facts.append(
+                            f"Target {data.brief.duration_us} µs, {data.brief.format.aspect}, {data.brief.pace}"
+                        )
+                    case "media":
+                        facts.extend(
+                            f"Video {c.duration_us} µs, cue {c.anchor_us} µs, audio {c.has_audio}"
+                            for c in data.cues
+                        )
+                    case "story":
+                        facts.append(
+                            f"Beat lengths in µs {[b.duration_us for b in data.beats]}"
+                        )
+                    case "editing":
+                        facts.append(
+                            f"Shot lengths in µs {[s.end_us - s.start_us for s in data.shots]}"
+                        )
+                    case "audio":
+                        facts.append(f"Sources with audio {data.audible_sources}")
+                    case "visual":
+                        facts.append(
+                            f"Grade {data.preset}, title length {len(data.title or '')}"
+                        )
+                    case "inspection":
+                        facts.append(
+                            f"Preview {data.report.duration_us} µs, {len(data.report.findings)} findings"
+                        )
+        return ". ".join(facts)
 
 
 class Summary(BaseModel):

@@ -2,6 +2,8 @@
 
 Phase 1 adds background execution to the local FastAPI process. The editor and MCP client can disconnect while jobs run. Keep the API running to make progress. After a restart, open **Workflows** and choose **Resume** on an interrupted run.
 
+[Media intelligence](media-intelligence.md) adds `media_index` and `clip_speech` tasks. A selection can use ranked highlights as its input.
+
 Model tasks are documented in [Unified model gateway](model-gateway.md). They require their own editor review and can consume the output of an import.
 
 ## Make a clip

@@ -7,9 +7,11 @@ from uuid import uuid5
 
 from reelio_core.cut import AddClip, apply_cut
 from reelio_core.errors import EditConflict, ExportNotFound, InvalidEdit
+from reelio_core.resources import heavy_work
 from reelio_core.store import media_fingerprint
 from reelio_director.models import CreativeBrief
 from reelio_director.plans import simulate_edit, timeline_asset_ids
+from reelio_intelligence.models import Indexed
 from reelio_render.analysis import analyze_audio
 from reelio_render.errors import RenderFailed
 from reelio_render.jobs import output_identity
@@ -40,7 +42,10 @@ def video_path(store, project, video: Video):
 
 
 class Engines:
-    def __init__(self, store, exports, transcripts, finish_upload, gateway=None):
+    def __init__(
+        self, store, exports, transcripts, finish_upload, gateway=None, delegate=None
+    ):
+        self.delegate = delegate
         self.gateway = gateway
         self.store = store
         self.exports = exports
@@ -51,6 +56,20 @@ class Engines:
         project = ctx.run.project_id
         action = ctx.task.action
         match action.kind:
+            case "media_index" | "clip_speech":
+                from reelio_intelligence.engine import execute
+
+                path = self._source(ctx, ctx.inputs[0])
+                if not heavy_work.acquire(blocking=False):
+                    raise Busy
+                try:
+                    return execute(
+                        ctx, self.store, path, self.exports.ffmpeg, self.transcripts
+                    )
+                finally:
+                    heavy_work.release()
+            case "agent":
+                return self.delegate(ctx), False
             case "model":
                 return self.gateway.execute(ctx)
             case "import":
@@ -82,6 +101,22 @@ class Engines:
                 return self._encode(ctx)
 
         item = ctx.inputs[0]
+        if isinstance(item, Indexed):
+            # A media index always has exactly one import edge. Reuse that
+            # immutable source digest for downstream edit validation.
+            parent = next(
+                t for t in ctx.run.workflow.tasks if t.id == ctx.task.needs[0]
+            )
+            source = ctx.run.tasks[parent.needs[0]].artifact
+            if not item.highlights or item.asset_id != source.asset_id:
+                raise InvalidEdit("No highlight is available for this source.")
+            best = item.highlights[0]
+            # Keep the match visible even when a shorter clip is requested.
+            anchor = max(
+                best.start_us,
+                (best.match_us or best.evidence.start_us) - action.duration_us // 2,
+            )
+            item = Analysis(source=source, activity_us=anchor)
         key = key_for(
             [
                 "workflow-analysis-v1",
@@ -157,7 +192,24 @@ class Engines:
                 ),
             )
             snapshot = snapshot.model_copy(update={"timeline": timeline})
-        if treatment := ctx.task.action.treatment:
+        if spec := ctx.run.workflow.production:
+            review, *sources = ctx.inputs
+            plan = review.output.plan
+            if plan.brief.sources != spec.sources or plan.target_revision != revision:
+                raise EditConflict(
+                    "Review the production against the current revision."
+                )
+            for source in sources:
+                self._source(ctx, source)
+            self.delegate.validate(project, plan)
+            snapshot = simulate_edit(
+                snapshot,
+                plan.stages[0].action,
+                plan.brief,
+                self.store,
+                self.transcripts,
+            )
+        elif treatment := ctx.task.action.treatment:
             sources = tuple(dict.fromkeys(i.source.asset_id for i in selected))
             brief = CreativeBrief(objective=ctx.run.workflow.name, sources=sources)
             snapshot = simulate_edit(
@@ -201,6 +253,15 @@ class Engines:
         )
         if not preview and ctx.inputs[0].input_hash != input_hash:
             raise EditConflict("The preview inputs changed. Review a new preview.")
+        if not preview and ctx.run.workflow.production:
+            reviewed = ctx.inputs[0]
+            if (
+                file_hash(video_path(self.store, project, reviewed), ctx.check)
+                != reviewed.sha256
+            ):
+                raise EditConflict(
+                    "The inspected preview changed. Review a new preview."
+                )
         key = key_for(
             [
                 "workflow-video-v1",
