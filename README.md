@@ -5,6 +5,8 @@ transcribe speech, animate graphics, mix audio, and export a styled MP4 from the
 
 [Working prototype, screenshots and verification](docs/prototype.md)
 
+Open **Workflows** inside a project to run and review a clip workflow, approve edits and exports, or resume an interrupted run. See [Persistent workflows and recovery demo](docs/workflow-orchestration.md) for the DAG format, API and MCP tools.
+
 ## Local installation
 
 Use the npm CLI to run the compiled browser editor and backend from a single loopback address. The CLI uses an isolated Python environment and keeps projects outside npm caches. Choose a Shorts category, upload a video and pick a template for up to 15 editable clips in 9:16 and 16:9. No prompt, account or model download is required. Manual editing, templates and optional agent-assisted editing are also available. [Browser-led editing guide](docs/automation-first.md)

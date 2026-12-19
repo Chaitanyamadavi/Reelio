@@ -72,6 +72,7 @@ from .clipping import register_clipping_tools
 from .director import register_director_tools
 from .scene import register_scene_tools
 from .visual import register_visual_tools
+from .workflows import register_workflow_tools
 
 Offset = Annotated[int, Field(strict=True, ge=0, le=1_000_000)]
 PageSize = Annotated[int, Field(strict=True, ge=1, le=100)]
@@ -1043,6 +1044,7 @@ def create_server(
         )
         return ExportInfo(**job.model_dump())
 
+    register_workflow_tools(server, _api)
     register_audio_tools(server, _api)
     register_camera_tools(server, _api)
     register_visual_tools(server, _api)

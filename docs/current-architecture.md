@@ -2,6 +2,8 @@
 
 Phase 0 snapshot · 19 December 2026 · `a8b1639` · CLI 0.15.3
 
+**Phase 1 update** — [Persistent workflows](workflow-orchestration.md) adds a scheduler, SQLite journal, workflow routes, five MCP tools and an editor inspector. The inventory and measurements below describe the Phase 0 baseline. Existing standalone jobs still follow their original lifecycles.
+
 **FastAPI is the only project writer.** Browser edits, agent edits and generated Shorts converge on the same versioned timeline. Most expensive media operations share one execution slot. A live browser preview and an encoded preview have different fidelity.
 
 [Measured baseline](baseline-test-report.md) · [Technical debt](technical-debt.md) · [Proposed boundaries](proposed-architecture.md) · [Migration order](architecture-roadmap.md)

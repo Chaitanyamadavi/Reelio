@@ -134,11 +134,15 @@ def analyze_pcm(path: Path) -> AudioAnalysis:
 @lru_cache(maxsize=24)
 def analyze(path: Path, version: tuple[int, int], ffmpeg: str) -> AudioAnalysis:
     del version  # File identity forms part of the cache key.
+    return analyze_audio(path, ffmpeg, Event())
+
+
+def analyze_audio(path: Path, ffmpeg: str, stop: Event) -> AudioAnalysis:
     if not heavy_work.acquire(blocking=False):
         raise EditConflict(
             "Reelio is processing media. Try again when the current job finishes."
         )
-    token = render_control.set(RenderControl("eco", Event()))
+    token = render_control.set(RenderControl("eco", stop))
     try:
         with (
             TemporaryDirectory(prefix="reelio-audio-analysis-") as directory,

@@ -2,6 +2,7 @@ import type { ReactNode } from "react"
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import Projects from "@/Projects"
+import WorkflowInspector from "@/WorkflowInspector"
 import type { MediaAsset, Project } from "@/lib/projects"
 
 vi.mock("@/TimelineEditor", () => ({ default: ({ library }: { library: ReactNode }) => library }))
@@ -88,4 +89,44 @@ it("opens an existing project and shows actionable import errors", async () => {
   fireEvent.change(input, { target: { files: [new File(["sample"], video.filename)] } })
   expect((await screen.findByRole("alert")).textContent).toBe("Install FFprobe.")
   expect(screen.getByText("No media imported yet.")).toBeTruthy()
+})
+
+it("submits a revision-bound workflow and approves just the waiting edit", async () => {
+  const root = "/api/projects/test-id/workflows"
+  let approved = false
+  const status = () => Response.json({
+    id: "run", updated_at: 1, cursor: 1, status: approved ? "paused" : "approval",
+    workflow: { revision: 7, tasks: [{ id: "cut", action: { kind: "edit" }, needs: ["clip"] }] },
+    tasks: { cut: { status: approved ? "pending" : "approval", attempts: 0, progress: 0, approved } },
+  })
+  const fetch = vi.fn(async (path: string, init: RequestInit) => {
+    if (path.endsWith("/timeline/state")) return Response.json({ revision: 7 })
+    if (path === root && init.method !== "POST") return Response.json([])
+    if (path.includes("/events?")) return Response.json([{ cursor: 1, message: "Checkpoint saved", time: 1 }])
+    if (path === root + "/run/tasks/cut/approve" && init.method === "POST") approved = true
+    return status()
+  })
+  vi.stubGlobal("fetch", fetch)
+  const { container } = render(<WorkflowInspector project={{ ...project, assets: [video] }} />)
+  const dialog = container.querySelector("dialog")!
+  dialog.showModal = () => { dialog.open = true }
+  fireEvent.click(screen.getByRole("button", { name: "Workflows" }))
+  fireEvent.click(screen.getByText("New clip workflow"))
+  fireEvent.change(screen.getByLabelText(/Maximum clip length/), { target: { value: "1.2" } })
+  fireEvent.click(screen.getByRole("button", { name: "Start workflow" }))
+  const approve = await screen.findByRole("button", { name: "Approve edit timeline" })
+  const submitted = fetch.mock.calls.find(([url, init]) => url === root && init.method === "POST")
+  const workflow = JSON.parse(String(submitted?.[1].body))
+  expect(workflow.revision).toBe(7)
+  expect(workflow.tasks.map((task: { action: { kind: string } }) => task.action.kind)).toEqual([
+    "import", "analyze", "select", "edit", "render", "export",
+  ])
+  expect(workflow.tasks[0].action.asset_id).toBe(video.id)
+  expect(workflow.tasks[2].action.duration_us).toBe(1200000)
+  expect(screen.getByRole("progressbar").getAttribute("value")).toBe("0")
+  expect(await screen.findByText(/Checkpoint saved/)).toBeTruthy()
+  expect(approved).toBe(false)
+  fireEvent.click(approve)
+  await screen.findByRole("button", { name: "Resume" })
+  expect(approved).toBe(true)
 })

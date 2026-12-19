@@ -13,6 +13,7 @@ from reelio_core import store as storage
 from reelio_core.errors import (
     EditConflict,
     ExportNotFound,
+    InvalidEdit,
     InvalidMedia,
     MediaTooLarge,
     StorageError,
@@ -193,10 +194,16 @@ def _save_chunk(projects, project_id, upload_id, offset, chunk):
 
 @router.post("/{upload_id}/complete")
 def complete(project_id: UUID, upload_id: UUID, projects: Store) -> UploadStatus:
+    return finish_upload(project_id, upload_id, projects)
+
+
+def finish_upload(project_id, upload_id, projects, *, workflow=False) -> UploadStatus:
     with upload_lock:
         current = _status(projects, project_id, upload_id)
         if current.asset is not None:
             return current
+        if workflow and current.initialize_timeline:
+            raise InvalidEdit("Stage workflow uploads without timeline initialization.")
         if current.offset != current.size:
             raise EditConflict(
                 "Finish uploading the declared recording before importing it."

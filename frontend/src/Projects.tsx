@@ -4,6 +4,7 @@ import { Brand } from "@/Landing"
 import ClippingWorkspace from "@/ClippingWorkspace"
 import { uploadLongRecording } from "@/lib/clipping"
 import TimelineEditor from "@/TimelineEditor"
+import WorkflowInspector from "@/WorkflowInspector"
 import { Button } from "@/components/ui/button"
 import {
   createProject,
@@ -300,6 +301,7 @@ export default function Projects({ connection, home, initialProject, automation 
       {project && <Button type="button" size="sm" variant="secondary" onClick={() => setClipping((previous) => !previous)}>
         {clipping ? "Back to editor" : "Intelligent clipping"}
       </Button>}
+      {project && <WorkflowInspector key={project.id} project={project} />}
       <div id="editor-actions" />
       {connection}
     </header>

@@ -148,11 +148,17 @@ def summarize(samples: Path, pixels_per_frame: int) -> VisualAnalysis:
 def _sample_visuals(
     path: Path, fingerprint: tuple[int, int], start_us: int, end_us: int, mode: Mode
 ) -> VisualAnalysis:
+    return analyze_picture(path, start_us, end_us, mode, Event())
+
+
+def analyze_picture(
+    path: Path, start_us: int, end_us: int, mode: Mode, stop: Event
+) -> VisualAnalysis:
     if not heavy_work.acquire(blocking=False):
         raise EditConflict(
             "Reelio is processing media. Retry when the current job finishes."
         )
-    token = render_control.set(RenderControl(mode, Event()))
+    token = render_control.set(RenderControl(mode, stop))
     try:
         width, height = {
             "eco": (96, 54),

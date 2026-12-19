@@ -2,6 +2,8 @@
 
 Phase 0 establishes the starting point at `a8b1639`. Later rows are proposals for internal migrations. The sequence is separate from the historical [product roadmap](development-roadmap.md).
 
+The [Phase 1 workflow engine](workflow-orchestration.md) implements scheduling and recovery for new DAG runs. Steps 3 and 4 below still cover adoption by existing standalone services and reconciliation of clipping child projects. The numbered steps are migration dependencies, independent of release phases.
+
 [Current architecture](current-architecture.md) · [Proposed architecture](proposed-architecture.md) · [Debt register](technical-debt.md) · [Baseline](baseline-test-report.md)
 
 ## Dependency order

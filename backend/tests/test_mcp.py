@@ -20,6 +20,11 @@ from reelio_mcp.client import loopback_origin
 
 BACKEND = Path(__file__).resolve().parents[1]
 TOOL_NAMES = {
+    "start_workflow",
+    "list_workflows",
+    "get_workflow",
+    "control_workflow",
+    "get_workflow_events",
     "create_director_session",
     "list_director_sessions",
     "get_director_session",
@@ -1148,5 +1153,60 @@ def test_stdio_director_executes_and_shares_only_approved_frames(
                 indices=[0],
                 token=token,
             )
+
+    asyncio.run(exercise())
+
+
+def test_stdio_workflow_submission_progress_and_control(local_api, synthetic_video):
+    async def exercise():
+        source, _, _ = synthetic_video
+        async with connect(local_api, source.parent) as session:
+            project = await call(session, "create_project", name="Workflow bridge")
+            scope = {"project_id": project["id"]}
+            asset = await call(
+                session, "import_media", **scope, source_path=str(source)
+            )
+            spec = {
+                "name": "Bridge",
+                "request_id": str(uuid4()),
+                "revision": 0,
+                "tasks": [
+                    {
+                        "id": "video",
+                        "action": {"kind": "import", "asset_id": asset["id"]},
+                    },
+                    {
+                        "id": "measure",
+                        "needs": ["video"],
+                        "approval": True,
+                        "action": {"kind": "analyze"},
+                    },
+                ],
+            }
+            run = await call(session, "start_workflow", **scope, workflow=spec)
+            key = {**scope, "run_id": run["id"]}
+
+            async def until(expected):
+                deadline = monotonic() + 5
+                while True:
+                    state = await call(session, "get_workflow", **key)
+                    if state["status"] == expected:
+                        return state
+                    assert monotonic() < deadline, state
+                    await asyncio.sleep(0.05)
+
+            state = await until("approval")
+            assert state["tasks"]["video"]["artifact"]["asset_id"] == asset["id"]
+            assert (await call(session, "list_workflows", **scope))["result"][0][
+                "id"
+            ] == run["id"]
+            events = await call(session, "get_workflow_events", **key, after=1)
+            assert events["result"][0]["cursor"] == 2
+            await call(session, "control_workflow", **key, command="pause")
+            await until("paused")
+            await call(session, "control_workflow", **key, command="resume")
+            assert not (await until("approval"))["tasks"]["measure"]["approved"]
+            await call(session, "control_workflow", **key, command="cancel")
+            await until("cancelled")
 
     asyncio.run(exercise())

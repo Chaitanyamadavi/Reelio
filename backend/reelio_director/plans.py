@@ -809,6 +809,19 @@ def _asset_use(timeline):
     return found
 
 
+def timeline_asset_ids(timeline):
+    """Media inputs for a timeline, including unexpanded storyboard options."""
+    used = {asset for asset, _, _ in _asset_use(timeline)}
+    if timeline.storyboard:
+        for shot in timeline.storyboard.scenes:
+            used.update(shot.options.assets)
+            if shot.audio_asset_id:
+                used.add(shot.audio_asset_id)
+            if shot.options.brand and shot.options.brand.logo_asset_id:
+                used.add(shot.options.brand.logo_asset_id)
+    return used
+
+
 def enforce_moments(timeline, brief):
     use = _asset_use(timeline)
     for item in brief.excluded:

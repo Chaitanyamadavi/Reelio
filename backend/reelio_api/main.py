@@ -41,6 +41,8 @@ from .typography import transcriptions
 from .visual import catalog as visual_catalog
 from .visual import router as visual_router
 from .visual import segmenter
+from .workflows import create_scheduler
+from .workflows import router as workflows_router
 
 
 @asynccontextmanager
@@ -49,9 +51,13 @@ async def lifespan(_app: FastAPI):
     projects = get_store()
     with projects.lease():
         await to_thread.run_sync(projects.sweep_temporary)
+        _app.state.workflows = await to_thread.run_sync(
+            create_scheduler, projects, get_export_jobs()
+        )
         try:
             yield
         finally:
+            await to_thread.run_sync(_app.state.workflows.shutdown)
             await to_thread.run_sync(automation.shutdown)
             await to_thread.run_sync(director.shutdown)
             await to_thread.run_sync(analyses.shutdown)
@@ -65,6 +71,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Reelio API", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.include_router(router)
+app.include_router(workflows_router)
 app.include_router(automation_router)
 app.include_router(diagnostics_router)
 app.include_router(editing_router)
