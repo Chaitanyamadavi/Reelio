@@ -18,7 +18,7 @@ from .models import Artifact, Resources, Run, Task, TaskState, Workflow
 from .repository import ARTIFACT, Journal
 
 LOG = logging.getLogger(__name__)
-MEDIA = {"analyze", "render", "export"}
+MEDIA = {"media_index", "clip_speech", "analyze", "render", "export"}
 MAX_WORKERS = 4
 
 
@@ -32,9 +32,18 @@ def requirements(task):
     r = task.resources
     mode = getattr(task.action, "mode", "eco")
     media = uses_media(task)
+    deep = task.action.kind == "media_index" and task.action.deep
+    speech = task.action.kind == "clip_speech"
+    floor = (
+        {"tiny": 384, "base": 512, "small": 1024}[task.action.model]
+        if speech
+        else 512
+        if deep
+        else 0
+    )
     return Resources(
-        cpu=max(r.cpu, PROFILES[mode].threads if media else 1),
-        ram_mib=max(r.ram_mib, (256 if mode == "eco" else 384) if media else 1),
+        cpu=max(r.cpu, 2 if speech else 1, PROFILES[mode].threads if media else 1),
+        ram_mib=max(r.ram_mib, floor, (256 if mode == "eco" else 384) if media else 1),
         gpu_mib=r.gpu_mib,
     )
 

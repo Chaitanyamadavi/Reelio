@@ -16,6 +16,7 @@ from reelio_core.models import Name
 from reelio_core.schema import Duration, SchemaV1, Timestamp
 from reelio_director.plans import EditAction
 from reelio_gateway.models import MEDIA, Completion, Inference
+from reelio_intelligence.models import ClipSpeech, Dialogue, Indexed, IndexMedia
 from reelio_render.control import Mode
 
 from .production import Delegate, Production, Receipt, production_tasks
@@ -62,7 +63,16 @@ class Export(SchemaV1):
 
 
 Action = Annotated[
-    ImportVideo | Analyze | Select | Edit | Render | Export | Inference | Delegate,
+    ImportVideo
+    | Analyze
+    | Select
+    | Edit
+    | Render
+    | Export
+    | Inference
+    | Delegate
+    | IndexMedia
+    | ClipSpeech,
     Field(discriminator="kind"),
 ]
 
@@ -89,7 +99,11 @@ class Task(SchemaV1):
 
     @property
     def gated(self):
-        return self.approval or self.action.kind in ("edit", "export", "model")
+        return (
+            self.approval
+            or self.action.kind in ("edit", "export", "model", "clip_speech")
+            or (self.action.kind == "media_index" and self.action.deep)
+        )
 
 
 def _stable_ids(value, namespace, path):
@@ -177,6 +191,8 @@ class Workflow(SchemaV1):
                     )
                 else:
                     valid = not inputs
+            elif kind == "select":
+                valid = inputs in (["analyze"], ["media_index"])
             elif kind == "render":
                 valid = inputs in ([], ["edit"])
             else:
@@ -185,7 +201,8 @@ class Workflow(SchemaV1):
                     == {
                         "import": [],
                         "analyze": ["import"],
-                        "select": ["analyze"],
+                        "media_index": ["import"],
+                        "clip_speech": ["import"],
                         "export": ["render"],
                     }[kind]
                 )
@@ -235,7 +252,15 @@ class Video(SchemaV1):
 
 
 Artifact = Annotated[
-    Source | Analysis | Selection | Timeline | Video | Completion | Receipt,
+    Source
+    | Analysis
+    | Selection
+    | Timeline
+    | Video
+    | Completion
+    | Receipt
+    | Indexed
+    | Dialogue,
     Field(discriminator="kind"),
 ]
 

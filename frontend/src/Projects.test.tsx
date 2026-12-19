@@ -186,3 +186,28 @@ it("submits a guided Director brief with only the selected agent model", async (
       models: { story: { profile: "local-summary", capability: "summary" } }, autonomy: "guided", refinement_limit: 2 },
   })
 })
+
+it("indexes without speech, reranks by profile and requests only a selected audio range", async () => {
+  const { MediaIntelligence } = await import("@/MediaIntelligence")
+  const submit = vi.fn().mockResolvedValue(true)
+  const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => Response.json({
+    indexed: [video.id], warnings: [], matches: [{
+      asset_id: video.id, start_us: 200000, end_us: 1000000, dialogue: "", score: 0.7,
+      evidence: { start_us: 400000, scene: 2, shot: "graphic", text: "FINAL SCORE", motion: 0.4, energy_dbfs: -30, events: ["cut"], concepts: ["text"], subjects: [] },
+    }],
+  }))
+  vi.stubGlobal("fetch", fetch)
+  render(<MediaIntelligence videos={[video]} project={{ ...project, assets: [video] }} submit={submit} busy={false} />)
+  fireEvent.click(screen.getByText("Media intelligence"))
+  fireEvent.change(screen.getByLabelText(/Analysis profile/), { target: { value: "sports" } })
+  fireEvent.click(screen.getByText("Index video"))
+  expect(submit).toHaveBeenCalledWith({ asset_id: video.id, action: { kind: "media_index", profile: "sports", ocr: true, deep: false } })
+  fireEvent.change(screen.getByLabelText("Search indexed media"), { target: { value: "final score" } })
+  fireEvent.click(screen.getByText("Search or rank highlights"))
+  expect(await screen.findByText(/FINAL SCORE/)).toBeTruthy()
+  expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ query: "final score", profile: "sports", asset_id: video.id })
+  fireEvent.click(screen.getByText("Preview match"))
+  fireEvent.click(screen.getAllByText("Transcribe a selected range")[1])
+  fireEvent.click(screen.getAllByText("Review clip transcription")[1])
+  expect(submit).toHaveBeenLastCalledWith({ asset_id: video.id, action: { kind: "clip_speech", model: "tiny", start_us: 200000, end_us: 1000000 } })
+})

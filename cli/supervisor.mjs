@@ -10,7 +10,7 @@ import { backendEnv, pythonPath } from "./runtime.mjs"
 
 // Keep gateway secrets out of the installer, MCP bridge and browser launcher.
 export function gatewayEnv(env = process.env) {
-  return Object.fromEntries(["REELIO_GATEWAY_KEY", "REELIO_MODEL_API_ORIGINS", "REELIO_COMFY_DIR"]
+  return Object.fromEntries(["REELIO_GATEWAY_KEY", "REELIO_MODEL_API_ORIGINS", "REELIO_COMFY_DIR", "REELIO_CLIP_DIR"]
     .filter(key => env[key]).map(key => [key, env[key]]))
 }
 

@@ -9,8 +9,20 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from reelio_core.errors import ExportNotFound
 from reelio_gateway.models import Approval, Completion, Generated, Plan
+from reelio_intelligence.models import MediaRequest, Results, Search
+from reelio_intelligence.ranking import search
 from reelio_workflow.executors import Engines, video_path
-from reelio_workflow.models import Command, Event, Run, Summary, TaskId, Video, Workflow
+from reelio_workflow.models import (
+    Command,
+    Event,
+    ImportVideo,
+    Run,
+    Summary,
+    Task,
+    TaskId,
+    Video,
+    Workflow,
+)
 from reelio_workflow.production import ProductionRequest, production_tasks
 from reelio_workflow.scheduler import Scheduler
 
@@ -41,6 +53,33 @@ Cursor = Annotated[int, Query(ge=0, le=2**53 - 1)]
 @router.post("", status_code=202)
 def start(project_id: UUID, body: Workflow, jobs: Jobs) -> Run:
     return jobs.start(project_id, body)
+
+
+@router.post("/media", status_code=202)
+def analyze_media(project_id: UUID, body: MediaRequest, jobs: Jobs) -> Run:
+    label = "Index video" if body.action.kind == "media_index" else "Transcribe clip"
+    return jobs.start(
+        project_id,
+        Workflow(
+            name=label,
+            revision=body.revision,
+            request_id=body.request_id,
+            tasks=(
+                Task(id="source", action=ImportVideo(asset_id=body.asset_id)),
+                Task(
+                    id="analysis",
+                    needs=("source",),
+                    action=body.action,
+                    timeout_s=86400,
+                ),
+            ),
+        ),
+    )
+
+
+@router.post("/media/search")
+def search_media(project_id: UUID, body: Search, jobs: Jobs) -> Results:
+    return search(jobs.store, project_id, body)
 
 
 @router.post("/production", status_code=202)
