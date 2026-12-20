@@ -1,7 +1,9 @@
 import AgentEdit from "@/AgentEdit"
 import SceneEditor from "@/SceneEditor"
 import VisualEditor from "@/VisualEditor"
-import { nameOf } from "@/lib/visual"
+import BackgroundEditor from "@/BackgroundEditor"
+import type { Background } from "@/lib/background"
+import { editVisual, nameOf } from "@/lib/visual"
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { Download, Redo2, Undo2 } from "lucide-react"
@@ -78,12 +80,33 @@ export default function TimelineEditor({ project, library, importAudio, automati
   const [sceneId, setSceneId] = useState("")
   const [selectedOverlay, setSelectedOverlay] = useState<{ id: string; type: "caption" | "motion" } | null>(null)
   const [error, setError] = useState("")
-  const [busy, setBusy] = useState(false)
+  const [saving, setBusy] = useState(false)
+  const [draft, draftBackground] = useState<{revision:number; value:Background | null}>()
+  const pending = draft && state?.revision === draft.revision ? draft : undefined
+  const busy = saving || !!pending
+  const liveTimeline = pending && state ? {...state.timeline,background:pending.value ?? undefined} : state?.timeline
+  useEffect(() => {
+    if (!pending) return
+    const timer = window.setTimeout(async () => {
+      setBusy(true)
+      try {
+        const edit = pending.value ? {settings:pending.value} : {remove:true}
+        const next = await editVisual(id,pending.revision,{operation:"video_background",...edit},AbortSignal.timeout(15000))
+        setState(current => !current || next.revision >= current.revision ? next : current)
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not save the background.")
+      } finally {
+        draftBackground(current => current === pending ? undefined : current)
+        setBusy(false)
+      }
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [id,pending])
   const [typographyOpen, setTypographyOpen] = useState(false)
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [zoom, setZoom] = useState(1)
-  const [panel, selectPanel] = useState<"director" | "inspector" | "scenes" | "export">(automation === false ? "inspector" : "director")
+  const [panel, selectPanel] = useState<"director" | "inspector" | "scenes" | "export" | "background">(project.timeline?.background ? "background" : automation === false ? "inspector" : "director")
   const inspector = useRef<HTMLElement>(null)
   function setPanel(next: typeof panel, target?: string) {
     selectPanel(next)
@@ -278,14 +301,17 @@ export default function TimelineEditor({ project, library, importAudio, automati
       <div className="program-heading"><h2>Edited preview</h2><Button type="button" variant="outline" size="sm" onClick={() => setSeePreview(false)}>Timeline playback</Button></div>
       <video key={currentPreview.url} src={currentPreview.url} controls playsInline preload="metadata" aria-label="Edited preview video" />
     </section> :
-      <ProgramPreview project={project} timeline={state?.timeline} clips={tracks[0]?.clips ?? []} time={Math.min(time, Math.max(span, audioSpan))} span={Math.max(span, audioSpan)} setTime={setTime} playing={playing} setPlaying={setPlaying} revision={state?.revision} mode={mode} onReview={currentPreview ? () => { setPlaying(false); setSeePreview(true) } : undefined} />}
+      <ProgramPreview project={project} timeline={liveTimeline} clips={tracks[0]?.clips ?? []} time={Math.min(time, Math.max(span, audioSpan))} span={Math.max(span, audioSpan)} setTime={setTime} playing={playing} setPlaying={setPlaying} revision={state?.revision} mode={mode} onReview={currentPreview ? () => { setPlaying(false); setSeePreview(true) } : undefined} />}
 
     <aside className="editor-inspector" ref={inspector}>
       <div className="inspector-tabs">
         <Button size="sm" aria-pressed={panel === "director"} variant="ghost" onClick={() => automation ? setPanel("director") : openDirector()}>AI Director</Button>
+        <Button size="sm" aria-pressed={panel === "background"} variant="ghost" onClick={() => {setPanel("background");setSeePreview(false)}}>Background</Button>
         <Button size="sm" aria-pressed={panel === "scenes"} variant="ghost" onClick={openScenes}>Scenes</Button>
         <Button size="sm" aria-pressed={panel === "inspector"} variant="ghost" onClick={() => setPanel("inspector")}>{automation ? "Manual controls" : "Inspector"}</Button>
       </div>
+      {panel === "background" && state && <BackgroundEditor value={liveTimeline?.background} assets={assets} disabled={saving}
+        change={value => {setSeePreview(false);setError("");draftBackground({revision:state.revision,value})}}/>}
       <div hidden={!showExport} className="export-controls">
         <h2>Preview and export</h2>
         {state && !clips.length && !audioSpan && !sceneSpan && <p>Add a clip or scene to the timeline first.</p>}

@@ -1,3 +1,4 @@
+import ReadyTemplates from "@/ReadyTemplates"
 import {useState} from "react"
 import CreateVideo from "@/CreateVideo"
 import { ArrowRight, Clapperboard } from "lucide-react"
@@ -35,13 +36,14 @@ export default function Landing({ openEditor, startEdit }: { openEditor: () => v
   return <>
     <header className="site-header">
       <a href="#" aria-label="Reelio home"><Brand /></a>
-      <nav aria-label="Main navigation"><a href="#skills">Templates</a><a href="#connect">Agent editing</a></nav>
+      <nav aria-label="Main navigation"><a href="#templates">Templates</a><a href="#connect">Agent editing</a></nav>
       <div className="home-actions"><Button variant="outline" onClick={() => {create(true);window.scrollTo(0,0)}}>Create Video</Button>
       <Button onClick={openEditor} className="site-nav-button">Open Editor</Button></div>
     </header>
     <main className="site-content">
       <div hidden={creating}><GenerateShorts visible={!creating}/></div>
       {creating&&<CreateVideo back={()=>create(false)}/>}
+      <ReadyTemplates />
       <section id="skills" className="marketing-section">
         <div className="section-heading"><h2>Agent templates</h2><p>Start an optional agent-assisted edit with Codex or Claude Code.</p></div>
         <div className="skill-showcase">{recipes.map(({ id, title, description, icon: Icon, color }) =>

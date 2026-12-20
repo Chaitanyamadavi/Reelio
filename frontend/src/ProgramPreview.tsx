@@ -7,6 +7,7 @@ import { Maximize, Pause, Play, Video } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { assetUrl, createSourceProxy, cancelExport, exportStatus, exportVideoUrl, type RenderMode, type ExportStatus, type Clip, type Project, type TimelineState } from "@/lib/projects"
 import { cameraPicture, outputSize } from "@/lib/camera"
+import BackgroundPreview from "@/BackgroundPreview"
 import { seconds } from "@/lib/time"
 
 function SceneVideo({ src, time, style }: {src: string; time: number; style: CSSProperties}) {
@@ -42,6 +43,7 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
   }, [])
   const video = useRef<HTMLMediaElement>(null)
   const at = useRef(time)
+  const previousClip = useRef<string | undefined>(undefined)
   const [quality, setQuality] = useState("source")
   const [proxy, setProxy] = useState<{ assetId: string; mode: RenderMode; job: ExportStatus } | null>(null)
   const [startingProxy, setStartingProxy] = useState(false)
@@ -58,7 +60,8 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
   const sourceTime = clip ? clip.source_start_us + pictureTime - clip.timeline_start_us : 0
   const usingProxy = quality === "proxy" && proxy?.assetId === asset?.id && proxy?.mode === mode && proxy.job.status === "succeeded"
   const source = asset ? (usingProxy ? exportVideoUrl(project.id, proxy.job.id) : assetUrl(project.id, asset.id)) : undefined
-  const { width, height } = outputSize(project.settings.resolution, timeline?.output_aspect_ratio)
+  const background = timeline?.background
+  const { width, height } = background ? {width:background.width, height:background.width*16/9} : outputSize(project.settings.resolution, timeline?.output_aspect_ratio)
   const camera = timeline?.camera?.find((effect) => effect.clip_id === clip?.id)
   const pictureStyle = camera && asset?.resolution ? cameraPicture(camera, asset.resolution, { width, height }, sourceTime) : undefined
 
@@ -104,13 +107,14 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
     }
   }
 
+  const playbackRate = (background && asset?.frame_rate) || project.settings.frame_rate
   useEffect(() => { at.current = time }, [time])
   useEffect(() => {
     if (!playing) return
     const start = performance.now()
     const origin = at.current >= span ? 0 : at.current
     let frame: number
-    const rate = project.settings.frame_rate
+    const rate = playbackRate
     const interval = 1000 / Math.min(rate.numerator / rate.denominator, mode === "eco" ? 30 : 60)
     let lastFrame = -1
     function tick(now: number) {
@@ -123,20 +127,22 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [playing, setPlaying, setTime, span, mode, project.settings.frame_rate])
+  }, [playing, setPlaying, setTime, span, mode, playbackRate])
 
   useEffect(() => {
     const element = video.current
     if (!element) return
+    const crossedCut = previousClip.current !== clip?.id
     const sync = () => {
-      if (Math.abs(element.currentTime - sourceTime / 1e6) > (playing ? 0.22 : 0.001)) {
+      previousClip.current = clip?.id
+      if (Math.abs(element.currentTime - sourceTime / 1e6) > (playing && !crossedCut ? 0.22 : 0.001)) {
         element.currentTime = sourceTime / 1e6
       }
     }
     if (element.readyState > 0) sync()
     else element.addEventListener("loadedmetadata", sync, { once: true })
     return () => element.removeEventListener("loadedmetadata", sync)
-  }, [source, sourceTime, playing])
+  }, [source, sourceTime, playing, clip?.id])
 
   useEffect(() => {
     const element = video.current
@@ -183,9 +189,11 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
     </div></div>
     <div className="program-stage" ref={screen}>
       <div ref={picture} className={`program-picture zoom-${zoom}`} style={{ "--aspect": width / height } as React.CSSProperties}>
-        {asset?.kind === "video" && <video ref={(node) => { video.current = node }} key={source} src={source} style={pictureStyle} muted={muteScreen} playsInline preload="auto" onLoadedMetadata={(event) => {
+        {asset?.kind === "video" && <video ref={(node) => { video.current = node }} key={source} src={source} style={background ? {opacity:0} : pictureStyle} muted={muteScreen} playsInline preload="auto" onLoadedMetadata={(event) => {
           if (event.currentTarget.videoWidth === 0) setError({ source, message: "This source video codec requires a preview proxy. Choose one under Preview quality." })
         }} onError={() => setError({ source, message: "This source video codec requires a preview proxy. Choose one under Preview quality." })} />}
+        {background && asset?.kind === "video" && <BackgroundPreview key={`background-${source}`} video={video} background={background}
+          project={project.id} time={pictureTime} playing={playing} width={mode === "eco" ? 360 : Math.min(background.width, mode === "balanced" ? 720 : 1080)}/>}
         {asset?.kind === "image" && <img src={source} alt={asset.filename} />}
         {asset?.kind === "audio" && <audio ref={(node) => { video.current = node }} key={source} src={source} muted={muteScreen} preload="metadata" />}
         {!visibleScene && (!asset || asset.kind === "audio") && <div className="program-placeholder"><Video size={25}/><span>{asset?.filename || (span ? "Timeline gap" : "Add media to the timeline")}</span></div>}

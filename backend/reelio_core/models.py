@@ -20,7 +20,7 @@ from .schema import Colour as Colour
 from .schema import Duration as Duration
 from .schema import SchemaV1 as SchemaV1
 from .schema import Timestamp as Timestamp
-from .visual_models import VisualSettings
+from .visual_models import VideoBackground, VisualSettings
 
 PositiveInt = Annotated[int, Field(strict=True, gt=0, le=2**31 - 1)]
 Name = Annotated[
@@ -231,6 +231,9 @@ class TextElement(TimedText):
 
 
 class Timeline(SchemaV1):
+    background: VideoBackground | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     tracks: tuple[Track, ...] = ()
     scenes: tuple[Scene, ...] = Field(
         default=(), max_length=60, exclude_if=lambda value: not value
@@ -388,6 +391,20 @@ class Project(ProjectSummary):
                 )
             return asset
 
+        background = self.timeline.background
+        if background:
+            if background.mode in {"image", "video"}:
+                media = require(background.asset_id, {background.mode})
+                if not media.resolution or (
+                    media.kind == "video" and not media.duration_us
+                ):
+                    raise ValueError(
+                        "Choose background media with known dimensions and duration."
+                    )
+            elif background.asset_id is not None:
+                raise ValueError(
+                    "Only image and custom video backgrounds use a separate asset."
+                )
         brands = [self.timeline.brand, *(scene.brand for scene in self.timeline.scenes)]
         board = self.timeline.storyboard
         if board:

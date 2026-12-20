@@ -124,6 +124,7 @@ TOOL_NAMES = {
     "delete_visual_effect",
     "list_visual_presets",
     "apply_visual_preset",
+    "set_video_background",
     "segment_subject",
     "get_segmentation_status",
     "cancel_segmentation",
@@ -386,6 +387,31 @@ def test_stdio_discovery_projects_and_input_validation(local_api):
             assert aspect["revision"] == 3 and aspect["output_aspect_ratio"] == "9:16"
             camera = await call(session, "get_camera_effects", project_id=identifier)
             assert camera["effects"] == [] and camera["revision"] == 3
+            bg = await call(
+                session,
+                "set_video_background",
+                project_id=identifier,
+                revision=3,
+                preset="cinematic-blur",
+            )
+            assert bg["background"]["brightness"] == 0.52
+            adjusted = await call(
+                session,
+                "set_video_background",
+                project_id=identifier,
+                revision=4,
+                settings={"blur": 9},
+            )
+            assert adjusted["background"]["brightness"] == 0.52
+            assert adjusted["background"]["blur"] == 9
+            removed = await call(
+                session,
+                "set_video_background",
+                project_id=identifier,
+                revision=5,
+                remove=True,
+            )
+            assert removed.get("background") is None and removed["revision"] == 6
             await fails(
                 session,
                 "import_media",

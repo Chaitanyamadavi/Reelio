@@ -159,3 +159,53 @@ class VisualSettings(SchemaV1):
         if self.behind and not masks:
             raise ValueError("Behind-subject graphics require at least one mask.")
         return self
+
+
+BackgroundPreset = Literal[
+    "classic-blur", "cinematic-blur", "dynamic-fill", "anime-shorts", "podcast-shorts"
+]
+
+
+class VideoBackground(SchemaV1):
+    """Portrait composition. Positions are fractions of available travel."""
+
+    mode: Literal["blur", "fill", "mirror", "image", "video", "solid", "gradient"] = (
+        "blur"
+    )
+    asset_id: UUID | None = None
+    width: Literal[720, 1080] = 1080
+    blur: int = Field(default=55, strict=True, ge=0, le=100)
+    zoom: float = Field(default=1, ge=1, le=3)
+    opacity: Unit = 1
+    brightness: float = Field(default=1, ge=0, le=2)
+    saturation: float = Field(default=1, ge=0, le=2)
+    x: Unit = 0.5
+    y: Unit = 0.5
+    color: Colour = "#191733"
+    color_end: Colour = "#6955BC"
+    scale: float = Field(default=1, ge=0.25, le=1)
+    foreground_x: Unit = 0.5
+    foreground_y: Unit = 0.5
+    contrast: float = Field(default=1, ge=0.5, le=1.5)
+    border: float = Field(default=0, ge=0, le=0.035)
+    border_color: Colour = "#FFFFFF"
+    radius: float = Field(default=0, ge=0, le=0.2)
+    shadow: Unit = 0
+
+
+BACKGROUND_PRESETS: dict[BackgroundPreset, VideoBackground] = {
+    "classic-blur": VideoBackground(),
+    "cinematic-blur": VideoBackground(
+        blur=68, brightness=0.52, contrast=1.13, shadow=0.55
+    ),
+    "dynamic-fill": VideoBackground(mode="fill", blur=0, zoom=1.12),
+    "anime-shorts": VideoBackground(blur=40, saturation=1.65, contrast=1.06),
+    "podcast-shorts": VideoBackground(
+        blur=75,
+        brightness=0.62,
+        foreground_y=0.33,
+        scale=0.94,
+        radius=0.032,
+        shadow=0.65,
+    ),
+}

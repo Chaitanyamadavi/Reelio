@@ -43,11 +43,12 @@ it("requires a valid health response even on HTTP 200", async () => {
   await screen.findByText("Backend unavailable")
 })
 
-it("keeps all six style actions available without demo players", async () => {
+it("shows five video templates alongside the six agent styles", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ status: "ok" })))
   const { container } = render(<App />)
   await screen.findByText("Connected")
   expect(screen.getAllByRole("button", { name: /Use this style/ })).toHaveLength(6)
-  expect(container.querySelector("video")).toBeNull()
+  expect(container.querySelector("#skills video")).toBeNull()
+  expect(container.querySelectorAll("#templates video[src][loop]")).toHaveLength(5)
   expect(screen.queryByRole("link", { name: "Demo" })).toBeNull()
 })
