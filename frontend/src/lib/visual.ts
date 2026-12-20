@@ -72,3 +72,6 @@ export const startVisualPreview = (project: string, revision: number, mode?: Ren
   post<ExportStatus>(visualPath(project) + "/preview", { revision, mode, baseline: false })
 export const startVisualBaseline = (project: string, revision: number, mode?: RenderMode) =>
   post<ExportStatus>(visualPath(project) + "/preview", { revision, mode, baseline: true })
+
+export const backgroundPresets = (signal: AbortSignal) =>
+  catalog<Record<import("./background").Preset, import("./background").Background>>("backgrounds", signal)

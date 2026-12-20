@@ -80,6 +80,7 @@ export type Clip = {
 
 type Track = { id: string; name: string; clips: Clip[] }
 export type Timeline = {
+  background?: import("@/lib/background").Background
   tracks: Track[]
   scenes?: import("@/lib/scene").Scene[]
   brand?: import("@/lib/scene").Brand

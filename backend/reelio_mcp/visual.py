@@ -20,17 +20,20 @@ from reelio_api.visual import (
     PresetEdit,
     SegmentStatus,
     SetEffect,
+    VideoBackgroundEdit,
     VisualEdit,
 )
 from reelio_core.cut import TimelineState
 from reelio_core.schema import Colour, Duration, Timestamp
 from reelio_core.visual import MAX_LUT_BYTES
 from reelio_core.visual_models import (
+    BackgroundPreset,
     ColorControls,
     ColorPreset,
     Digest,
     ElementDepth,
     Unit,
+    VideoBackground,
     VisualEffect,
     VisualMask,
     VisualPreset,
@@ -43,6 +46,7 @@ from .client import ReelioClient, open_authorized_media
 
 
 class VisualReceipt(BaseModel):
+    background: VideoBackground | None = None
     revision: int
     grade_count: int
     effect_count: int
@@ -59,12 +63,18 @@ def register_visual_tools(
             TimelineState,
             "POST",
             f"/{project_id}/visual/edits",
-            json={"revision": revision, "edit": edit.model_dump(mode="json")},
+            json={
+                "revision": revision,
+                "edit": edit.model_dump(
+                    mode="json", exclude_unset=isinstance(edit, VideoBackgroundEdit)
+                ),
+            },
             deadline=50,
             timeout=48,
         )
         visual = state.timeline.visual
         return VisualReceipt(
+            background=state.timeline.background,
             revision=state.revision,
             grade_count=len(visual.grades) if visual else 0,
             effect_count=len(visual.effects) if visual else 0,
@@ -76,6 +86,28 @@ def register_visual_tools(
                 else edit.effect_id
                 if isinstance(edit, DeleteEffect)
                 else None
+            ),
+        )
+
+    @server.tool()
+    async def set_video_background(
+        ctx: Context,
+        project_id: UUID,
+        revision: Timestamp,
+        preset: BackgroundPreset | None = None,
+        settings: VideoBackground | None = None,
+        remove: bool = False,
+    ) -> VisualReceipt:
+        """Apply a portrait preset, patch supplied settings, or remove with remove=true. Use project assets only. Positions are 0–1, blur 0–100, border and radius fractions of canvas width."""
+        return await change(
+            ctx,
+            project_id,
+            revision,
+            VideoBackgroundEdit(
+                operation="video_background",
+                preset=preset,
+                settings=settings,
+                remove=remove,
             ),
         )
 

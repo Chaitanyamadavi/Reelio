@@ -19,10 +19,11 @@ from reelio_core.errors import InvalidEdit, UnsupportedExport
 from reelio_core.models import MediaAsset, Project, Resolution, TextStyle
 from reelio_core.probe import IMAGE_FORMATS
 from reelio_core.typography import TextOccurrence, resolve_text
-from reelio_core.visual_models import VisualSettings
+from reelio_core.visual_models import VideoBackground, VisualSettings
 
 from .audio import RATE as AUDIO_RATE
 from .audio import mix_graph, prepare_audio
+from .background import compose_background
 from .camera import camera_filters
 from .control import PROFILES, render_control
 from .errors import HardwareEncodingFailed, RenderFailed
@@ -73,6 +74,8 @@ class RenderPlan:
     layout: OutputLayout | None = None
     canvas: Resolution | None = None
     minimum_us: int = 0
+    background: VideoBackground | None = None
+    background_duration: int = 0
 
 
 def _round(value: Fraction) -> int:
@@ -81,6 +84,21 @@ def _round(value: Fraction) -> int:
 
 def _seconds(microseconds: int) -> str:
     return f"{microseconds // 1_000_000}.{microseconds % 1_000_000:06d}"
+
+
+def with_source_rate(project: Project, assets: list[MediaAsset]) -> Project:
+    """Use one native frame clock where supported, keeping the saved project unchanged."""
+    rates = {a.frame_rate for a in assets if a.frame_rate}
+    if len(rates) != 1:
+        return project
+    native = next(iter(rates))
+    if not (
+        1 <= native.numerator / native.denominator <= 120
+        and native.numerator <= 1_000_000
+    ):
+        return project
+    settings = project.settings.model_copy(update={"frame_rate": native})
+    return project.model_copy(update={"settings": settings})
 
 
 def build_plan(
@@ -136,6 +154,19 @@ def build_plan(
             project.settings.resolution, project.timeline.output_aspect_ratio
         )
     )
+    background = (
+        project.timeline.background
+        if not (original_frame or audio_only or layout)
+        else None
+    )
+    if background:
+        caption_resolution = Resolution(
+            width=background.width, height=background.width * 16 // 9
+        )
+        # Single-clock sources keep their native rational frame rate. Mixed
+        # clocks keep the project's chosen rate.
+        used = {clip.asset_id for track in tracks for clip in track.clips}
+        project = with_source_rate(project, [a for a in project.assets if a.id in used])
     resolution = resolution or caption_resolution
     canvas = None
     if layout and (layout.showcase or layout.facecam_id):
@@ -213,7 +244,7 @@ def build_plan(
                 clip.source_start_us,
                 clip_duration(clip),
                 clip.id,
-                cameras.get(clip.id),
+                None if background else cameras.get(clip.id),
             )
         )
         clip_starts[clip.id] = start
@@ -287,7 +318,7 @@ def build_plan(
         text = tuple(item for item in text if item.element_id not in text_ids)
         if motion_ids:
             original = project.timeline
-            background = project.model_copy(
+            behind_project = project.model_copy(
                 update={
                     "timeline": original.model_copy(
                         update={
@@ -303,7 +334,7 @@ def build_plan(
                 }
             )
             behind_motion = plan_motion(
-                background, rate, end_frame, duration, clip_starts
+                behind_project, rate, end_frame, duration, clip_starts
             )
             project = project.model_copy(
                 update={
@@ -338,6 +369,10 @@ def build_plan(
         layout,
         canvas,
         minimum_us,
+        background,
+        assets[background.asset_id].duration_us
+        if background and background.mode == "video"
+        else 0,
     )
 
 
@@ -534,7 +569,13 @@ def _render_segment(
     source_duration = _seconds(segment.source_duration_us)
     video_trim = f"trim=end={source_duration}," if segment.asset is not None else ""
     audio_trim = f"atrim=end={source_duration}," if has_source else ""
-    if plan.original_frame and segment.asset:
+    background_inputs = []
+    if plan.background and segment.asset:
+        background_inputs, framing = compose_background(
+            plan, segment, video.parent, media_path, 1 if has_source else 2
+        )
+        args += background_inputs
+    elif plan.original_frame and segment.asset:
         # FFmpeg autorotates on decode. Keep the entire upright raster and its
         # pixel aspect ratio, including anamorphic sources.
         framing = "format=yuv420p"
@@ -603,7 +644,7 @@ def _render_segment(
             work,
             mask_path,
             media_path,
-            1 if has_source else 2,
+            (1 if has_source else 2) + background_inputs.count("-i"),
         )
         args += inputs
         script = video.with_suffix(".visual")
@@ -615,6 +656,16 @@ def _render_segment(
             str(script),
         ]
         picture = f"[{label}]"
+    elif plan.background and segment.asset:
+        script = video.with_suffix(".background")
+        script.write_text(f"[0:V:0]{video_filters}[portrait]", encoding="ascii")
+        filter_options = [
+            "-filter_complex_threads",
+            "1",
+            "-filter_complex_script",
+            str(script),
+        ]
+        picture = "[portrait]"
     args += [
         "-map",
         picture,

@@ -25,7 +25,7 @@ from reelio_core.store import ProjectStore, media_fingerprint
 
 from .control import PROFILES, Mode, RenderCancelled, RenderControl, render_control
 from .errors import HardwareEncodingFailed, RenderFailed
-from .ffmpeg import RenderPlan, build_plan, render_mp4
+from .ffmpeg import RenderPlan, build_plan, render_mp4, with_source_rate
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +129,11 @@ class ExportJobs:
         size = output_resolution(
             snapshot.settings.resolution, snapshot.timeline.output_aspect_ratio
         )
+        if snapshot.timeline.background and not (
+            layout or original_frame or scene_id or audio_preview
+        ):
+            width = snapshot.timeline.background.width
+            size = Resolution(width=width, height=width * 16 // 9)
         preview_resolution = None
         if visual_baseline:
             snapshot = snapshot.model_copy(
@@ -146,6 +151,8 @@ class ExportJobs:
                 raise InvalidEdit(
                     "A source proxy requires a video with a known duration."
                 )
+            if snapshot.timeline.background:
+                snapshot = with_source_rate(snapshot, [source])
             size = source.resolution or size
             clip = Clip(
                 asset_id=source.id,

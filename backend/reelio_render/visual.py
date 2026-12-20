@@ -353,7 +353,16 @@ def render_clip_mask(
             "-i",
             str(samples.path),
         ]
-        if segment.camera:
+        if plan.background:
+            from .background import geometry
+
+            w, h, x, y = geometry(
+                plan.background, segment.asset.resolution, width, height
+            )
+            framing = (
+                f"scale={w}:{h},pad={width}:{height}:{x}:{y}:color=black,format=gray"
+            )
+        elif segment.camera:
             resolution = segment.asset.resolution
             framing = camera_filters(
                 segment.camera,

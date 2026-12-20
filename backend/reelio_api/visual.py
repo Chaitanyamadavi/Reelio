@@ -21,12 +21,15 @@ from reelio_core.visual import (
     parse_cube,
 )
 from reelio_core.visual_models import (
+    BACKGROUND_PRESETS,
+    BackgroundPreset,
     ColorControls,
     ColorPreset,
     Digest,
     ElementDepth,
     Grade,
     Unit,
+    VideoBackground,
     VisualEffect,
     VisualMask,
     VisualPreset,
@@ -115,6 +118,18 @@ class PresetEdit(Command):
     duration_us: Duration | None = None
 
 
+class VideoBackgroundEdit(Command):
+    operation: Literal["video_background"] = "video_background"
+    preset: BackgroundPreset | None = None
+    settings: VideoBackground | None = None
+    remove: bool = False
+
+
+@catalog.get("/backgrounds")
+def backgrounds() -> dict[str, VideoBackground]:
+    return BACKGROUND_PRESETS
+
+
 VisualEdit = Annotated[
     GradeEdit
     | AutoGrade
@@ -123,6 +138,7 @@ VisualEdit = Annotated[
     | DeleteEffect
     | MaskEdit
     | BackgroundEdit
+    | VideoBackgroundEdit
     | DepthEdit
     | PresetEdit,
     Field(discriminator="operation"),
@@ -262,6 +278,34 @@ def visual_timeline(project: Project, visual: VisualSettings) -> Timeline:
 def edit_visual(project: Project, command: VisualEdit, store: Store) -> Timeline:
     visual = settings_of(project)
     match command:
+        case VideoBackgroundEdit():
+            if command.remove:
+                if command.preset or command.settings:
+                    raise InvalidEdit(
+                        "Remove the background separately from applying settings."
+                    )
+                value = None
+            else:
+                base = (
+                    BACKGROUND_PRESETS[command.preset]
+                    if command.preset
+                    else project.timeline.background or VideoBackground()
+                )
+                updates = (
+                    command.settings.model_dump(exclude_unset=True)
+                    if command.settings
+                    else {}
+                )
+                if (
+                    "mode" in updates
+                    and "asset_id" not in updates
+                    and updates["mode"] != base.mode
+                ):
+                    updates["asset_id"] = None
+                value = VideoBackground.model_validate({**dict(base), **updates})
+            timeline = project.timeline.model_copy(update={"background": value})
+            Project.model_validate({**dict(project), "timeline": timeline})
+            return timeline
         case GradeEdit() | AutoGrade() | LutEdit():
             clip_id = command.clip_id
             if clip_id is not None:
