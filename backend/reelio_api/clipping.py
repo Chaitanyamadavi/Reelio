@@ -46,12 +46,13 @@ from reelio_clipping.models import (
     SegmentPage,
     Selection,
     Short,
+    ShortWindow,
     Style,
     TranscriptInput,
     Variant,
     output_layout,
 )
-from reelio_clipping.production import STYLES, check_footage, produce
+from reelio_clipping.production import STYLES, caption_short, check_footage, produce
 from reelio_clipping.repository import Repository
 from reelio_clipping.voice import VOICE_VERSION
 from reelio_clipping.youtube import upload_private
@@ -60,8 +61,9 @@ from reelio_core.cut import TrimClip, apply_cut
 from reelio_core.errors import ExportNotFound, InvalidEdit, MediaTooLarge, ProjectError
 from reelio_core.models import MAX_TIMESTAMP_US, Timestamp
 from reelio_core.store import media_fingerprint
-from reelio_core.typography import edit_text, resolve_text
+from reelio_core.typography import Preset, edit_text, resolve_text
 from reelio_director.draft import Treatment
+from reelio_intelligence.models import Dialogue
 from reelio_render.ffmpeg import build_plan
 from reelio_render.jobs import ExportStatus, proposal_key
 from reelio_transcribe.jobs import runtime_signature
@@ -197,6 +199,7 @@ def _saved_transcript(projects, project_id, asset, repo):
 
 
 class HighlightSource(BaseModel):
+    full_transcription: bool = True
     faces: bool = False
     asset_id: UUID
 
@@ -214,7 +217,7 @@ def analyze_highlights(
     speech = "none"
     if transcript:
         speech = "auto"
-    elif asset.has_audio and find_spec("faster_whisper"):
+    elif body.full_transcription and asset.has_audio and find_spec("faster_whisper"):
         for model in MODEL_DOWNLOAD_MB:
             directory = analyses.cache / f"models--Systran--faster-whisper-{model}"
             if any((directory / "snapshots").glob("*/model.bin")):
@@ -251,6 +254,8 @@ def analyze_highlights(
 
 
 class HighlightRank(RevisionRequest):
+    window: ShortWindow | None = None
+    skip_rejected: bool = True
     target: Annotated[int, Field(ge=1, le=15, strict=True)] = SHORTS_TARGET
     mode: Literal["auto", "voice_reactions", "visual_first", "dialogue"] = "auto"
 
@@ -268,14 +273,52 @@ def rank_highlights(
     repo, assets = _sources(projects, project_id, job_id)
     if len(assets) != 1 or repo.status(job_id).status != "succeeded":
         raise InvalidEdit("Finish analyzing one video before ranking Shorts.")
+    seconds = 22
+    if body.window:
+        seconds = min(body.window.max_seconds, max(seconds, body.window.min_seconds))
     settings = CandidateRequest(
-        revision=body.revision, duration_us=22_000_000, limit=40
+        revision=body.revision, duration_us=seconds * 1_000_000, limit=40
     )
     with repo.connect() as db:
         revision = repo.check_revision(job_id, body.revision, db)
+        rejected = ()
+        if body.window and body.skip_rejected:
+            # A different framing or a slightly shifted cut can move the payoff.
+            # Exclude both the anchor and the center of each rejected source range.
+            rejected = {
+                mark
+                for row in db.execute(
+                    """SELECT json_extract(data, '$.moment_us'),
+                              (json_extract(data, '$.start_us') + json_extract(data, '$.end_us')) / 2
+                       FROM shorts WHERE json_extract(data, '$.asset_id')=?
+                       AND json_extract(data, '$.review')='rejected'""",
+                    (str(assets[0].id),),
+                )
+                for mark in row
+                if mark is not None
+            }
     source = source_data(repo, job_id, assets[0])
+    matches = ()
+    if (
+        body.window
+        and body.mode != "voice_reactions"
+        and (projects.visual_directory(project_id) / "intelligence.sqlite3").is_file()
+    ):
+        from reelio_intelligence.models import Search
+        from reelio_intelligence.ranking import search
+
+        matches = search(
+            projects, project_id, Search(asset_id=assets[0].id, limit=50)
+        ).matches
     picks, ranked, reason = rank_shorts(
-        source, settings, job_id, body.mode, body.target
+        source,
+        settings,
+        job_id,
+        body.mode,
+        body.target,
+        window=body.window,
+        matches=matches,
+        rejected=rejected,
     )
     pool = save_ranked(repo, job_id, settings, revision, ranked)
     return HighlightPicks(
@@ -557,6 +600,49 @@ def review_short(
             )
         return _save_short(
             db, short, revision=body.revision, review=body.review, **changes
+        )
+
+
+class ApplyShortCaptions(RevisionRequest):
+    run_id: UUID
+    preset: Preset = "podcast"
+
+
+@router.put("/shorts/{short_id}/captions")
+def save_short_captions(
+    project_id: UUID,
+    short_id: UUID,
+    body: ApplyShortCaptions,
+    projects: Store,
+    request: Request,
+) -> Short:
+    with Repository(projects, project_id).connect(write=True) as db:
+        short = _short(db, short_id)
+        run = request.app.state.workflows.journal.get(short_id, body.run_id)
+        task = run.tasks.get("analysis")
+        if (
+            run.status != "succeeded"
+            or run.workflow.revision != body.revision
+            or not task
+            or not task.approved
+            or not isinstance(task.artifact, Dialogue)
+            or short.asset_id != task.artifact.asset_id
+        ):
+            raise InvalidEdit(
+                "Choose an approved clip transcript from this short's current revision."
+            )
+        state = projects.edit_timeline(
+            short_id,
+            body.revision,
+            lambda project: caption_short(project, task.artifact, body.preset),
+        )
+        return _save_short(
+            db,
+            short,
+            revision=state.revision,
+            captioned=True,
+            review="pending",
+            thumbnail_us=None,
         )
 
 

@@ -92,11 +92,13 @@ Choose **Anime**, **Podcast**, **Movie** or **eSports** on Home. Upload a video,
 
 **Anime Showcase** fits the entire picture in a centered window. Select a source still or local image, then set the dimming, window size and channel header. **Save branding preset** remembers the channel, handle, headline and avatar in this browser. Formatted previews and exports composite the header and backdrop around the captioned video. **Original quality** keeps the source canvas. **Anime Kinetic** uses tighter timed phrases, individual word accents and a reaction zoom. **Edit with Agent** opens a revision-scoped proposal before export. Play it, apply it or discard it. **Undo edit** restores the previous timeline. Use **Captions & motion** to adjust the result.
 
-Reelio can use an existing transcript, a cached local speech model or an uploaded SRT, VTT or JSON transcript. Without timed speech, it still ranks picture and sound and skips unavailable captions. Podcast defaults to **Complete thoughts**, which prioritizes timed hooks and answers. The other three categories default to **Visual-first**.
+Generation starts with saved subtitles or an uploaded SRT, VTT or JSON transcript. You can opt into full dialogue analysis with a cached model. For just one draft, choose **Transcribe this short**, approve the local task, review the words and choose **Add editable captions**. Without timed speech, it still ranks picture and sound and skips unavailable captions. Podcast defaults to **Complete thoughts**, which prioritizes timed hooks and answers. The other three categories default to **Visual-first**.
 
 Reelio copies the video to its local project store, analyzes the full duration in one-minute chunks and shows thumbnails and source ranges. It renders the selected pair one at a time in Eco mode. Keep the page open while it works. To try again with saved analysis, use **Resume generation** after cancelling or **Use a video from a project** on the upload screen. Importing a new file creates a new project.
 
-**Auto** looks for action, complete dialogue and strong changes in vocal delivery. It gives extra weight to motion near a vocal reaction. Choose a target of 1–15 distinct moments, with 10 as the default. Each generated Short needs at least 15 seconds of source footage. Nearby cuts may share some setup or aftermath when the payoffs differ. If fewer qualify, it shows how many it found and why. Use the shared play control when both previews are ready.
+**Auto** looks for action, complete dialogue and strong changes in vocal delivery. It gives extra weight to motion near a vocal reaction. Choose a target of 1–15 distinct moments, with 10 as the default. Each generated Short needs at least 15 seconds of source footage. Set minimum and maximum lengths between 15 and 60 seconds. Each pick uses a separate source interval. If fewer qualify, it shows how many it found and why. Use the shared play control when both previews are ready.
+
+**Natural** keeps pauses. **Balanced** and **Brisk** shorten quiet, still passages while protecting timed speech and the highlight. Inspect the quality score and its evidence, then approve or reject individual drafts. Reelio skips rejected moments on the same asset by default. See [Intelligent Shorts and benchmark results](docs/intelligent-shorts.md).
 
 For anime, gameplay and silent scenes, try **Visual-first**. It favors held reveals and localized action. Lower-confidence picks are labeled.
 
@@ -108,11 +110,11 @@ Choose a thumbnail to compare the 360 × 640 and 640 × 360 previews. They share
 
 **Edit** trims a continuous pick and corrects timed captions in a single history entry. For multi-scene templates, use **Open timeline**. After a timeline change in another tab, generate again from the existing project video to load the saved revision. Changing a layout or saving timeline edits clears approval.
 
-- **Export Vertical** produces 720 × 1280. The template sets the initial camera.
+- **Export Vertical** produces 720 × 1280. Auto follows a visible speaker or action. You can choose the template camera or a fixed crop instead.
 - **Export Horizontal** produces 1280 × 720. Most templates fit the whole picture, with padding as needed.
 - **Original quality** keeps the full source frame at its original dimensions and aspect ratio. The renderer supports even dimensions up to 3840 pixels per side and 4K UHD total pixels.
 
-The three options re-encode the same cut and audio on a 30 fps timeline. Check multiple clips to export vertical, horizontal or both in sequence. Each completed file gets its own download link.
+The three options re-encode the same cut and audio on a 30 fps timeline. Check multiple clips to queue one batch per selected format. Each completed file gets its own download link.
 
 **Approve** opens a local title and description draft. Scrub to a frame, select **Use current frame as thumbnail** and click a thumbnail to download its JPEG after exporting. To enable optional private uploads, start the backend with a short-lived `REELIO_YOUTUBE_ACCESS_TOKEN` for the intended channel with the [YouTube upload scope](https://developers.google.com/youtube/v3/docs/videos/insert). Keep the token out of project files. Save any metadata changes, choose **Upload privately** for the desired export and confirm. Only that MP4 and its title and description go to YouTube. Thumbnails remain local. Reelio has no publish action or automatic retry.
 

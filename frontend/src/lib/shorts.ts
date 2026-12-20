@@ -81,18 +81,38 @@ export async function previewShort(
   return exportVideoUrl(id, job.id)
 }
 
-export async function exportShort(
-  project: string, short: Short, format: "original" | Variant, name: string, signal: AbortSignal, progress: Progress,
+export async function exportShorts(
+  project: string, selection: {short: Short; name: string}[], format: "original" | Variant,
+  signal: AbortSignal, progress: Progress, complete: (short:Short, output:{batch:string;url:string}) => void,
 ) {
   signal.throwIfAborted()
-  const batch = await clippingSend<Batch>(project, "/batches", {
-    mode: "eco", items: [{ project_id: short.project_id, revision: short.revision, format, name }],
+  let batch = await clippingSend<Batch>(project, "/batches", {
+    mode: "eco", items: selection.map(({short, name}) => ({project_id:short.project_id, revision:short.revision, format, name})),
   })
   const path = `/batches/${batch.id}`
-  await follow(batch.items[0], signal, item => progress(item.stage || "Queued", item.progress),
-    async () => (await clippingRequest<Batch>(project, path, { signal: AbortSignal.timeout(15000) })).items[0],
-    () => clippingSend(project, path + "/cancel", { project_id: short.project_id }))
-  return {batch: batch.id, url: `/api/projects${clippingRoot(project)}${path}/${short.project_id}/video`}
+  const finished = new Set<string>()
+  for (;;) {
+    for (const [i, item] of batch.items.entries()) {
+      const short = selection[i].short
+      if (item.status === "succeeded" && !finished.has(short.project_id)) {
+        finished.add(short.project_id)
+        complete(short, {batch:batch.id, url:`/api/projects${clippingRoot(project)}${path}/${short.project_id}/video`})
+      }
+    }
+    const active = batch.items.find(i => i.status === "running" || i.status === "queued")
+    if (!active) {
+      const failed = batch.items.find(i => i.status !== "succeeded")
+      if (failed) throw new Error(failed.error || `Export ${failed.status}`)
+      return
+    }
+    progress(`${format} · ${finished.size} of ${selection.length} complete · ${active.stage || "Queued"}`, active.progress)
+    if (signal.aborted) {
+      await clippingSend(project, path + "/cancel", {})
+      signal.throwIfAborted()
+    }
+    await new Promise(resolve => setTimeout(resolve, 500))
+    batch = await clippingRequest<Batch>(project, path, {signal:AbortSignal.timeout(15000)})
+  }
 }
 
 export async function prepareSource(source:Source, signal:AbortSignal, progress:Progress, save:(source:Source)=>void) {
@@ -122,8 +142,8 @@ export async function generateShorts(
     throw new Error(`0 of ${target} drafts. Generate Shorts needs at least 15 seconds of video.`)
   }
   progress("Checking saved analysis")
-  const faces = treatment.style.camera === "face"
-  const job = await queueLocal(()=>clippingSend<Analysis>(project, "/highlights/analysis", {asset_id:asset.id, faces}),signal,progress)
+  const faces = ["face","auto"].includes(treatment.style.camera)
+  const job = await queueLocal(()=>clippingSend<Analysis>(project, "/highlights/analysis", {asset_id:asset.id, faces, full_transcription:treatment.options.captions === "full"}),signal,progress)
   const path = `/analyses/${job.id}`
   const analysis = await follow(job, signal,
     current => progress(`${current.stage} · ${current.completed_chunks} of ${current.total_chunks} sections complete`, current.progress),
@@ -133,15 +153,15 @@ export async function generateShorts(
   signal.throwIfAborted()
   progress(mode === "voice_reactions" ? "Ranking voice reactions" : "Ranking distinct moments")
   const ranked = await clippingSend<Highlights>(project, path + "/highlights",
-    { revision: analysis.candidate_revision, mode, target }, "POST", signal)
+    { revision: analysis.candidate_revision, mode, target, window:treatment.options.window, skip_rejected:treatment.options.skipRejected }, "POST", signal)
   if (!ranked.items.length && mode === "voice_reactions") {
-    throw new Error(`0 of ${target} drafts. No clear changes in vocal delivery supported a 15-second cut. Try Auto.`)
+    throw new Error(`0 of ${target} drafts. No clear changes in vocal delivery fit this duration. Try Auto.`)
   }
   if (!ranked.items.length) throw new Error(`0 of ${target} drafts. ${ranked.reason || "No sustained activity or clear dialogue supported a distinct 15-second cut."}`)
   const pool = {treatment, path, revision:ranked.revision, alternatives:ranked.alternatives ?? []}
   const drafts: Draft[] = []
   const failures: string[] = []
-  const warning = [analysis.speech_unavailable ? "Local transcription stopped. Remaining sections use picture and audio evidence." : "", faces && analysis.sampled_faces === false ? "Speaker tracking unavailable. Using center framing. Install the OpenCV camera extra to enable tracking." : ""].filter(Boolean).join(" ")
+  const warning = [analysis.speech_unavailable ? "Local transcription stopped. Remaining sections use picture and audio evidence." : "", faces && analysis.sampled_faces === false ? "Speaker tracking unavailable. Using motion or center framing. Install the OpenCV camera extra to enable tracking." : ""].filter(Boolean).join(" ")
   // Small groups let the first pair render while more timelines are built.
   const create = async (items: Candidate[]) => {
     signal.throwIfAborted()
@@ -182,7 +202,7 @@ export function withShort(candidate: Candidate, short: Short): Draft {
 export async function buildDrafts(project:string, pool:Pool, items:Candidate[], signal?:AbortSignal) {
   const result = await clippingSend<Production>(project, pool.path + "/shorts", {
     revision: pool.revision, candidate_ids: items.map(item => item.id),
-    ...pool.treatment,
+    style:pool.treatment.style, showcase:pool.treatment.showcase, facecam_id:pool.treatment.facecam_id, split_screen:pool.treatment.split_screen,
     output: { width: 720, fps: 30 },
   }, "POST", signal)
   const drafts: Draft[] = []

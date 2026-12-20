@@ -2,7 +2,7 @@
 
 import re
 from bisect import bisect_left, bisect_right
-from itertools import accumulate
+from itertools import accumulate, chain
 from statistics import median
 from uuid import uuid5
 
@@ -10,6 +10,7 @@ from reelio_core.errors import InvalidEdit
 
 from .analysis import TOKEN
 from .candidates import HOOK, MIN_DURATION, Source, _nearest, _unit, deduplicate, score
+from .shorts import fit_and_score, indexed_events
 from .voice import reactions
 
 SECOND = 1_000_000
@@ -214,7 +215,9 @@ def _action(source, settings, job, *, visual_only=False):
     sums = list(accumulate(energy, initial=0))
     for left, right in _runs(active):
         # Choose a sustained core inside a long run, then include setup and release.
-        width = min(right - left, settings.duration_us // SECOND)
+        # Keep room for handles within the action detector's 45-second core.
+        # The final window can then expand to the requested runtime.
+        width = min(right - left, settings.duration_us // SECOND, 35)
         if width < 2:
             continue
         anchor = max(
@@ -549,7 +552,9 @@ def _duplicate(item, words, old, previous):
         return True
     anchored = item.moment_us is not None and old.moment_us is not None
     if gap < 0 and (
-        not anchored
+        item.window is not None
+        or old.window is not None
+        or not anchored
         or item.start_us <= old.moment_us < item.end_us
         or old.start_us <= item.moment_us < old.end_us
         or gap < -5 * SECOND
@@ -761,15 +766,41 @@ def _recover(source, settings, job, cuts, picks, ranked):
                 yield cut
 
 
-def rank_shorts(source, settings, job, mode, target=SHORTS_TARGET):
+def rank_shorts(
+    source,
+    settings,
+    job,
+    mode,
+    target=SHORTS_TARGET,
+    *,
+    window=None,
+    matches=(),
+    rejected=(),
+):
     generate = (
         reaction_candidates if mode == "voice_reactions" else highlight_candidates
     )
     if source.asset.duration_us < SHORTS_MINIMUM:
         return [], [], "Generate Shorts needs at least 15 seconds of source footage."
     cuts = [s.start_us for s in source.signals if s.cuts]
+
+    def prepare(item):
+        cut = (
+            fit_and_score(source, item, cuts, window, job, settings, mode)
+            if window
+            else _context(source, item, job, cuts)
+        )
+        if cut and any(cut.start_us <= at < cut.end_us for at in rejected):
+            return None
+        return cut
+
     ranked = []
-    for item in generate(source, settings, None, job):
+    supplemental = (
+        indexed_events(source, settings, job, matches)
+        if mode != "voice_reactions"
+        else ()
+    )
+    for item in chain(generate(source, settings, None, job), supplemental):
         if mode == "dialogue":
             thought = item.components.get("thought")
             item = item.model_copy(
@@ -797,7 +828,7 @@ def rank_shorts(source, settings, job, mode, target=SHORTS_TARGET):
                     "lower_confidence": item.lower_confidence or "payoff" not in c,
                 }
             )
-        cut = _context(source, item, job, cuts)
+        cut = prepare(item)
         if cut:
             ranked.append(cut)
     ranked.sort(
@@ -814,6 +845,8 @@ def rank_shorts(source, settings, job, mode, target=SHORTS_TARGET):
         # Revisit quieter regions using local contrast, including activity that
         # never reached the absolute threshold on the first pass.
         extra = list(_recover(source, settings, job, cuts, picks, ranked))
+        if window:
+            extra = [cut for item in extra if (cut := prepare(item))]
         if extra:
             ranked = list(
                 _without_replays(
@@ -832,6 +865,10 @@ def rank_shorts(source, settings, job, mode, target=SHORTS_TARGET):
             )
         else:
             reason = "No more distinct 15-second cuts had clear picture, audio or dialogue evidence."
+        if window:
+            reason = f"No further distinct moments fit {window.min_seconds}–{window.max_seconds} seconds with sufficient evidence."
+            if rejected:
+                reason += " Rejected moments were excluded."
         if len(ranked) > len(picks):
             reason += " Overlapping cuts and repeat moments were skipped."
     return picks, pool, reason

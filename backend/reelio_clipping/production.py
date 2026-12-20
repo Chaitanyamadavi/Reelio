@@ -51,7 +51,7 @@ from reelio_render.analysis import analyze
 from reelio_render.ffmpeg import build_plan
 from reelio_render.segmentation import model_available
 
-from .analysis import FILLER, SIGNALS
+from .analysis import FILLER, SIGNALS, structure
 from .broll import place_broll
 from .highlights import SHORTS_MINIMUM
 from .models import Produce, Production, ProductionItem, Short, Style
@@ -210,8 +210,83 @@ def _subtract(start, end, removals, minimum=400_000):
     return keep or [(start, end)]
 
 
+def _paced_ranges(candidate, silence, cues, signals, brisk):
+    """Remove quiet, still intervals only. Keep handles and a footage budget."""
+    start, end = candidate.start_us, candidate.end_us
+    floor = (
+        candidate.window.min_seconds * 1_000_000 if candidate.window else SHORTS_MINIMUM
+    )
+    budget = end - start - floor
+    if budget <= 0:
+        return [(start, end)]
+    protected = [(item.cue.start_us, item.cue.end_us) for item in cues]
+    if candidate.moment_us is not None:
+        protected.append(
+            (candidate.moment_us - 1_000_000, candidate.moment_us + 1_000_000)
+        )
+    for signal in signals:
+        if (
+            signal.cuts
+            or signal.voice
+            or signal.visual >= 0.045
+            or max(signal.expression, signal.reveal) >= 0.15
+        ):
+            protected.append((signal.start_us, signal.end_us))
+    # For silent videos, a continuous run of still samples substitutes for audio silence.
+    gaps = sorted(silence)
+    if (
+        not gaps
+        and signals
+        and not any(s.activity or s.audio or s.voice for s in signals)
+    ):
+        gaps = [(start, end)]
+    pad = 160_000 if brisk else 320_000
+    threshold = 900_000 if brisk else 1_600_000
+    cuts = []
+    protected.sort()
+    for left, right in gaps:
+        a, b = max(start, left), min(end, right)
+        if b - a < threshold:
+            continue
+        cursor = a
+        for x, y in protected + [(b, b)]:
+            if x > b:
+                x = b
+            if x - cursor >= threshold:
+                cuts.append(
+                    (
+                        cursor if cursor == start else cursor + pad,
+                        x if x == end else x - pad,
+                    )
+                )
+            cursor = max(cursor, y)
+            if cursor >= b or x == b:
+                break
+    keep = []
+    cursor = start
+    for left, right in cuts[:24]:
+        if budget <= 0:
+            break
+        if left > cursor and left - cursor < 400_000:
+            continue
+        size = min(budget, right - left)
+        if 0 < end - left - size < 400_000:
+            size = end - left - 400_000
+        if size < 250_000:
+            continue
+        if left > cursor:
+            keep.append((cursor, left))
+        cursor = left + size
+        budget -= size
+    if cursor < end:
+        keep.append((cursor, end))
+    return keep
+
+
 def cut_ranges(candidate, silence, cues, style, signals=()):
     start, end = candidate.start_us, candidate.end_us
+    if style.cut in {"balanced", "brisk"}:
+        return _paced_ranges(candidate, silence, cues, signals, style.cut == "brisk")
     if style.cut == "off":
         return [(start, end)]
     if style.cut == "shots":
@@ -322,26 +397,60 @@ def _caption_cues(cues, style, source_id, kinetic=False):
             cursor = stop
 
 
+def caption_short(project, dialogue, preset):
+    timeline = project.timeline
+    clips = timeline.tracks[0].clips if timeline.tracks else ()
+    if not clips or any(
+        c.asset_id != dialogue.asset_id
+        or c.source_start_us < dialogue.start_us
+        or c.source_end_us > dialogue.end_us
+        for c in clips
+    ):
+        raise InvalidEdit("Transcribe the entire source range of this short.")
+    if any(item.asset_id == dialogue.asset_id for item in timeline.text):
+        raise InvalidEdit(
+            "Edit existing captions in the timeline before adding another transcript."
+        )
+    style = caption_style(preset, font_size=34).model_copy(update={"y": 79})
+    cues = structure(dialogue.asset_id, dialogue.segments)
+    text = tuple(_caption_cues(cues, style, dialogue.asset_id))
+    if not text or not resolve_text(timeline.model_copy(update={"text": text})):
+        raise InvalidEdit("No speech was detected in the retained footage.")
+    updated = timeline.model_copy(update={"text": (*timeline.text, *text)})
+    build_plan(project.model_copy(update={"timeline": updated}))
+    return updated
+
+
 def _camera(clip, style, signals):
     duration = clip.source_end_us - clip.source_start_us
     base = CameraTransform()
     tracked = []
     targets = []
     reset = False
+    last_face = -2_000_000
     for item in signals:
         if not clip.source_start_us <= item.start_us < clip.source_end_us:
             continue
         reset |= bool(item.cuts)
+        if item.cuts:
+            last_face = -2_000_000
+        if style.camera == "auto" and item.face_x is not None:
+            last_face = item.start_us
+        follow_face = style.camera == "face" or (
+            style.camera == "auto" and item.start_us - last_face <= 1_000_000
+        )
         x, y = (
             (item.face_x, item.face_y)
-            if style.camera == "face"
+            if follow_face
             else (item.action_x, item.action_y)
         )
+        if style.camera == "auto" and item.cuts and x is None:
+            x, y = 0.5, 0.5
         if x is not None and y is not None:
             targets.append((item.start_us - clip.source_start_us, x, y, reset))
             reset = False
     framing = style.camera
-    if framing in {"face", "action"}:
+    if framing in {"face", "action", "auto"}:
         framing = ("face" if framing == "face" else "subject") if targets else "center"
         if targets:
             _, x, y, _ = targets[0]
@@ -935,7 +1044,12 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
     if generated:
         if ranges is None:
             ranges = cut_ranges(candidate, silence, cues, style, signals)
-        if sum(b - a for a, b in ranges) < SHORTS_MINIMUM:
+        floor = (
+            candidate.window.min_seconds * 1_000_000
+            if candidate.window
+            else SHORTS_MINIMUM
+        )
+        if sum(b - a for a, b in ranges) < floor:
             ranges = [(candidate.start_us, candidate.end_us)]
             if matched:
                 matched = 0
@@ -984,15 +1098,22 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
         check_footage(plan)
         duration = round(plan.segments[-1].end_frame * 1_000_000 / plan.rate)
     tracks = snapshot.project.timeline.tracks
-    single = tracks[0].clips[0] if tracks and len(tracks[0].clips) == 1 else None
+    footage = [
+        clip for track in tracks for clip in track.clips if clip.asset_id == asset.id
+    ]
     short = Short(
+        asset_id=asset.id,
+        captioned=bool(resolve_text(snapshot.project.timeline)),
+        removed_us=max(0, candidate.end_us - candidate.start_us - duration)
+        if duration
+        else 0,
         template=style.name,
         moment_us=candidate.moment_us,
         layouts=layouts,
         minimum_us=SHORTS_MINIMUM if generated else 0,
         duration_us=duration,
-        start_us=single.source_start_us if single else None,
-        end_us=single.source_end_us if single else None,
+        start_us=min((clip.source_start_us for clip in footage), default=None),
+        end_us=max((clip.source_end_us for clip in footage), default=None),
         project_id=identifier,
         candidate_id=candidate.id,
         name=snapshot.project.name,

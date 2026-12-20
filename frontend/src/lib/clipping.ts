@@ -31,6 +31,7 @@ export type StyleEntry = { id: string; style: Style }
 export type Variant = "vertical" | "horizontal"
 export type Layout = { showcase?: import("./shortTemplates").Showcase | null; facecam_id?:string | null; framing: "timeline" | "fit" | "fill" | "split"; x: number; y: number; caption_y?: number | null }
 export type Short = {
+  asset_id?: string; captioned?: boolean; removed_us?: number
   template?:string; moment_us?:number; proposal_revision?:number|null
   duration_us?:number | null; minimum_us?: number; thumbnail_us?:number | null; review?: "pending" | "approved" | "rejected"; start_us?: number | null; end_us?: number | null
   layouts?: Partial<Record<Variant, Layout>>; project_id: string; name: string; revision: number; candidate_id: string; title?: string; description?: string }

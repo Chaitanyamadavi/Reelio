@@ -191,7 +191,19 @@ class Recommendation(SchemaV1):
     style: StyleName | None = None
 
 
+class ShortWindow(SchemaV1):
+    min_seconds: int = Field(default=15, ge=15, le=60, strict=True)
+    max_seconds: int = Field(default=60, ge=15, le=60, strict=True)
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.min_seconds > self.max_seconds:
+            raise ValueError("The minimum cannot exceed the maximum duration.")
+        return self
+
+
 class Candidate(SchemaV1):
+    window: ShortWindow | None = Field(default=None, exclude_if=lambda v: v is None)
     # Only Generate Shorts records a payoff anchor. Manual candidates keep
     # the editor's own duration policy and their existing project identity.
     moment_us: Timestamp | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -251,8 +263,10 @@ class Style(SchemaV1):
     ] = 30_000_000
     captions: CaptionPreset | None = "podcast"
     caption_y: Annotated[int, Field(strict=True, ge=55, le=88)] = 79
-    cut: Literal["off", "edges", "pauses", "fillers", "shots"] = "edges"
-    camera: Literal["fit", "center", "face", "action"] = "center"
+    cut: Literal["off", "edges", "pauses", "fillers", "shots", "balanced", "brisk"] = (
+        "edges"
+    )
+    camera: Literal["fit", "center", "face", "action", "auto"] = "center"
     camera_intensity: Unit = 0.1
     normalize: bool = True
     denoise: bool = False
@@ -315,6 +329,9 @@ Review = Literal["pending", "approved", "rejected"]
 
 
 class Short(SchemaV1):
+    asset_id: UUID | None = None
+    captioned: bool = False
+    removed_us: Timestamp = 0
     proposal_revision: Timestamp | None = None
     template: Name | None = None
     moment_us: Timestamp | None = None

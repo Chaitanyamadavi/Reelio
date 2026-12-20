@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { importAsset, type MediaAsset } from "@/lib/projects"
 import { clippingSend, transcriptCues, uploadLongRecording } from "@/lib/clipping"
 import { describe, prepareSource, type RankingMode, type Source, type Treatment } from "@/lib/shorts"
-import { categories, treatment, type Branding, type Template } from "@/lib/shortTemplates"
+import { categories, treatment, type Branding, type ShortOptions, type Template } from "@/lib/shortTemplates"
 import ShortCategories from "@/ShortCategories"
 import { ExistingVideo } from "@/ExistingVideo"
 
@@ -85,7 +85,12 @@ export default function ShortSetup({ start, category, choose }: Props) {
   const [partial, resume] = useState<Source>()
   const [mode, setMode] = useState<RankingMode>(category === "Podcast" ? "dialogue" : "visual_first")
   const [target, setTarget] = useState(10)
-  const [camera, setCamera] = useState("")
+  const [camera, setCamera] = useState("auto")
+  const [minSeconds, setMin] = useState(15)
+  const [maxSeconds, setMax] = useState(60)
+  const [pacing, setPacing] = useState<ShortOptions["pacing"]>("off")
+  const [captions, setCaptions] = useState<ShortOptions["captions"]>("saved")
+  const [skipRejected, setSkip] = useState(true)
   const [index, select] = useState(0)
   const [brand, update] = useState<Branding>(loadBrand)
   const [saved, save] = useState(false)
@@ -218,6 +223,7 @@ export default function ShortSetup({ start, category, choose }: Props) {
           template.composition ? "" : camera,
           show,
           template.composition === "facecam" ? face?.id : undefined,
+          {window:{min_seconds:minSeconds, max_seconds:maxSeconds}, pacing, captions, skipRejected},
         ),
       )
     })
@@ -342,6 +348,21 @@ export default function ShortSetup({ start, category, choose }: Props) {
                   ))}
                 </fieldset>
               </div>
+              <div className="setup-row">
+                <label>Minimum (s) <select value={minSeconds} onChange={e => { setMin(+e.target.value); setMax(Math.max(maxSeconds, +e.target.value)) }}>
+                  {Array.from({length:46}, (_, i) => <option key={i}>{15+i}</option>)}
+                </select></label>
+                <label>Maximum (s) <select value={maxSeconds} onChange={e => setMax(+e.target.value)}>
+                  {Array.from({length:61-minSeconds}, (_, i) => <option key={i}>{minSeconds+i}</option>)}
+                </select></label>
+                <label>Editing intensity <select value={pacing} onChange={e => setPacing(e.target.value as ShortOptions["pacing"])}>
+                  <option value="off">Natural · keep pauses</option>
+                  <option value="balanced">Balanced · shorten long pauses</option>
+                  <option value="brisk">Brisk · tighter cuts and zooms</option>
+                </select></label>
+              </div>
+              {minSeconds * 1e6 > duration && <p role="alert">Choose a minimum within the video duration.</p>}
+              <label><input type="checkbox" checked={skipRejected} onChange={e => setSkip(e.target.checked)}/> Skip previously rejected moments</label>
               {category === "eSports" && (
                 <label>
                   Facecam · same start and full duration{" "}
@@ -533,6 +554,7 @@ export default function ShortSetup({ start, category, choose }: Props) {
                 <label>
                   Vertical camera{" "}
                   <select value={camera} onChange={(e) => setCamera(e.target.value)}>
+                    <option value="auto">Auto · speaker or action</option>
                     <option value="">Template default</option>
                     <option value="action">Follow action by shot</option>
                     <option value="face">Track speaker · OpenCV</option>
@@ -541,8 +563,13 @@ export default function ShortSetup({ start, category, choose }: Props) {
                   </select>
                 </label>
               )}
+              <label>Captions <select value={captions} onChange={e => setCaptions(e.target.value as ShortOptions["captions"])}>
+                <option value="saved">Use saved subtitles or transcribe individual shorts later</option>
+                <option value="off">Start without captions</option>
+                <option value="full">Analyze full dialogue with a cached local model</option>
+              </select></label>
               <details>
-                <summary>Captions use a saved transcript or cached local speech model. Add subtitles</summary>
+                <summary>Add subtitles for ranking and captions</summary>
                 <label>
                   Timed transcript{" "}
                   <input type="file" accept=".srt,.vtt,.json" onChange={(e) => setSubs(e.target.files?.[0])} />
@@ -554,7 +581,7 @@ export default function ShortSetup({ start, category, choose }: Props) {
                 </strong>
                 <Button
                   size="lg"
-                  disabled={!compatible(template) || (showcase && !brand.channel.trim())}
+                  disabled={minSeconds * 1e6 > duration || !compatible(template) || (showcase && !brand.channel.trim())}
                   onClick={() => generate(source)}
                 >
                   Generate Shorts
