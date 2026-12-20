@@ -118,15 +118,23 @@ export type Showcase = Omit<Branding, "avatar"> & {
   avatar_id?: string
 }
 
-export function treatment(template: Template, camera: string, showcase?: Showcase, facecam_id?: string) {
+export type ShortOptions = {
+  window: { min_seconds: number; max_seconds: number }
+  pacing: "off" | "balanced" | "brisk"
+  captions: "saved" | "off" | "full"
+  skipRejected: boolean
+}
+
+export function treatment(template: Template, camera: string, showcase: Showcase | undefined, facecam_id: string | undefined, options: ShortOptions) {
   return {
+    options,
     style: {
       name: template.name,
-      cut: "off",
+      cut: options.pacing,
       camera: camera || template.camera,
-      captions: template.caption,
+      captions: options.captions === "off" ? null : template.caption,
       caption_y: template.name === "Anime Kinetic" ? 55 : 79,
-      camera_intensity: template.intensity,
+      camera_intensity: options.pacing === "brisk" ? Math.max(0.65, template.intensity) : template.intensity,
       grade: template.grade,
       motion_intensity: 0,
     },

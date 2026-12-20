@@ -1074,3 +1074,111 @@ def test_five_minute_highlights(tmp_path, ffprobe):
             assert frames >= 450 and frames == round(last.duration_us * 30 / second)
     finally:
         renders.shutdown()
+
+
+def test_short_caption_approval_and_persistent_rejection(clipping, monkeypatch):
+    from reelio_core.models import TimedText
+    from reelio_intelligence import engine
+
+    store, project, asset = clipping
+    monkeypatch.setitem(app.dependency_overrides, get_project_store, lambda: store)
+    root = f"/api/projects/{project.id}/clipping"
+    calls = []
+
+    def speech(worker, wav, length, asset_id):
+        calls.append(length)
+        return (TimedText(start_us=0, end_us=2_000_000, text="Opening line."),)
+
+    monkeypatch.setattr(engine.SpeechWorker, "transcribe", speech)
+    origin = "http://127.0.0.1"
+    with TestClient(app, base_url=origin) as client:
+
+        def terminal(path):
+            result = client.get(path).raise_for_status().json()
+            return result if result["status"] not in ("queued", "running") else None
+
+        job = (
+            client.post(
+                root + "/highlights/analysis",
+                json={"asset_id": str(asset.id), "full_transcription": False},
+            )
+            .raise_for_status()
+            .json()
+        )
+        path = root + "/analyses/" + job["id"]
+        assert wait(lambda: terminal(path))["status"] == "succeeded"
+        assert not calls
+
+        def rank(revision, skip=True):
+            return (
+                client.post(
+                    path + "/highlights",
+                    json={"window": {}, "revision": revision, "skip_rejected": skip},
+                )
+                .raise_for_status()
+                .json()
+            )
+
+        result = rank(0)
+        pick = result["items"][0]
+        short = (
+            client.post(
+                path + "/shorts",
+                json={
+                    "candidate_ids": [pick["id"]],
+                    "revision": result["revision"],
+                    "style": {"name": "Tracked", "camera": "auto"},
+                },
+            )
+            .raise_for_status()
+            .json()["items"][0]["short"]
+        )
+        child = short["project_id"]
+        revision = short["revision"]
+        url = f"/api/projects/{child}/workflows"
+        run = (
+            client.post(
+                url + "/media",
+                json={
+                    "asset_id": str(asset.id),
+                    "revision": revision,
+                    "request_id": str(uuid4()),
+                    "action": {
+                        "kind": "clip_speech",
+                        "start_us": pick["start_us"],
+                        "end_us": pick["end_us"],
+                    },
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
+        task = url + "/" + run["id"]
+        assert wait(lambda: terminal(task))["status"] == "approval"
+        short_url = root + "/shorts/" + child
+        payload = {"run_id": run["id"], "revision": revision}
+        assert client.put(short_url + "/captions", json=payload).is_error and not calls
+        client.post(
+            task + "/tasks/analysis/approve",
+            headers={"origin": origin, "sec-fetch-site": "same-origin"},
+        ).raise_for_status()
+        assert wait(lambda: terminal(task))["status"] == "succeeded"
+        assert calls == [pick["end_us"] - pick["start_us"]]
+        saved = (
+            client.put(short_url + "/captions", json=payload).raise_for_status().json()
+        )
+        assert saved["captioned"] and saved["revision"] == revision + 1
+        assert client.put(short_url + "/captions", json=payload).status_code == 409
+        assert (
+            client.get(f"/api/projects/{child}/timeline/state").json()["timeline"][
+                "text"
+            ][0]["text"]
+            == "Opening line."
+        )
+        client.put(
+            short_url + "/review",
+            json={"revision": saved["revision"], "review": "rejected"},
+        ).raise_for_status()
+        filtered = rank(result["revision"])
+        assert not filtered["items"] and "Rejected" in filtered["reason"]
+        assert rank(filtered["revision"], False)["items"][0]["id"] == pick["id"]

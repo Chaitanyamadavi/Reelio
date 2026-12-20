@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Download } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type {Treatment} from "@/lib/shorts"
-import { describe, exportShort, generateShorts, buildDrafts, withShort, type Pool, type Draft, type Progress, type RankingMode, type Source } from "@/lib/shorts"
+import { describe, exportShorts, generateShorts, buildDrafts, withShort, type Pool, type Draft, type Progress, type RankingMode, type Source } from "@/lib/shorts"
 
 import DirectorPanel from "@/DirectorPanel"
+import ShortCaptions, {type SpeechRun} from "@/ShortCaptions"
 import ShortSetup from "@/ShortSetup"
 import ShortMetadata from "@/ShortMetadata"
 import ShortEdit from "@/ShortEdit"
@@ -53,6 +54,12 @@ export default function GenerateShorts({visible=true}:{visible?:boolean}) {
   const short = selected?.short
   const id = short?.project_id
   const candidate = selected?.candidate
+  // Preserve each approved speech job when switching between draft previews.
+  const [speech, setSpeech] = useState<Record<string, SpeechRun>>({})
+  const speechKey = id + "/" + short?.revision
+  const saveSpeech = useCallback((job: SpeechRun) => {
+    setSpeech(current => ({...current, [speechKey]:job}))
+  }, [speechKey])
   const duration = short?.duration_us ? short.duration_us / 1e6 : candidate ? (candidate.end_us - candidate.start_us) / 1e6 : 0
   const alternatives = pool?.alternatives.filter(c => !drafts.some((d,i) => i !== index && d.candidate.start_us < c.end_us && c.start_us < d.candidate.end_us)) ?? []
   const resolution = source?.asset?.resolution
@@ -93,6 +100,7 @@ export default function GenerateShorts({visible=true}:{visible?:boolean}) {
     setChecked([])
     setEditing(false)
     setDrafts([])
+    setSpeech({})
     setSummary("")
     setExports({})
     void run("generate", (signal, report) => generateShorts(next, selected, signal, report, (results, message, pool) => {
@@ -153,20 +161,17 @@ export default function GenerateShorts({visible=true}:{visible?:boolean}) {
 
   function renderExports(ids:string[], outputs: Format[]) {
     void run("export", async (signal, report) => {
-      for (const [i, draft] of drafts.entries()) {
-        if (!ids.includes(draft.short.project_id)) continue
-        for (const format of outputs) {
-          const key = exportKey(draft.short,format)
-          if (exports[key]) continue
-          const prefix = `Short ${i+1} · ${format}`
-          report(prefix + " · Queuing export")
-          const output = await exportShort(source!.project!, draft.short, format, `Reelio-${i+1}-${format}`, signal,
-            (stage, percent) => report(`${prefix} · ${stage}`, percent)).catch(error => {
-              signal.throwIfAborted()
-              throw new Error(`${prefix} export failed. ${describe(error)} Choose the same export again to resume. Completed files will be reused.`)
-            })
-          setExports(current => ({...current,[key]:output}))
-        }
+      for (const format of outputs) {
+        const pending = drafts.flatMap(({short}, i) =>
+          ids.includes(short.project_id) && !exports[exportKey(short, format)] ? [{short, name:`Reelio-${i+1}-${format}`}] : [])
+        if (!pending.length) continue
+        report(`Queuing ${format} export`)
+        await exportShorts(source!.project!, pending, format, signal, report, (short, output) => {
+          setExports(current => ({...current, [exportKey(short,format)]:output}))
+        }).catch(error => {
+          signal.throwIfAborted()
+          throw new Error(`${format} export failed. ${describe(error)} Choose the same export again to reuse completed files.`)
+        })
       }
     })
   }
@@ -223,7 +228,7 @@ export default function GenerateShorts({visible=true}:{visible?:boolean}) {
           onChange={e => setChecked(e.target.checked ? [...checked, short.project_id] : checked.filter(key => key !== short.project_id))}/>
         <button aria-label={`Short ${i + 1}`} aria-pressed={index === i} disabled={saving} onClick={() => {select(i); setEditing(false);openDirector(undefined)}}>
           <img alt="" loading="lazy" src={`/api/projects/${source.project}/assets/${candidate.asset_id}/thumbnail?at_us=${candidate.moment_us ?? Math.floor((candidate.start_us + candidate.end_us) / 2)}`}/>
-          <span>Short {i + 1}<small>{timestamp(candidate.start_us)} – {timestamp(candidate.end_us)}</small>{candidate.lower_confidence && <small>Lower confidence</small>}</span>
+          <span>Short {i + 1}<small>{timestamp(candidate.start_us)} – {timestamp(candidate.end_us)}</small>{candidate.score != null && <small>Quality {Math.round(candidate.score*100)}/100</small>}{candidate.lower_confidence && <small>Lower confidence</small>}</span>
         {short.review && short.review !== "pending" && <small>{short.review}</small>}
         </button>
         <Button size="sm" variant="ghost" disabled={saving} onClick={()=>{select(i);setEditing(false);openDirector("agent")}}>Edit with Agent</Button></div>)}</nav>
@@ -248,12 +253,20 @@ export default function GenerateShorts({visible=true}:{visible?:boolean}) {
           <ShortPlayer key={short.revision} project={source.project!} short={short} duration={duration} save={save} thumbnail={thumbnail_us => update("thumbnail",{thumbnail_us})}
             disabled={busy} aspect={resolution ? resolution.width / resolution.height : 16 / 9}/>}
           <p className="short-range">Source {timestamp(candidate.start_us)} – {timestamp(candidate.end_us)}</p>
+          {candidate.components && <div className="shorts-actions text-sm">
+            <strong>Candidate quality {Math.round(candidate.score * 100)}/100</strong>
+            {["hook","context","visual","payoff","voice_impact"].map(key => candidate.components[key] != null && (key !== "context" || candidate.excerpt) &&
+              <span key={key} className="rounded-md bg-muted px-2 py-1 capitalize">{key.replace("_"," ")} {Math.round(candidate.components[key]*100)}%</span>)}
+            {!!short.removed_us && <span>{(short.removed_us/1e6).toFixed(1)} s trimmed</span>}
+          </div>}
           <p className="short-reason">{candidate.explanations[0]}</p>
           {candidate.explanations.length > 1 && <details className="short-evidence">
             <summary>More evidence</summary>
             <ul>{candidate.explanations.slice(1).map(reason => <li key={reason}>{reason}</li>)}</ul>
           </details>}
-          {!candidate.excerpt && <small>Captions unavailable · No timed dialogue for this pick</small>}
+          {!short.captioned && (source.asset?.has_audio ?
+            <ShortCaptions key={short.revision} job={speech[speechKey]} setJob={saveSpeech} draft={selected} disabled={busy} preset={treatment?.style.captions ?? "podcast"} apply={body => update("captions",body)}/> :
+            !candidate.excerpt && <small>Captions unavailable · No timed dialogue for this pick</small>)}
           <div className="shorts-actions">
             <Button variant="outline" size="sm" asChild><a href={`#editor/${id}/manual`} target="_blank" rel="noopener">Open timeline</a></Button>
             <Button variant="outline" size="sm" asChild><a href={`#editor/${id}`} target="_blank" rel="noopener">Refine with AI</a></Button>

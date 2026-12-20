@@ -338,3 +338,41 @@ it("persists branding and sends one Showcase treatment and the full count",async
   for(const body of bodies)expect(body).toMatchObject({showcase:{channel:"My Studio",window:.94,dim:.48},style:{name:"Anime Showcase",camera:"fit"}})
   localStorage.removeItem("reelio:shorts:branding")
 })
+
+it("passes the requested duration and pacing, scores the picks and queues one batch per format", async () => {
+  const batches: {project_id:string; format:string}[][] = []
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+    const body = options.body ? JSON.parse(String(options.body)) : {}
+    if (url === "/api/projects") return Response.json({id:"source"})
+    if (url.endsWith("/highlights/analysis")) {
+      expect(body).toMatchObject({full_transcription:false, faces:true})
+      return Response.json(analysis)
+    }
+    if (url.endsWith("/highlights")) {
+      expect(body).toMatchObject({window:{min_seconds:20,max_seconds:25}, skip_rejected:true})
+      return Response.json({items:items.map(i=>({...i,score:0.83,components:{hook:0.65}})),revision:1})
+    }
+    if (url.endsWith("/shorts")) {
+      expect(body.style).toMatchObject({cut:"brisk",camera:"auto"})
+      return Response.json({items:items.map(i=>({candidate_id:i.id, short:{project_id:"draft"+i.id,revision:1,review:"approved"}}))})
+    }
+    if (url.endsWith("/preview")) return Response.json({id:"preview",status:"succeeded"})
+    if (url.endsWith("/batches")) {
+      batches.push(body.items)
+      return Response.json({id:"batch"+batches.length,items:body.items.map((i:object)=>({...i,status:"succeeded"}))})
+    }
+    throw new Error(url)
+  }))
+  await prepare()
+  fireEvent.change(screen.getByLabelText("Minimum (s)"),{target:{value:"20"}})
+  fireEvent.change(screen.getByLabelText("Maximum (s)"),{target:{value:"25"}})
+  fireEvent.change(screen.getByLabelText("Editing intensity"),{target:{value:"brisk"}})
+  generate()
+  await screen.findByText("Candidate quality 83/100")
+  fireEvent.click(screen.getByRole("button",{name:"Select approved"}))
+  fireEvent.click(screen.getByRole("button",{name:"Export selected · both"}))
+  await screen.findByText("↓ Short 2 · horizontal")
+  expect(batches.map(batch=>batch.map(item=>item.project_id+" "+item.format))).toEqual([
+    ["draft1 vertical","draft2 vertical"],["draft1 horizontal","draft2 horizontal"],
+  ])
+})
