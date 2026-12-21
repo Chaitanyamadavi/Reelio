@@ -25,7 +25,26 @@ export const byId = Object.fromEntries(templates.map((t) => [t.id, t]))
 export type Starter = { template: Template } & (
   { file: File } | { project: string; asset: MediaAsset; whole: boolean; width?: 720 | 1080 }
 )
+export type EditRecipe = {
+  schema_version: 1
+  intensity: "minimal" | "balanced" | "aggressive" | "cinematic"
+  music_id?: string | null
+  background?: "template" | "blur" | "fill" | "crop"
+  tracking?: "template" | "auto" | "face" | "action" | "center"
+  zoom?: number
+  shake?: number
+  grade?: Style["grade"]
+  beat_sync?: boolean
+  ducking?: boolean
+  stabilize?: boolean
+  sound_effects?: boolean
+  speed?: "auto" | "off" | "slow_motion"
+  transitions?: "context" | "off" | "crossfade" | "wipe" | "scale" | "fade_through_colour"
+  typography?: "template" | "fade" | "slide" | "pop" | "reveal"
+}
 export type Look = {
+  recipe?: EditRecipe
+  importingMusic?: boolean
   crop?: boolean
   template_id?: string
   width?: 720 | 1080
@@ -46,6 +65,7 @@ export type Showcase = Omit<Branding, "avatar"> & {
 }
 
 export type ShortOptions = {
+  recipe?: EditRecipe
   window: { min_seconds: number; max_seconds: number }
   pacing: "off" | "balanced" | "brisk"
   captions: "saved" | "off" | "full"
@@ -100,6 +120,7 @@ export function initialLook(t: Template, asset: MediaAsset, width: 720 | 1080): 
 export function incomplete(look: Look) {
   const bg = look.background
   return !!(
+    look.importingMusic ||
     (bg && ["image", "video"].includes(bg.mode) && !bg.asset_id) ||
     (look.template_id && byId[look.template_id]?.composition === "facecam" && !look.facecam_id)
   )

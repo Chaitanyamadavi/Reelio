@@ -61,6 +61,8 @@ TOOL_NAMES = {
     "automate_video",
     "apply_project_template",
     "apply_short_templates",
+    "validate_edit_recipe",
+    "apply_edit_recipe",
     "scout_short_highlights",
     "rank_short_highlights",
     "generate_short_captions",
@@ -1043,6 +1045,21 @@ def test_stdio_clipping_reviews_candidates_and_creates_a_shared_short(
                 revision=updated["revision"],
             )
             assert captioned["captioned"]
+            resolved = await call(
+                session,
+                "validate_edit_recipe",
+                recipe={"schema_version": 1, "intensity": "cinematic"},
+            )
+            assert resolved["stabilize"] and resolved["grade"] == "cinematic"
+            applied = await call(
+                session,
+                "apply_edit_recipe",
+                project_id=child,
+                revision=captioned["revision"],
+                recipe={"intensity": "minimal", "background": "blur"},
+            )
+            assert applied["timeline"]["production"]["recipe"]["intensity"] == "minimal"
+            assert applied["timeline"]["text"][0]["style"]["animation"] == "fade"
             status = await call(
                 session,
                 "start_clipping_analysis",

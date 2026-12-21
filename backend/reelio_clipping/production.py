@@ -52,6 +52,7 @@ from reelio_render.analysis import analyze
 from reelio_render.ffmpeg import build_plan
 from reelio_render.segmentation import model_available
 
+from .advanced import animate, beat_grid, rhythm_cuts, shot_boundaries
 from .analysis import FILLER, SIGNALS, camera_samples, structure
 from .broll import place_broll
 from .highlights import SHORTS_MINIMUM
@@ -173,17 +174,7 @@ def cut_ranges(candidate, silence, cues, style, signals=()):
     if style.cut == "off":
         return [(start, end)]
     if style.cut == "shots":
-        boundaries = [start]
-        for signal in signals:
-            if len(boundaries) == 21:
-                break
-            if (
-                signal.cuts
-                and signal.start_us - boundaries[-1] >= 800_000
-                and end - signal.start_us >= 800_000
-            ):
-                boundaries.append(signal.start_us)
-        boundaries.append(end)
+        boundaries = [start, *shot_boundaries(start, end, signals), end]
         return list(zip(boundaries, boundaries[1:]))
     overlapping_cues = [(cue.cue.start_us, cue.cue.end_us) for cue in cues]
     for left, right in silence:
@@ -305,6 +296,7 @@ def caption_short(project, dialogue, preset):
         style = style.model_copy(
             update={"font_size": 44, "animation": "pop", "shadow": 2, "outline": 4}
         )
+    style = animate(style, timeline.production.recipe if timeline.production else None)
     cues = structure(dialogue.asset_id, dialogue.segments)
     text = tuple(_caption_cues(cues, style, dialogue.asset_id, kinetic))
     if not text or not resolve_text(timeline.model_copy(update={"text": text})):
@@ -701,6 +693,7 @@ def build_short(
             )
         elif style.captions in ("minimal", "cinematic"):
             caption = caption.model_copy(update={"font_weight": "bold"})
+        caption = animate(caption, request.recipe)
         text = tuple(_caption_cues(cues, caption, asset.id, kinetic))
         if kinetic and text:
             peak = candidate.moment_us or (candidate.start_us + candidate.end_us) // 2
@@ -935,7 +928,7 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
         # A whole-video template can split at visual boundaries for transitions,
         # but must preserve every interval, including pauses and quiet footage.
         ranges = [(candidate.start_us, candidate.end_us)]
-        if not request.background or style.transitions:
+        if request.recipe or not request.background or style.transitions:
             signals = camera_samples(
                 store,
                 repo,
@@ -943,6 +936,7 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
                 style,
                 os.environ.get("REELIO_FFMPEG", "ffmpeg"),
                 joins=True,
+                recipe=request.recipe,
             )
             if style.transitions:
                 ranges = cut_ranges(
@@ -999,6 +993,34 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
             if matched:
                 matched = 0
             warning = "Kept the full source cut to preserve 15 seconds of footage."
+    beats = beat_grid(store, project.id, asset, request.recipe, project.assets)
+    if request.recipe and not request.facecam_id:
+        if ranges is None:
+            ranges = cut_ranges(candidate, silence, cues, style, signals)
+        music = assets.get(request.music_id)
+        position = 1_000_000 if style.opening else 0
+        expanded = []
+        matched = 0
+        for left, right in ranges:
+            cuts = rhythm_cuts(
+                left,
+                right,
+                position,
+                beats,
+                signals,
+                request.recipe,
+                music.duration_us if music else None,
+            )[: max(0, 12 - matched)]
+            matched += len(cuts)
+            expanded.extend(zip([left, *cuts], [*cuts, right], strict=True))
+            position += right - left
+        ranges = expanded
+        if not matched and len(ranges) == 1 and request.recipe.transitions != "off":
+            left, right = ranges[0]
+            cuts = shot_boundaries(left, right, signals, request.recipe)
+            ranges = list(zip([left, *cuts], [*cuts, right], strict=True))
+        if request.recipe.beat_sync and not matched:
+            warning = "No recurring beat matched the available cut length. Kept source timing."
     broll = ()
     if request.broll_ids:
         if ranges is None:
@@ -1030,7 +1052,14 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
             broll,
         )
         if request.template_id:
-            timeline = stamp(timeline, request, layouts.get("vertical"))
+            timeline = stamp(
+                timeline,
+                request,
+                layouts.get("vertical"),
+                signals,
+                beats,
+                [(c.asset_id, c.cue.start_us, c.cue.end_us) for c in cues],
+            )
         elif request.background:
             timeline = timeline.model_copy(update={"background": request.background})
         plan = build_plan(Project.model_validate({**dict(child), "timeline": timeline}))
@@ -1162,7 +1191,7 @@ def whole_video(store, repo, body):
         not asset
         or asset.kind != "video"
         or not asset.duration_us
-        or not body.plan.template_id
+        or not (body.plan.template_id or body.plan.recipe)
     ):
         raise InvalidEdit("Choose an imported video and production template.")
     raw = repo.input(asset.id, "transcript") or ""

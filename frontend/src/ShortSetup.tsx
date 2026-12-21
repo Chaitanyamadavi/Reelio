@@ -55,7 +55,8 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
   const [template, pick]=useState<Template>(starter?.template??categories[category??""]?.[0]??byId["classic-blur"])
   function select(t:Template,asset=source?.asset){
     pick(t)
-    if(asset)change(initialLook(t,asset,look.width??(starter && "width" in starter ? starter.width??720 : starter?1080:720)))
+    if(asset)change({...initialLook(t,asset,look.width??(starter && "width" in starter ? starter.width??720 : starter?1080:720)),
+      recipe:asset.id===source?.asset?.id ? look.recipe:undefined})
   }
   const startImport=useEffectEvent(()=>{if(starter)load(starter)})
   useEffect(()=>{
@@ -200,7 +201,8 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
           template.composition || look.background || look.crop ? "" : camera,
           show,
           template.composition === "facecam" ? face?.id : undefined,
-          {whole,crop:look.crop,width:look.width,background:look.background,hook:look.hook,window:{min_seconds:minSeconds, max_seconds:maxSeconds}, pacing, captions, skipRejected},
+          {whole,recipe:look.recipe && !template.composition && !look.background && !look.crop
+            ? {...look.recipe,tracking:"template"} : look.recipe,crop:look.crop,width:look.width,background:look.background,hook:look.hook,window:{min_seconds:minSeconds, max_seconds:maxSeconds}, pacing, captions, skipRejected},
         ),
       )
     })
@@ -339,7 +341,7 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
                 <label>Maximum (s) <select value={maxSeconds} onChange={e => setMax(+e.target.value)}>
                   {Array.from({length:61-minSeconds}, (_, i) => <option key={i}>{minSeconds+i}</option>)}
                 </select></label>
-                <label>Editing intensity <select value={pacing} onChange={e => setPacing(e.target.value as ShortOptions["pacing"])}>
+                <label>Cut pacing <select value={pacing} onChange={e => setPacing(e.target.value as ShortOptions["pacing"])}>
                   <option value="off">Natural · keep pauses</option>
                   <option value="balanced">Balanced · shorten long pauses</option>
                   <option value="brisk">Brisk · tighter cuts and zooms</option>

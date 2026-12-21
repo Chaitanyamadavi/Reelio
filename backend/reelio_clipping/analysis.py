@@ -610,28 +610,43 @@ def _face_detector():
     return np, model
 
 
-def camera_samples(store, repo, asset, style, ffmpeg, *, joins=False):
-    """Sample only picture for tracking or shot joins, independently of the highlight index."""
-    if style.camera not in {"auto", "face", "action"} and not (
-        joins and style.transitions
+def camera_samples(store, repo, asset, style, ffmpeg, *, joins=False, recipe=None):
+    """Sample for tracking and shot joins, including audio for dialogue-aware edits."""
+    if recipe and not (
+        recipe.speed != "off"
+        or recipe.shake
+        or recipe.sound_effects
+        or recipe.transitions != "off"
+        or recipe.beat_sync
+        or recipe.zoom > 1
+    ):
+        if recipe.tracking != "template":
+            style = style.model_copy(update={"camera": recipe.tracking})
+        recipe = None
+    if (
+        not recipe
+        and style.camera not in {"auto", "face", "action"}
+        and not (joins and style.transitions)
     ):
         return ()
     path = store.media_path(repo.project_id, asset.id)
     identity = media_fingerprint(path)
     detector = None
-    if style.camera in {"auto", "face"}:
+    if style.camera in {"auto", "face"} or (
+        recipe and recipe.tracking in ("auto", "face")
+    ):
         try:
             detector = _face_detector()
         except RenderFailed:
             pass  # The camera compiler can follow motion or fall back to center.
-    picture = asset.model_copy(update={"has_audio": False})
+    picture = asset if recipe else asset.model_copy(update={"has_audio": False})
     samples = []
     control = render_control.get()
     for start in range(0, asset.duration_us, CHUNK_US):
         if control:
             control.check()
         end = min(asset.duration_us, start + CHUNK_US)
-        key = f"camera:{bool(detector)}:{start}"
+        key = f"camera:{bool(detector)}:{picture.has_audio}:{start}"
         version = f"{PICTURE_VERSION}:{identity}"
         cached = repo.input(asset.id, key)
         if cached:

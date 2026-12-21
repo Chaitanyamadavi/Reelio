@@ -14,6 +14,7 @@ export function TemplatePanel({
   background,
   width = 720,
   layout,
+  recipe,
   disabled,
   quick = false,
   label,
@@ -26,6 +27,7 @@ export function TemplatePanel({
   template?: string
   background?: Background | null
   layout?: Layout
+  recipe?: Look["recipe"] | null
   width?: 720 | 1080
   disabled: boolean
   quick?: boolean
@@ -34,10 +36,12 @@ export function TemplatePanel({
   close?: () => void
 }) {
   const [look, change] = useState<Look>(() => ({
+    // Layout controls own the current background, including custom blur and crop.
+    recipe: recipe ? { ...recipe, background: "template" } : undefined,
     ...initialLook(byId[template ?? ""] ?? byId["classic-blur"], asset, width),
     ...(template
       ? {
-          crop: layout?.framing === "fill" && !background,
+          crop: (layout?.framing === "fill" || recipe?.background === "crop") && !background,
           background: background ?? undefined,
           showcase: layout?.showcase ?? undefined,
           facecam_id: layout?.facecam_id ?? undefined,
@@ -50,7 +54,10 @@ export function TemplatePanel({
       {quick ? (
         <h3>Quick Customize</h3>
       ) : (
-        <TemplateSelect id={look.template_id!} choose={(t) => change(initialLook(t, asset, look.width!))} />
+        <TemplateSelect
+          id={look.template_id!}
+          choose={(t) => change({ ...initialLook(t, asset, look.width!), recipe: look.recipe })}
+        />
       )}
       <LookOptions
         key={look.template_id}
@@ -135,6 +142,7 @@ export function EditorTemplates({
           project={project.id}
           asset={asset}
           assets={project.assets}
+          recipe={t.production?.recipe}
           template={t.production?.key}
           width={t.background?.width ?? t.production?.width ?? 1080}
           layout={t.production?.layout}

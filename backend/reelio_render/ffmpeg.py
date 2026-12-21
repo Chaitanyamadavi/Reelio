@@ -18,6 +18,7 @@ from reelio_core.cut import clip_duration, clip_end, ordered_clips, validate_no_
 from reelio_core.errors import InvalidEdit, UnsupportedExport
 from reelio_core.models import MediaAsset, Project, Resolution, TextStyle
 from reelio_core.probe import IMAGE_FORMATS
+from reelio_core.recipe import SpeedRamp
 from reelio_core.typography import TextOccurrence, resolve_text
 from reelio_core.visual_models import VideoBackground, VisualSettings
 
@@ -30,10 +31,12 @@ from .errors import HardwareEncodingFailed, RenderFailed
 from .motion import (
     MotionManifest,
     ReportProgress,
+    colour_fades,
     plan_motion,
     render_depth_motion,
     render_motion,
 )
+from .retime import ramp_filters
 from .scene import scene_mix
 from .shorts import compose, window_size
 from .subtitles import ass_tick, build_ass
@@ -52,6 +55,8 @@ class Segment:
     source_duration_us: int = 0
     clip_id: UUID | None = None
     camera: CameraEffect | None = None
+    ramp: SpeedRamp | None = None
+    stabilize: bool = False
 
     @property
     def frames(self) -> int:
@@ -234,6 +239,9 @@ def build_plan(
 
     assets = {asset.id: asset for asset in project.assets}
     cameras = {item.clip_id: item for item in project.timeline.camera}
+    state = project.timeline.production
+    recipe = state.recipe if state else None
+    ramps = {r.clip_id: r for r in state.ramps} if recipe else {}
     segments = []
     clip_starts = {}
     cursor = 0
@@ -259,7 +267,11 @@ def build_plan(
                 clip.source_start_us,
                 clip_duration(clip),
                 clip.id,
-                None if background else cameras.get(clip.id),
+                None if background and not recipe else cameras.get(clip.id),
+                ramps.get(clip.id),
+                bool(
+                    recipe and recipe.stabilize and not (audio_only or original_frame)
+                ),
             )
         )
         clip_starts[clip.id] = start
@@ -585,6 +597,19 @@ def _render_segment(
     source_duration = _seconds(segment.source_duration_us)
     video_trim = f"trim=end={source_duration}," if segment.asset is not None else ""
     audio_trim = f"atrim=end={source_duration}," if has_source else ""
+    if segment.ramp:
+        video_speed, audio_speed = ramp_filters(
+            segment.ramp,
+            segment.source_start_us,
+            segment.source_duration_us,
+            AUDIO_RATE,
+        )
+        video_trim += video_speed
+        if has_source:
+            audio_trim += audio_speed
+    if segment.stabilize:
+        # One-pass block motion compensation before either portrait layer.
+        video_trim += "deshake=rx=16:ry=16:edge=mirror:blocksize=8:search=less,"
     background_inputs = []
     if plan.background and segment.asset:
         background_inputs, framing = compose_background(
@@ -895,6 +920,9 @@ def _picture_options(
         if manifest is None:
             return source
         if not paired:
+            if fades := colour_fades(manifest):
+                graph.append(f"[{source}]{fades}[{prefix}faded]")
+                return f"{prefix}faded"
             _motion_assets(
                 replace(plan, motion=manifest), folder, media_path, executable, deadline
             )

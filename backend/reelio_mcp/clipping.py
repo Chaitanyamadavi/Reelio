@@ -36,8 +36,15 @@ from reelio_clipping.models import (
     Style,
     Variant,
 )
-from reelio_clipping.templates import ApplyLook, ApplyTemplates, FullVideo, Template
+from reelio_clipping.templates import (
+    ApplyLook,
+    ApplyTemplates,
+    FullVideo,
+    Look,
+    Template,
+)
 from reelio_core.cut import TimelineState
+from reelio_core.recipe import EditRecipe
 from reelio_core.schema import MAX_TIMESTAMP_US, Timestamp
 from reelio_render.control import Mode
 from reelio_render.jobs import ExportStatus
@@ -79,6 +86,31 @@ def register_clipping_tools(
     ) -> Production:
         """Apply plan.template_id to one whole imported video without scouting. Use the source revision. Returns an editable short for preview and batch export."""
         return await call(ctx, Production, "POST", project_id, "/whole", request)
+
+    @server.tool()
+    async def validate_edit_recipe(ctx: Context, recipe: EditRecipe) -> EditRecipe:
+        """Validate a v1 edit recipe and show all intensity defaults without editing media."""
+        return recipe.resolve()
+
+    @server.tool()
+    async def apply_edit_recipe(
+        ctx: Context,
+        project_id: UUID,
+        revision: Timestamp,
+        recipe: EditRecipe,
+        template_id: str | None = None,
+    ) -> TimelineState:
+        """Apply one undoable recipe to an existing video project. Music must be imported. For batches pass look.recipe to apply_short_templates."""
+        return await call(
+            ctx,
+            TimelineState,
+            "PUT",
+            project_id,
+            "/template",
+            ApplyLook(
+                revision=revision, look=Look(recipe=recipe, template_id=template_id)
+            ),
+        )
 
     @server.tool()
     async def apply_project_template(
@@ -468,6 +500,7 @@ def register_clipping_tools(
         revision: Timestamp,
         mode: Mode = "eco",
         format: Variant = "vertical",
+        before: bool = False,
     ) -> ExportStatus:
         """Start a lower-resolution review of an editable short. Poll its regular export job."""
         return await call(
@@ -476,7 +509,7 @@ def register_clipping_tools(
             "POST",
             project_id,
             f"/shorts/{short_id}/preview",
-            {"revision": revision, "mode": mode, "format": format},
+            {"revision": revision, "mode": mode, "format": format, "before": before},
         )
 
     @server.tool()

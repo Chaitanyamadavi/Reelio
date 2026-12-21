@@ -80,7 +80,7 @@ export type Clip = {
 
 type Track = { id: string; name: string; clips: Clip[] }
 export type Timeline = {
-  production?:{key:string; width:720|1080; layout?:import("./clipping").Layout}
+  production?:{recipe?: import("./shortTemplates").EditRecipe|null;key:string; width:720|1080; layout?:import("./clipping").Layout}
   background?: import("@/lib/background").Background
   tracks: Track[]
   scenes?: import("@/lib/scene").Scene[]

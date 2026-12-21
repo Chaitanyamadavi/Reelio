@@ -72,11 +72,11 @@ export async function follow<T extends Analysis | ExportStatus | Batch["items"][
 }
 
 export async function previewShort(
-  project: string, short: Pick<Short, "project_id" | "revision">, format: Variant, signal: AbortSignal, progress: Progress, regenerate=false,
+  project: string, short: Pick<Short, "project_id" | "revision">, format: Variant, signal: AbortSignal, progress: Progress, regenerate=false, before=false,
 ) {
   const id = short.project_id
   signal.throwIfAborted()
-  const job = await clippingSend<ExportStatus>(project, `/shorts/${id}/preview`, { revision: short.revision, mode: "eco", format, regenerate:regenerate||undefined })
+  const job = await clippingSend<ExportStatus>(project, `/shorts/${id}/preview`, { revision: short.revision, mode:"eco",format:before?"vertical":format,before:before||undefined, regenerate:regenerate||undefined })
   await follow(job, signal, current => progress(current.stage || "Rendering", current.progress),
     () => exportStatus(id, job.id, AbortSignal.timeout(15000)), () => cancelExport(id, job.id))
   return exportVideoUrl(id, job.id)
@@ -156,7 +156,7 @@ export async function generateShorts(
     throw new Error(`0 of ${target} drafts. Generate Shorts needs at least 15 seconds of video.`)
   }
   progress("Checking saved analysis")
-  const faces = ["face","auto"].includes(treatment.style.camera)
+  const faces = !!treatment.options.recipe || ["face","auto"].includes(treatment.style.camera)
   const job = await queueLocal(()=>clippingSend<Analysis>(project, "/highlights/analysis", {asset_id:asset.id, faces, full_transcription:treatment.options.captions === "full"}),signal,progress)
   const path = `/analyses/${job.id}`
   const analysis = await follow(job, signal,
@@ -214,7 +214,7 @@ export function withShort(candidate: Candidate, short: Short): Draft {
 }
 
 function productionPlan(treatment:Treatment,revision:number,candidate_ids:string[]) {
-  return {revision,candidate_ids,crop:treatment.options.crop,template_id:treatment.template_id,style:treatment.style,
+  return {revision,candidate_ids,recipe:treatment.options.recipe,crop:treatment.options.crop,template_id:treatment.template_id,style:treatment.style,
     background:treatment.background,hook:treatment.hook,showcase:treatment.showcase,
     facecam_id:treatment.facecam_id,split_screen:treatment.split_screen,output:{width:treatment.options.width ?? 720,fps:30}}
 }

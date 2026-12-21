@@ -354,6 +354,7 @@ it("passes the requested duration and pacing, scores the picks and queues one ba
     }
     if (url.endsWith("/shorts")) {
       expect(body.style).toMatchObject({cut:"brisk",camera:"auto"})
+      expect(body.recipe).toMatchObject({schema_version:1,intensity:"aggressive",stabilize:true})
       return Response.json({items:items.map(i=>({candidate_id:i.id, short:{project_id:"draft"+i.id,revision:1,review:"approved"}}))})
     }
     if (url.endsWith("/preview")) return Response.json({id:"preview",status:"succeeded"})
@@ -366,7 +367,9 @@ it("passes the requested duration and pacing, scores the picks and queues one ba
   await prepare()
   fireEvent.change(screen.getByLabelText("Minimum (s)"),{target:{value:"20"}})
   fireEvent.change(screen.getByLabelText("Maximum (s)"),{target:{value:"25"}})
-  fireEvent.change(screen.getByLabelText("Editing intensity"),{target:{value:"brisk"}})
+  fireEvent.change(screen.getByLabelText("Cut pacing"),{target:{value:"brisk"}})
+  fireEvent.change(screen.getByLabelText("Editing intensity"),{target:{value:"aggressive"}})
+  fireEvent.click(screen.getByLabelText("Stabilize footage"))
   generate()
   await screen.findByText("Candidate quality 83/100")
   fireEvent.click(screen.getByRole("button",{name:"Select approved"}))

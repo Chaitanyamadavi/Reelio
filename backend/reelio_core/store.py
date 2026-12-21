@@ -687,6 +687,9 @@ class ProjectStore:
                 assets=selected,
             )
             timeline, history = change_timeline(base, TimelineHistory(), build)
+            if timeline.production and timeline.production.recipe:
+                # First undo returns to the usable source cut instead of an empty project.
+                history = history.model_copy(update={"undo": (timeline.source_cut(),)})
             document = StoredProject.model_validate(
                 {**dict(base), "timeline": timeline, "timeline_history": history}
             )

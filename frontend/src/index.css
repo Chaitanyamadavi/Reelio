@@ -623,3 +623,11 @@ body:has(.short-player[data-expanded=true]) { overflow: hidden; }
 .editor-templates .template-panel {margin-top:.65rem}
 .production-settings .portrait-panel {grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));align-items:start}
 .production-settings .portrait-panel h3 {grid-column:1/-1}
+
+.recipe-controls { display:grid; grid-column:1/-1; gap:.65rem; font-size:.86rem; min-width:0; padding:.85rem; background:var(--muted); border-radius:.75rem; }
+.recipe-controls summary { cursor:pointer; font-weight:600; }
+.recipe-controls details[open] { display:grid; gap:.6rem; }
+.recipe-controls label:has(input[type=checkbox]) { display:flex; align-items:center; gap:.45rem; }
+.recipe-controls button { justify-self:start; text-decoration:underline; }
+.recipe-controls small { color:var(--muted-foreground); }
+.short-pair[data-compare=true] { grid-template-columns:repeat(2,minmax(0,1fr)); }

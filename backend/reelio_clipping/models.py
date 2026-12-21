@@ -5,6 +5,7 @@ from pydantic import Field, StringConstraints, model_validator
 
 from reelio_core.camera_models import OutputLayout, Showcase
 from reelio_core.models import Name, TimedText
+from reelio_core.recipe import EditRecipe
 from reelio_core.scene_models import Brand
 from reelio_core.schema import Duration, SchemaV1, Timestamp
 from reelio_core.typography import Preset as CaptionPreset
@@ -293,6 +294,7 @@ class Output(SchemaV1):
 
 
 class Produce(SchemaV1):
+    recipe: EditRecipe | None = Field(default=None, exclude_if=lambda v: v is None)
     crop: bool = Field(default=False, exclude_if=lambda v: not v)
     template_id: Name | None = Field(default=None, exclude_if=lambda v: v is None)
     background: VideoBackground | None = Field(
@@ -335,6 +337,9 @@ Review = Literal["pending", "approved", "rejected"]
 
 
 class Short(SchemaV1):
+    recipe: EditRecipe | None = None
+    beat_cuts_us: tuple[Timestamp, ...] = ()
+    speed_ramps: int = 0
     template_id: Name | None = None
     background: VideoBackground | None = None
     analysis_id: UUID | None = None

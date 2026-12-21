@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
 
+from reelio_clipping.advanced import beat_grid
 from reelio_clipping.analysis import (
     PICTURE_VERSION,
     SIGNALS,
@@ -638,24 +639,33 @@ def apply_project_template(
 ) -> TimelineState:
     snapshot = projects.export_snapshot(project_id, body.revision)
     signals = ()
-    definition = REGISTRY.get(body.look.template_id)
-    if definition and not (
-        definition.background or body.look.background or body.look.crop
+    state = snapshot.timeline.production
+    recipe = body.look.recipe.resolve() if body.look.recipe else None
+    beats = ()
+    definition = REGISTRY.get(
+        body.look.template_id or (state.key if state else "clean-captions")
+    )
+    if definition and (
+        recipe or not (definition.background or body.look.background or body.look.crop)
     ):
         tracks = snapshot.timeline.tracks
         if tracks and tracks[0].clips:
             asset = _asset(projects, project_id, tracks[0].clips[0].asset_id)
             if asset.kind == "video":
+                beats = beat_grid(projects, project_id, asset, recipe, snapshot.assets)
                 signals = camera_samples(
                     projects,
                     Repository(projects, project_id),
                     asset,
                     definition.style,
                     os.environ.get("REELIO_FFMPEG", "ffmpeg"),
+                    recipe=recipe,
                 )
     try:
         return projects.edit_timeline(
-            project_id, body.revision, lambda p: restyle(p, body.look, signals=signals)
+            project_id,
+            body.revision,
+            lambda p: restyle(p, body.look, signals=signals, beats=beats),
         )
     except ValidationError as e:
         raise InvalidEdit(e.errors()[0]["msg"]) from e
@@ -678,6 +688,9 @@ def apply_templates(
         raise InvalidEdit("Choose each short once.")
     look = body.look
     ids = {look.facecam_id, look.background.asset_id if look.background else None}
+    recipe = look.recipe.resolve() if look.recipe else None
+    if recipe and recipe.music_id:
+        ids.add(recipe.music_id)
     if look.showcase:
         ids.update([look.showcase.artwork_id, look.showcase.avatar_id])
     ids.discard(None)
@@ -694,7 +707,18 @@ def apply_templates(
                 raise InvalidEdit("Choose imported background or branding media.")
             project = project.model_copy(update={"assets": (*project.assets, *extra)})
             signals = []
-            if short.analysis_id and look.template_id:
+            beats = (
+                beat_grid(
+                    projects,
+                    project_id,
+                    _asset(projects, project_id, short.asset_id),
+                    recipe,
+                    parent.assets,
+                )
+                if recipe
+                else ()
+            )
+            if short.analysis_id and (look.template_id or recipe):
                 rows = db.execute(
                     "SELECT signals FROM chunk WHERE job=? AND asset=? AND start<? AND end>? ORDER BY start",
                     (
@@ -707,18 +731,21 @@ def apply_templates(
                 signals = [
                     signal for row in rows for signal in SIGNALS.validate_json(row[0])
                 ]
-            elif look.template_id and not (look.background or look.crop):
-                definition = REGISTRY.get(look.template_id)
-                if definition and not definition.background:
+            elif recipe or look.template_id and not (look.background or look.crop):
+                definition = REGISTRY.get(
+                    look.template_id or short.template_id or "clean-captions"
+                )
+                if definition and (recipe or not definition.background):
                     signals = camera_samples(
                         projects,
                         repo,
                         _asset(projects, project_id, short.asset_id),
                         definition.style,
                         os.environ.get("REELIO_FFMPEG", "ffmpeg"),
+                        recipe=recipe,
                     )
             try:
-                timeline = restyle(project, look, short, signals)
+                timeline = restyle(project, look, short, signals, beats)
             except ValidationError as e:
                 raise InvalidEdit(e.errors()[0]["msg"]) from e
             pending.append((target, short, project, timeline))
@@ -1069,6 +1096,7 @@ def save_layout(
 
 
 class PreviewRequest(ExportRequest):
+    before: bool = False
     regenerate: bool = False
     format: Variant = "vertical"
 
@@ -1093,8 +1121,13 @@ def preview_short(
         preview=True,
         minimum_us=short.minimum_us,
         regenerate=body.regenerate,
+        preview_timeline=projects.export_snapshot(
+            short_id, body.revision
+        ).timeline.source_cut()
+        if body.before
+        else None,
         layout=None
-        if body.format == "vertical" and short.template_id
+        if body.format == "vertical" and (short.template_id or body.before)
         else output_layout(body.format, short.layouts.get(body.format)),
     )
 

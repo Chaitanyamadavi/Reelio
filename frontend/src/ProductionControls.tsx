@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from "react"
 import { importAsset, type MediaAsset } from "@/lib/projects"
 import { uploadLongRecording } from "@/lib/clipping"
-import { byId, incomplete, categories, groups, type Template, type Look } from "@/lib/shortTemplates"
+import {
+  byId,
+  incomplete,
+  categories,
+  groups,
+  type Template,
+  type Look,
+  type EditRecipe,
+} from "@/lib/shortTemplates"
 import { modes, type Background } from "@/lib/background"
 import { TemplateVideo } from "@/ReadyTemplates"
 import BackgroundEditor from "@/BackgroundEditor"
@@ -76,6 +84,30 @@ export function LookOptions({
         blur: ["fill", "image", "video", "still", "mirror"].includes(mode) ? 0 : (background?.blur ?? 55),
       },
     })
+  }
+  const recipe = look.recipe
+  const patchRecipe = (values: Partial<EditRecipe>) => {
+    if (recipe) change({ ...look, recipe: { ...recipe, ...values } })
+  }
+  async function importMusic(file: File) {
+    if (!recipe) return
+    const c = new AbortController()
+    active.current = c
+    change({ ...look, importingMusic: true })
+    report("Importing soundtrack…")
+    fail("")
+    let music_id = recipe.music_id
+    try {
+      const media = await importAsset(project, file, c.signal)
+      if (!media.has_audio || !media.duration_us) throw new Error("Choose a local soundtrack with audio.")
+      music_id = media.id
+    } catch (e) {
+      if (!c.signal.aborted) fail(e instanceof Error ? e.message : "Soundtrack import failed.")
+    } finally {
+      change({ ...look, importingMusic: undefined, recipe: { ...recipe, music_id } })
+      report("")
+      active.current = null
+    }
   }
   const face = t?.composition === "facecam"
   function media(id: string) {
@@ -243,6 +275,148 @@ export function LookOptions({
               onChange={(e) => change({ ...look, hook: e.target.value })}
             />
           </label>
+        )}
+        {!quick && (
+          <label>
+            Editing intensity
+            <select
+              value={recipe?.intensity ?? ""}
+              onChange={(e) => {
+                const intensity = e.target.value as EditRecipe["intensity"]
+                change({
+                  ...look,
+                  recipe: intensity ? { schema_version: 1, intensity, music_id: recipe?.music_id } : undefined,
+                })
+              }}
+            >
+              <option value="">Template defaults</option>
+              <option value="minimal">Minimal</option>
+              <option value="balanced">Balanced</option>
+              <option value="aggressive">Aggressive</option>
+              <option value="cinematic">Cinematic</option>
+            </select>
+          </label>
+        )}
+        {!quick && recipe && (
+          <div className="recipe-controls">
+            <p>
+              {
+                {
+                  minimal: "Light caption fades and the template camera.",
+                  balanced: "Measured cuts, tracking and gentle impact zooms.",
+                  aggressive: "Faster cuts, stronger zooms and impact shakes.",
+                  cinematic: "Stabilized footage, cinematic grade and slower highlights.",
+                }[recipe.intensity]
+              }
+            </p>
+            <label>
+              Soundtrack
+              {assets ? (
+                <select
+                  value={recipe.music_id ?? ""}
+                  onChange={(e) => patchRecipe({ music_id: e.target.value || null })}
+                >
+                  <option value="">Source audio only</option>
+                  {assets
+                    .filter((a) => a.has_audio && a.id !== asset.id)
+                    .map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.filename}
+                      </option>
+                    ))}
+                </select>
+              ) : (
+                <input
+                  type="file"
+                  accept="audio/*"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    if (f) void importMusic(f)
+                    e.target.value = ""
+                  }}
+                />
+              )}
+            </label>
+            {!assets && recipe.music_id && (
+              <button type="button" onClick={() => patchRecipe({ music_id: null })}>
+                Remove linked soundtrack
+              </button>
+            )}
+            <details>
+              <summary>Timing, motion and sound</summary>
+              <label>
+                Speed ramps
+                <select
+                  disabled={face}
+                  value={
+                    face
+                      ? "off"
+                      : (recipe.speed ??
+                        (recipe.intensity === "minimal"
+                          ? "off"
+                          : recipe.intensity === "cinematic"
+                            ? "slow_motion"
+                            : "auto"))
+                  }
+                  onChange={(e) => patchRecipe({ speed: e.target.value as EditRecipe["speed"] })}
+                >
+                  <option value="auto">Action peaks</option>
+                  <option value="off">Off</option>
+                  <option value="slow_motion">Slow motion at highlights</option>
+                </select>
+              </label>
+              <label>
+                Transitions
+                <select
+                  value={recipe.transitions ?? (recipe.intensity === "minimal" ? "off" : "context")}
+                  onChange={(e) => patchRecipe({ transitions: e.target.value as EditRecipe["transitions"] })}
+                >
+                  <option value="context">Match each scene</option>
+                  <option value="off">Hard cuts</option>
+                  <option value="crossfade">Crossfade</option>
+                  <option value="wipe">Wipe</option>
+                  <option value="scale">Scale</option>
+                  <option value="fade_through_colour">Fade through black</option>
+                </select>
+              </label>
+              <label>
+                Caption animation
+                <select
+                  value={
+                    recipe.typography ??
+                    { minimal: "fade", balanced: "pop", aggressive: "slide", cinematic: "fade" }[recipe.intensity]
+                  }
+                  onChange={(e) => patchRecipe({ typography: e.target.value as EditRecipe["typography"] })}
+                >
+                  {["template", "fade", "pop", "slide", "reveal"].map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {(
+                [
+                  ["beat_sync", "Cut on beats", recipe.intensity !== "minimal"],
+                  ["stabilize", "Stabilize footage", recipe.intensity === "cinematic"],
+                  ["sound_effects", "Sound effects", ["aggressive", "balanced"].includes(recipe.intensity)],
+                  ["ducking", "Lower music under speech", true],
+                ] as const
+              ).map(([key, label, defaultValue]) => (
+                <label key={key}>
+                  <input
+                    type="checkbox"
+                    checked={recipe[key] ?? defaultValue}
+                    onChange={(e) => patchRecipe({ [key]: e.target.checked })}
+                  />
+                  {label}
+                </label>
+              ))}
+            </details>
+            <small>
+              Beat cuts use recurring onsets in the soundtrack or source. Speed changes avoid timed dialogue.
+            </small>
+          </div>
         )}
       </fieldset>
       {status && (

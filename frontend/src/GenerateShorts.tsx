@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Download } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { editTimeline } from "@/lib/projects"
 import type {Treatment} from "@/lib/shorts"
 import { rememberResults, recentResults, reopenResults, captionDraft, describe, exportShorts, generateShorts, buildDrafts, withShort, type Pool, type Draft, type Progress, type RankingMode, type Source } from "@/lib/shorts"
 
@@ -75,6 +76,21 @@ export default function GenerateShorts({visible=true,gallery=false}:{visible?:bo
   const busy = !!progress || saving
 
   const recent = setup && !category && gallery ? recentResults() : undefined
+  const [redo, setRedo] = useState<Record<string,number>>({})
+  async function recipeHistory(action:"undo"|"redo"){
+    if(!parent || busy) return
+    setSaving(true)
+    setError("")
+    try {
+      const next=await editTimeline(id,short.revision,action)
+      setRedo(prev=>({...prev,[id]:next.can_redo?next.revision:-1}))
+      merge([await clippingRequest<Short>(parent,`/shorts/${id}`)])
+      showPanel(undefined)
+      openDirector(undefined)
+      regenerate(0)
+    } catch(e){setError(describe(e))}
+    finally{setSaving(false)}
+  }
   const [panel,showPanel]=useState<"quick"|"one"|"checked"|"all">()
   const [regeneration,regenerate]=useState(0)
   const whole=!!treatment?.options.whole
@@ -350,6 +366,12 @@ export default function GenerateShorts({visible=true,gallery=false}:{visible?:bo
       }))}
     </div>}
     {selected && <div className="production-actions">
+      {(short.recipe || redo[id]===short.revision) && <div className="shorts-actions">
+        {short.recipe && <><strong className="capitalize">{short.recipe.intensity} edit</strong>
+          <span>{short.beat_cuts_us?.length??0} beat cuts · {short.speed_ramps??0} speed ramps</span>
+          <Button size="sm" disabled={busy} variant="outline" onClick={()=>recipeHistory("undo")}>Undo last edit</Button></>}
+        {redo[id]===short.revision && <Button size="sm" disabled={busy} variant="outline" onClick={()=>recipeHistory("redo")}>Redo last edit</Button>}
+      </div>}
       <div className="shorts-actions">
         <Button disabled={busy} size="sm" onClick={()=>showPanel("one")}>Change Template</Button>
         <Button disabled={busy} variant="outline" size="sm" onClick={()=>showPanel("quick")}>Quick Customize</Button>
@@ -367,7 +389,7 @@ export default function GenerateShorts({visible=true,gallery=false}:{visible?:bo
       </div>}
       <small>Captions use saved dialogue first. Generate Captions authorizes local Whisper tiny for the chosen clips only.</small>
       {panel && source.asset && <TemplatePanel key={panel+id+short.revision} project={source.project!} asset={source.asset}
-        template={short.template_id??treatment?.template_id} width={short.output?.width} background={short.background}
+        recipe={short.recipe} template={short.template_id??treatment?.template_id} width={short.output?.width} background={short.background}
         layout={short.layouts?.vertical} disabled={busy||panel==="checked"&&!checked.length} quick={panel==="quick"}
         label={panel==="quick"?"Save customization":panel==="checked"||panel==="all"?`Apply to ${panel==="all"?drafts.length:checked.length} videos`:"Apply template"}
         apply={applyLook} close={()=>showPanel(undefined)}/>}
