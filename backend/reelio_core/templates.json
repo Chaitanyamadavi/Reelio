@@ -1,0 +1,558 @@
+{
+  "classic-blur": {
+    "category": "Backgrounds",
+    "style": {
+      "name": "Classic Blur",
+      "camera": "fit",
+      "camera_intensity": 0,
+      "motion_intensity": 0,
+      "cut": "off",
+      "normalize": false
+    },
+    "background": {
+      "mode": "blur",
+      "asset_id": null,
+      "width": 1080,
+      "blur": 55,
+      "zoom": 1,
+      "opacity": 1,
+      "brightness": 1,
+      "saturation": 1,
+      "x": 0.5,
+      "y": 0.5,
+      "color": "#191733",
+      "color_end": "#6955BC",
+      "scale": 1,
+      "foreground_x": 0.5,
+      "foreground_y": 0.5,
+      "contrast": 1,
+      "border": 0,
+      "border_color": "#FFFFFF",
+      "radius": 0,
+      "shadow": 0
+    },
+    "needs": "Synchronized background"
+  },
+  "cinematic-blur": {
+    "category": "Backgrounds",
+    "style": {
+      "name": "Cinematic Blur",
+      "camera": "fit",
+      "camera_intensity": 0,
+      "motion_intensity": 0,
+      "cut": "off",
+      "normalize": false
+    },
+    "background": {
+      "mode": "blur",
+      "asset_id": null,
+      "width": 1080,
+      "blur": 68,
+      "zoom": 1,
+      "opacity": 1,
+      "brightness": 0.52,
+      "saturation": 1,
+      "x": 0.5,
+      "y": 0.5,
+      "color": "#191733",
+      "color_end": "#6955BC",
+      "scale": 1,
+      "foreground_x": 0.5,
+      "foreground_y": 0.5,
+      "contrast": 1.13,
+      "border": 0,
+      "border_color": "#FFFFFF",
+      "radius": 0,
+      "shadow": 0.55
+    },
+    "needs": "Synchronized background"
+  },
+  "dynamic-fill": {
+    "category": "Backgrounds",
+    "style": {
+      "name": "Dynamic Fill",
+      "camera": "fit",
+      "camera_intensity": 0,
+      "motion_intensity": 0,
+      "cut": "off",
+      "normalize": false
+    },
+    "background": {
+      "mode": "fill",
+      "asset_id": null,
+      "width": 1080,
+      "blur": 0,
+      "zoom": 1.12,
+      "opacity": 1,
+      "brightness": 1,
+      "saturation": 1,
+      "x": 0.5,
+      "y": 0.5,
+      "color": "#191733",
+      "color_end": "#6955BC",
+      "scale": 1,
+      "foreground_x": 0.5,
+      "foreground_y": 0.5,
+      "contrast": 1,
+      "border": 0,
+      "border_color": "#FFFFFF",
+      "radius": 0,
+      "shadow": 0
+    },
+    "needs": "Synchronized background"
+  },
+  "anime-shorts": {
+    "category": "Backgrounds",
+    "style": {
+      "name": "Anime Shorts",
+      "camera": "fit",
+      "camera_intensity": 0,
+      "motion_intensity": 0,
+      "cut": "off",
+      "normalize": false
+    },
+    "background": {
+      "mode": "blur",
+      "asset_id": null,
+      "width": 1080,
+      "blur": 40,
+      "zoom": 1,
+      "opacity": 1,
+      "brightness": 1,
+      "saturation": 1.65,
+      "x": 0.5,
+      "y": 0.5,
+      "color": "#191733",
+      "color_end": "#6955BC",
+      "scale": 1,
+      "foreground_x": 0.5,
+      "foreground_y": 0.5,
+      "contrast": 1.06,
+      "border": 0,
+      "border_color": "#FFFFFF",
+      "radius": 0,
+      "shadow": 0
+    },
+    "needs": "Synchronized background"
+  },
+  "podcast-shorts": {
+    "category": "Backgrounds",
+    "style": {
+      "name": "Podcast Shorts",
+      "camera": "fit",
+      "camera_intensity": 0,
+      "motion_intensity": 0,
+      "cut": "off",
+      "normalize": false
+    },
+    "background": {
+      "mode": "blur",
+      "asset_id": null,
+      "width": 1080,
+      "blur": 75,
+      "zoom": 1,
+      "opacity": 1,
+      "brightness": 0.62,
+      "saturation": 1,
+      "x": 0.5,
+      "y": 0.5,
+      "color": "#191733",
+      "color_end": "#6955BC",
+      "scale": 0.94,
+      "foreground_x": 0.5,
+      "foreground_y": 0.33,
+      "contrast": 1,
+      "border": 0,
+      "border_color": "#FFFFFF",
+      "radius": 0.032,
+      "shadow": 0.65
+    },
+    "needs": "Synchronized background"
+  },
+  "standstill-source": {
+    "category": "Layouts",
+    "style": {
+      "name": "Standstill Source",
+      "camera": "fit",
+      "camera_intensity": 0,
+      "motion_intensity": 0,
+      "cut": "off",
+      "normalize": false
+    },
+    "needs": "Single source frame",
+    "background": {
+      "mode": "still",
+      "asset_id": null,
+      "width": 1080,
+      "blur": 0,
+      "zoom": 1,
+      "opacity": 1,
+      "brightness": 0.55,
+      "saturation": 1,
+      "x": 0.5,
+      "y": 0.5,
+      "color": "#191733",
+      "color_end": "#6955BC",
+      "scale": 1,
+      "foreground_x": 0.5,
+      "foreground_y": 0.5,
+      "contrast": 1,
+      "border": 0,
+      "border_color": "#FFFFFF",
+      "radius": 0,
+      "shadow": 0
+    }
+  },
+  "full-screen-crop": {
+    "category": "Layouts",
+    "style": {
+      "name": "Full Screen Crop",
+      "camera": "center",
+      "camera_intensity": 0,
+      "motion_intensity": 0,
+      "cut": "off",
+      "normalize": false
+    },
+    "needs": "Center crop"
+  },
+  "anime-showcase": {
+    "category": "Anime",
+    "style": {
+      "name": "Anime Showcase",
+      "camera": "fit",
+      "camera_intensity": 0,
+      "captions": "bold",
+      "caption_y": 79,
+      "cut": "off",
+      "motion_intensity": 0
+    },
+    "needs": "Source still or artwork · channel",
+    "composition": "showcase"
+  },
+  "anime-kinetic": {
+    "category": "Anime",
+    "style": {
+      "name": "Anime Kinetic",
+      "camera": "center",
+      "camera_intensity": 0.48,
+      "captions": "bold",
+      "caption_y": 55,
+      "cut": "off",
+      "motion_intensity": 0,
+      "grade": "soft-portrait"
+    },
+    "needs": "Dialogue for timed phrases · reaction punch-in"
+  },
+  "action-highlight": {
+    "category": "Anime",
+    "style": {
+      "name": "Action Highlight",
+      "camera": "action",
+      "camera_intensity": 0.72,
+      "captions": "karaoke",
+      "caption_y": 79,
+      "cut": "off",
+      "motion_intensity": 0,
+      "grade": "high-contrast"
+    },
+    "needs": "Moving subject · action tracking"
+  },
+  "clean-captions": {
+    "category": "Podcast",
+    "style": {
+      "name": "Clean Captions",
+      "camera": "center",
+      "camera_intensity": 0,
+      "captions": "podcast",
+      "caption_y": 79,
+      "cut": "off",
+      "motion_intensity": 0
+    },
+    "needs": "Dialogue · centered crop"
+  },
+  "speaker-focus": {
+    "category": "Podcast",
+    "style": {
+      "name": "Speaker Focus",
+      "camera": "face",
+      "camera_intensity": 0.35,
+      "captions": "keyword_highlight",
+      "caption_y": 79,
+      "cut": "off",
+      "motion_intensity": 0,
+      "grade": "natural"
+    },
+    "needs": "Visible speaker · OpenCV or center fallback"
+  },
+  "two-speaker-split": {
+    "category": "Podcast",
+    "style": {
+      "name": "Two-Speaker Split",
+      "camera": "fit",
+      "camera_intensity": 0,
+      "captions": "bold",
+      "caption_y": 79,
+      "cut": "off",
+      "motion_intensity": 0
+    },
+    "needs": "Two speakers in opposite halves",
+    "composition": "split"
+  },
+  "cinematic-scene": {
+    "category": "Movie",
+    "style": {
+      "name": "Cinematic Scene",
+      "camera": "fit",
+      "camera_intensity": 0,
+      "captions": "cinematic",
+      "caption_y": 79,
+      "cut": "off",
+      "motion_intensity": 0,
+      "grade": "cinematic"
+    },
+    "needs": "Wide scene · full frame"
+  },
+  "dialogue-moment": {
+    "category": "Movie",
+    "style": {
+      "name": "Dialogue Moment",
+      "camera": "face",
+      "camera_intensity": 0.16,
+      "captions": "minimal",
+      "caption_y": 79,
+      "cut": "off",
+      "motion_intensity": 0,
+      "grade": "warm-film"
+    },
+    "needs": "Dialogue · OpenCV or center fallback"
+  },
+  "reveal": {
+    "category": "Movie",
+    "style": {
+      "name": "Reveal",
+      "camera": "center",
+      "camera_intensity": 0.93,
+      "captions": "bold",
+      "caption_y": 79,
+      "cut": "off",
+      "motion_intensity": 0,
+      "grade": "teal-and-orange"
+    },
+    "needs": "Centered subject · zoom in"
+  },
+  "gameplay-focus": {
+    "category": "eSports",
+    "style": {
+      "name": "Gameplay Focus",
+      "camera": "fit",
+      "camera_intensity": 0,
+      "captions": "minimal",
+      "caption_y": 79,
+      "cut": "off",
+      "motion_intensity": 0
+    },
+    "needs": "Gameplay · full HUD"
+  },
+  "gameplay-facecam": {
+    "category": "eSports",
+    "style": {
+      "name": "Gameplay + Facecam",
+      "camera": "fit",
+      "camera_intensity": 0,
+      "captions": "bold",
+      "caption_y": 79,
+      "cut": "off",
+      "motion_intensity": 0
+    },
+    "needs": "Synchronized facecam video",
+    "composition": "facecam"
+  },
+  "clutch-highlight": {
+    "category": "eSports",
+    "style": {
+      "name": "Clutch Highlight",
+      "camera": "action",
+      "camera_intensity": 0.9,
+      "captions": "karaoke",
+      "caption_y": 79,
+      "cut": "off",
+      "motion_intensity": 0,
+      "grade": "cool-documentary"
+    },
+    "needs": "Gameplay · action tracking"
+  },
+  "clean-podcast": {
+    "category": "Editor",
+    "style": {
+      "name": "Clean Podcast"
+    },
+    "needs": "center · podcast"
+  },
+  "dynamic-podcast": {
+    "category": "Editor",
+    "style": {
+      "name": "Dynamic Podcast",
+      "captions": "keyword_highlight",
+      "cut": "pauses",
+      "camera": "face",
+      "camera_intensity": 0.32,
+      "motion_intensity": 0.33
+    },
+    "needs": "face · keyword highlight"
+  },
+  "gaming-highlights": {
+    "category": "Editor",
+    "style": {
+      "name": "Gaming Highlights",
+      "target_duration_us": 15000000,
+      "captions": "bold",
+      "cut": "off",
+      "camera": "fit",
+      "normalize": false,
+      "sound_effects": true,
+      "grade": "high-contrast",
+      "motion_intensity": 0.45
+    },
+    "needs": "fit · bold · high-contrast"
+  },
+  "educational-short": {
+    "category": "Editor",
+    "style": {
+      "name": "Educational Short",
+      "target_duration_us": 60000000,
+      "captions": "bold",
+      "cut": "pauses",
+      "camera": "fit",
+      "motion_intensity": 0.12,
+      "opening": true
+    },
+    "needs": "fit · bold"
+  },
+  "interview-highlights": {
+    "category": "Editor",
+    "style": {
+      "name": "Interview Highlights",
+      "camera": "face",
+      "camera_intensity": 0.08,
+      "denoise": true,
+      "motion_intensity": 0.12
+    },
+    "needs": "face · podcast"
+  },
+  "cinematic-story": {
+    "category": "Editor",
+    "style": {
+      "name": "Cinematic Story",
+      "target_duration_us": 60000000,
+      "captions": "cinematic",
+      "camera_intensity": 0.2,
+      "visual_preset": "cinematic-portrait",
+      "opening": true,
+      "closing": true
+    },
+    "needs": "center · cinematic · cinematic-portrait"
+  },
+  "minimal-talking-head": {
+    "category": "Editor",
+    "style": {
+      "name": "Minimal Talking Head",
+      "captions": "minimal",
+      "camera": "face",
+      "camera_intensity": 0.0,
+      "motion_intensity": 0.0
+    },
+    "needs": "face · minimal"
+  },
+  "product-highlights": {
+    "category": "Editor",
+    "style": {
+      "name": "Product Highlights",
+      "captions": "minimal",
+      "camera": "fit",
+      "visual_preset": "clean-product",
+      "motion_intensity": 0.2,
+      "closing": true
+    },
+    "needs": "fit · minimal · clean-product"
+  },
+  "kinetic-caption-reel": {
+    "category": "Editor",
+    "style": {
+      "name": "Kinetic Caption Reel",
+      "target_duration_us": 25000000,
+      "captions": "karaoke",
+      "caption_y": 72,
+      "cut": "pauses",
+      "camera": "face",
+      "camera_intensity": 0.28,
+      "motion_intensity": 0.48
+    },
+    "needs": "face · karaoke"
+  },
+  "creator-process-reel": {
+    "category": "Editor",
+    "style": {
+      "name": "Creator Process Reel",
+      "target_duration_us": 35000000,
+      "captions": "minimal",
+      "cut": "shots",
+      "camera": "fit",
+      "visual_preset": "clean-product",
+      "motion_intensity": 0.22,
+      "opening": true,
+      "closing": true,
+      "transitions": true
+    },
+    "needs": "fit · minimal · clean-product"
+  },
+  "rapid-product-reel": {
+    "category": "Editor",
+    "style": {
+      "name": "Rapid Product Reel",
+      "target_duration_us": 15000000,
+      "captions": "bold",
+      "caption_y": 70,
+      "cut": "shots",
+      "camera": "fit",
+      "sound_effects": true,
+      "visual_preset": "clean-product",
+      "motion_intensity": 0.42,
+      "opening": true,
+      "closing": true,
+      "transitions": true
+    },
+    "needs": "fit · bold · clean-product"
+  },
+  "micro-story-reel": {
+    "category": "Editor",
+    "style": {
+      "name": "Micro Story Reel",
+      "target_duration_us": 45000000,
+      "captions": "cinematic",
+      "caption_y": 75,
+      "cut": "pauses",
+      "camera": "face",
+      "camera_intensity": 0.16,
+      "visual_preset": "cinematic-portrait",
+      "motion_intensity": 0.18,
+      "opening": true,
+      "closing": true
+    },
+    "needs": "face · cinematic · cinematic-portrait"
+  },
+  "recap-montage": {
+    "category": "Editor",
+    "style": {
+      "name": "Recap Montage",
+      "target_duration_us": 20000000,
+      "captions": null,
+      "cut": "shots",
+      "camera": "fit",
+      "sound_effects": true,
+      "grade": "high-contrast",
+      "motion_intensity": 0.35,
+      "transitions": true
+    },
+    "needs": "fit · high-contrast"
+  }
+}

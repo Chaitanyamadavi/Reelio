@@ -48,6 +48,11 @@ def check(page, api, folder):
         with page.expect_file_chooser() as dialog:
             button(f"Use {name} template").click()
         dialog.value.set_files(source)
+        button("Create video").click()
+        link = page.get_by_role("link", name="Open in Editor", exact=True)
+        expect(link).to_be_visible(timeout=30000)
+        assert "#editor" not in page.url
+        page.goto(str(api.base_url) + link.get_attribute("href"))
         expect(canvas).to_be_visible(timeout=30000)
         project = page.url.split("/")[-2]
         saved = (

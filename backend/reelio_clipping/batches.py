@@ -89,7 +89,9 @@ class BatchExports:
                     check_footage(build_plan(source))
                 created = BatchItem(
                     minimum_us=draft.get("minimum_us", 0),
-                    layout=draft.get("layouts", {}).get(item.format),
+                    layout=None
+                    if item.format == "vertical" and source.timeline.production
+                    else draft.get("layouts", {}).get(item.format),
                     project_id=item.project_id,
                     revision=item.revision,
                     name=item.name or source.name,

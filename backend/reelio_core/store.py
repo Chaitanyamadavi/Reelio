@@ -619,6 +619,46 @@ class ProjectStore:
                 raise
         return assets
 
+    def share_short_assets(
+        self, source_id: UUID, short_id: UUID, revision: int, ids: set[UUID]
+    ) -> None:
+        """Link imported template media from the verified parent, never caller paths."""
+        if not ids:
+            return
+        with self._write_lock:
+            current = self._load_document(short_id)
+            self._check_revision(current, revision)
+            ids = ids.difference(a.id for a in current.assets)
+            if not ids:
+                return
+            source = self.load(source_id)
+            selected = tuple(a for a in source.assets if a.id in ids)
+            if len(selected) != len(ids):
+                raise InvalidMedia("Choose template media from this source project.")
+            directory = self._owned_directory(short_id, "media")
+            published = []
+            identities = dict(current.media_identities)
+            try:
+                for item in selected:
+                    link = directory / str(item.id)
+                    path = self.media_path(source_id, item.id)
+                    os.link(path, link, follow_symlinks=False)
+                    published.append(link)
+                    if link.is_symlink():
+                        raise InvalidMedia("Invalid template media.")
+                    identities[item.id] = media_fingerprint(link)
+                updated = self._updated(
+                    current,
+                    assets=(*current.assets, *selected),
+                    media_identities=identities,
+                )
+                sync_directory(directory)
+                self._write(updated, directory.parent)
+            except Exception:
+                for link in published:
+                    link.unlink(missing_ok=True)
+                raise
+
     def create_short(
         self,
         source_id: UUID,

@@ -37,6 +37,7 @@ from reelio_core.motion_models import MotionProperties, Transform, Transition
 from reelio_core.scene import make_scene
 from reelio_core.scene_models import Brand, Layer, Scene, TemplateOptions
 from reelio_core.store import media_fingerprint
+from reelio_core.template_registry import TEMPLATES
 from reelio_core.typography import caption_style, resolve_text
 from reelio_core.visual import VISUAL_PRESETS, color_preset
 from reelio_core.visual_models import (
@@ -51,135 +52,17 @@ from reelio_render.analysis import analyze
 from reelio_render.ffmpeg import build_plan
 from reelio_render.segmentation import model_available
 
-from .analysis import FILLER, SIGNALS, structure
+from .analysis import FILLER, SIGNALS, camera_samples, structure
 from .broll import place_broll
 from .highlights import SHORTS_MINIMUM
-from .models import Produce, Production, ProductionItem, Short, Style
+from .models import Candidate, Produce, Production, ProductionItem, Short, Style
 from .repository import Repository
+from .templates import compile_plan, current_short, stamp
 
 STYLES = {
-    "clean-podcast": Style(name="Clean Podcast"),
-    "dynamic-podcast": Style(
-        name="Dynamic Podcast",
-        captions="keyword_highlight",
-        cut="pauses",
-        camera="face",
-        camera_intensity=0.32,
-        motion_intensity=0.33,
-    ),
-    "gaming-highlights": Style(
-        name="Gaming Highlights",
-        target_duration_us=15_000_000,
-        captions="bold",
-        cut="off",
-        camera="fit",
-        normalize=False,
-        sound_effects=True,
-        motion_intensity=0.45,
-        grade="high-contrast",
-    ),
-    "educational-short": Style(
-        name="Educational Short",
-        target_duration_us=60_000_000,
-        captions="bold",
-        camera="fit",
-        cut="pauses",
-        opening=True,
-        motion_intensity=0.12,
-    ),
-    "interview-highlights": Style(
-        name="Interview Highlights",
-        captions="podcast",
-        camera="face",
-        camera_intensity=0.08,
-        denoise=True,
-        motion_intensity=0.12,
-    ),
-    "cinematic-story": Style(
-        name="Cinematic Story",
-        target_duration_us=60_000_000,
-        captions="cinematic",
-        visual_preset="cinematic-portrait",
-        camera_intensity=0.2,
-        opening=True,
-        closing=True,
-    ),
-    "minimal-talking-head": Style(
-        name="Minimal Talking Head",
-        captions="minimal",
-        motion_intensity=0,
-        camera_intensity=0,
-        camera="face",
-    ),
-    "product-highlights": Style(
-        name="Product Highlights",
-        captions="minimal",
-        camera="fit",
-        visual_preset="clean-product",
-        closing=True,
-        motion_intensity=0.2,
-    ),
-    "kinetic-caption-reel": Style(
-        name="Kinetic Caption Reel",
-        target_duration_us=25_000_000,
-        captions="karaoke",
-        caption_y=72,
-        cut="pauses",
-        camera="face",
-        camera_intensity=0.28,
-        motion_intensity=0.48,
-        normalize=True,
-    ),
-    "creator-process-reel": Style(
-        name="Creator Process Reel",
-        target_duration_us=35_000_000,
-        captions="minimal",
-        cut="shots",
-        camera="fit",
-        visual_preset="clean-product",
-        opening=True,
-        closing=True,
-        transitions=True,
-        motion_intensity=0.22,
-    ),
-    "rapid-product-reel": Style(
-        name="Rapid Product Reel",
-        target_duration_us=15_000_000,
-        captions="bold",
-        caption_y=70,
-        cut="shots",
-        camera="fit",
-        visual_preset="clean-product",
-        sound_effects=True,
-        opening=True,
-        closing=True,
-        transitions=True,
-        motion_intensity=0.42,
-    ),
-    "micro-story-reel": Style(
-        name="Micro Story Reel",
-        target_duration_us=45_000_000,
-        captions="cinematic",
-        caption_y=75,
-        cut="pauses",
-        camera="face",
-        camera_intensity=0.16,
-        visual_preset="cinematic-portrait",
-        opening=True,
-        closing=True,
-        motion_intensity=0.18,
-    ),
-    "recap-montage": Style(
-        name="Recap Montage",
-        target_duration_us=20_000_000,
-        captions=None,
-        cut="shots",
-        camera="fit",
-        grade="high-contrast",
-        transitions=True,
-        sound_effects=True,
-        motion_intensity=0.35,
-    ),
+    key: Style.model_validate(t["style"])
+    for key, t in TEMPLATES.items()
+    if t["category"] == "Editor"
 }
 
 
@@ -411,9 +294,19 @@ def caption_short(project, dialogue, preset):
         raise InvalidEdit(
             "Edit existing captions in the timeline before adding another transcript."
         )
-    style = caption_style(preset, font_size=34).model_copy(update={"y": 79})
+    from .templates import REGISTRY
+
+    definition = REGISTRY.get(timeline.production.key) if timeline.production else None
+    kinetic = bool(definition and definition.id == "anime-kinetic")
+    style = caption_style(preset, font_size=34).model_copy(
+        update={"y": definition.style.caption_y if definition else 79}
+    )
+    if kinetic:
+        style = style.model_copy(
+            update={"font_size": 44, "animation": "pop", "shadow": 2, "outline": 4}
+        )
     cues = structure(dialogue.asset_id, dialogue.segments)
-    text = tuple(_caption_cues(cues, style, dialogue.asset_id))
+    text = tuple(_caption_cues(cues, style, dialogue.asset_id, kinetic))
     if not text or not resolve_text(timeline.model_copy(update={"text": text})):
         raise InvalidEdit("No speech was detected in the retained footage.")
     updated = timeline.model_copy(update={"text": (*timeline.text, *text)})
@@ -453,6 +346,11 @@ def _camera(clip, style, signals):
     if framing in {"face", "action", "auto"}:
         framing = ("face" if framing == "face" else "subject") if targets else "center"
         if targets:
+            # Leave space for paired keyframes around hard cuts across a long recording.
+            if len(targets) > 48:
+                targets = [
+                    targets[round(i * (len(targets) - 1) / 47)] for i in range(48)
+                ]
             _, x, y, _ = targets[0]
             base = CameraTransform(x=x, y=y)
             for offset, nx, ny, cut in targets[1:]:
@@ -643,6 +541,7 @@ def build_short(
     enabled_person,
     ranges=None,
     broll=(),
+    retained=None,
 ) -> Timeline:
     recommendation = candidate.recommendation
     hook = request.hook or (recommendation.hook if recommendation else "")
@@ -660,7 +559,20 @@ def build_short(
     clips = []
     placements = []
     position = opening
-    for left, right in ranges:
+    if retained:
+        delta = opening - (retained.production.opening_us if retained.production else 0)
+        delta = max(delta, -min(c.timeline_start_us for c in retained.tracks[0].clips))
+        clips = [
+            c.model_copy(update={"timeline_start_us": c.timeline_start_us + delta})
+            for c in retained.tracks[0].clips
+        ]
+        placements = [c.timeline_start_us for c in clips]
+        position = max(
+            c.timeline_start_us + c.source_end_us - c.source_start_us for c in clips
+        )
+        track = retained.tracks[0].model_copy(update={"clips": tuple(clips)})
+        timeline = timeline.model_copy(update={"tracks": (track, *retained.tracks[1:])})
+    for left, right in () if retained else ranges:
         edit = AddClip(
             asset_id=asset.id,
             source_start_us=left,
@@ -890,6 +802,7 @@ def build_short(
 
 
 def _one(store, repo, job, candidate, project, asset, request, settings, checks):
+    request = compile_plan(request, asset)
     recommendation = candidate.recommendation
     style = request.style or get_style(
         repo,
@@ -935,6 +848,8 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
         (request.brand or project.timeline.brand or Brand()).logo_asset_id,
     } - {None}
     assets = {item.id: item for item in project.assets}
+    if request.background and request.background.asset_id:
+        asset_ids.add(request.background.asset_id)
     layouts = {}
     if (
         sum((bool(request.showcase), bool(request.facecam_id), request.split_screen))
@@ -1000,6 +915,14 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
     from .models import Segment
 
     cues = [Segment.model_validate_json(row[0]) for row in cue_rows]
+    if job is None:
+        from .models import TranscriptInput
+
+        raw = repo.input(asset.id, "transcript")
+        if raw:
+            cues = list(
+                structure(asset.id, TranscriptInput.model_validate_json(raw).cues)
+            )
     silence = [item for row in rows for item in json.loads(row["silence"])]
     signals = [
         item
@@ -1008,6 +931,28 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
         if candidate.start_us <= item.start_us < candidate.end_us
     ]
     ranges = None
+    if job is None:
+        # A whole-video template can split at visual boundaries for transitions,
+        # but must preserve every interval, including pauses and quiet footage.
+        ranges = [(candidate.start_us, candidate.end_us)]
+        if not request.background or style.transitions:
+            signals = camera_samples(
+                store,
+                repo,
+                asset,
+                style,
+                os.environ.get("REELIO_FFMPEG", "ffmpeg"),
+                joins=True,
+            )
+            if style.transitions:
+                ranges = cut_ranges(
+                    candidate,
+                    (),
+                    cues,
+                    style.model_copy(update={"cut": "shots"}),
+                    signals,
+                )
+
     matched = None
     warning = None
     if request.beat_sync:
@@ -1084,7 +1029,11 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
             ranges,
             broll,
         )
-        plan = build_plan(child.model_copy(update={"timeline": timeline}))
+        if request.template_id:
+            timeline = stamp(timeline, request, layouts.get("vertical"))
+        elif request.background:
+            timeline = timeline.model_copy(update={"background": request.background})
+        plan = build_plan(Project.model_validate({**dict(child), "timeline": timeline}))
         if generated:
             check_footage(plan)
         return timeline
@@ -1102,6 +1051,9 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
         clip for track in tracks for clip in track.clips if clip.asset_id == asset.id
     ]
     short = Short(
+        analysis_id=job if request.template_id else None,
+        template_id=request.template_id,
+        background=snapshot.project.timeline.background,
         asset_id=asset.id,
         captioned=bool(resolve_text(snapshot.project.timeline)),
         removed_us=max(0, candidate.end_us - candidate.start_us - duration)
@@ -1122,6 +1074,8 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
         description=recommendation.description if recommendation else "",
         output=request.output,
     )
+    if request.template_id:
+        short = current_short(short, snapshot.project, snapshot.revision)
     return short, matched, warning, len(broll) if request.broll_ids else None
 
 
@@ -1174,6 +1128,9 @@ def produce(store, repo: Repository, job: UUID, request: Produce) -> Production:
                             else "pending",
                         }
                     )
+                if previous and request.template_id:
+                    snap = store.project_snapshot(short.project_id)
+                    short = current_short(saved, snap.project, snap.revision)
                 db.execute(
                     "INSERT OR REPLACE INTO shorts VALUES (?,?)",
                     (str(short.project_id), short.model_dump_json()),
@@ -1195,3 +1152,55 @@ def produce(store, repo: Repository, job: UUID, request: Produce) -> Production:
             )
             results.append(ProductionItem(candidate_id=identifier, error=message))
     return Production(items=tuple(results))
+
+
+def whole_video(store, repo, body):
+    """One source interval. No scouting job, ranking or generated-short duration floor."""
+    project = store.export_snapshot(repo.project_id, body.plan.revision)
+    asset = next((a for a in project.assets if a.id == body.asset_id), None)
+    if (
+        not asset
+        or asset.kind != "video"
+        or not asset.duration_us
+        or not body.plan.template_id
+    ):
+        raise InvalidEdit("Choose an imported video and production template.")
+    raw = repo.input(asset.id, "transcript") or ""
+    from hashlib import sha256
+
+    candidate = Candidate(
+        id=uuid5(
+            project.id, f"whole/{asset.id}/{sha256(str(raw).encode()).hexdigest()}"
+        ),
+        asset_id=asset.id,
+        start_us=0,
+        end_us=asset.duration_us,
+        score=0,
+        components={},
+        explanations=("Entire source video",),
+        origin="custom",
+    )
+    settings = ProjectSettings(
+        resolution=Resolution(
+            width=body.plan.output.width, height=body.plan.output.height
+        ),
+        frame_rate=asset.frame_rate or project.settings.frame_rate,
+    )
+    short, *_ = _one(
+        store, repo, None, candidate, project, asset, body.plan, settings, {}
+    )
+    with repo.connect(write=True) as db:
+        row = db.execute(
+            "SELECT data FROM shorts WHERE id=?", (str(short.project_id),)
+        ).fetchone()
+        if row:
+            snap = store.project_snapshot(short.project_id)
+            short = current_short(
+                Short.model_validate_json(row[0]), snap.project, snap.revision
+            )
+        else:
+            db.execute(
+                "INSERT INTO shorts VALUES (?,?)",
+                (str(short.project_id), short.model_dump_json()),
+            )
+    return Production(items=(ProductionItem(candidate_id=candidate.id, short=short),))

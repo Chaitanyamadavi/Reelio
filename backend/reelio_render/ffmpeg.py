@@ -12,7 +12,7 @@ from typing import BinaryIO
 from uuid import UUID
 
 from reelio_core.audio_models import AudioMix
-from reelio_core.camera import output_resolution
+from reelio_core.camera import apply_layout, output_resolution
 from reelio_core.camera_models import CameraEffect, OutputLayout
 from reelio_core.cut import clip_duration, clip_end, ordered_clips, validate_no_overlaps
 from reelio_core.errors import InvalidEdit, UnsupportedExport
@@ -76,6 +76,7 @@ class RenderPlan:
     minimum_us: int = 0
     background: VideoBackground | None = None
     background_duration: int = 0
+    automated: bool = False
 
 
 def _round(value: Fraction) -> int:
@@ -110,6 +111,15 @@ def build_plan(
     layout: OutputLayout | None = None,
     minimum_us: int = 0,
 ) -> RenderPlan:
+    template = (
+        project.timeline.production
+        if not (original_frame or audio_only or layout)
+        else None
+    )
+    if template and template.layout:
+        project = apply_layout(project, "9:16", template.layout)
+        if not project.timeline.background:
+            layout = template.layout
     tracks = project.timeline.tracks
     mix = scene_mix(project)
     scene_end = max((scene.end_us for scene in project.timeline.scenes), default=0)
@@ -154,6 +164,10 @@ def build_plan(
             project.settings.resolution, project.timeline.output_aspect_ratio
         )
     )
+    if template:
+        caption_resolution = Resolution(
+            width=template.width, height=template.width * 16 // 9
+        )
     background = (
         project.timeline.background
         if not (original_frame or audio_only or layout)
@@ -163,6 +177,7 @@ def build_plan(
         caption_resolution = Resolution(
             width=background.width, height=background.width * 16 // 9
         )
+    if background or template:
         # Single-clock sources keep their native rational frame rate. Mixed
         # clocks keep the project's chosen rate.
         used = {clip.asset_id for track in tracks for clip in track.clips}
@@ -373,6 +388,7 @@ def build_plan(
         assets[background.asset_id].duration_us
         if background and background.mode == "video"
         else 0,
+        automated=bool(project.timeline.production),
     )
 
 

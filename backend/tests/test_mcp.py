@@ -57,6 +57,13 @@ TOOL_NAMES = {
     "get_style_compatibility",
     "compare_reference_style",
     "check_reelio_connection",
+    "list_production_templates",
+    "automate_video",
+    "apply_project_template",
+    "apply_short_templates",
+    "scout_short_highlights",
+    "rank_short_highlights",
+    "generate_short_captions",
     "start_clipping_analysis",
     "list_clipping_analyses",
     "get_analysis_status",
@@ -992,6 +999,50 @@ def test_stdio_clipping_reviews_candidates_and_creates_a_shared_short(
                     },
                 )
                 assert source.status_code == 200, source.text
+            looks = await call(
+                session, "list_production_templates", project_id=project_id
+            )
+            assert any(t["id"] == "classic-blur" for t in looks["result"])
+            video = await call(
+                session,
+                "automate_video",
+                project_id=project_id,
+                request={
+                    "asset_id": asset["id"],
+                    "plan": {"revision": 0, "template_id": "classic-blur"},
+                },
+            )
+            draft = video["items"][0]["short"]
+            child = draft["project_id"]
+            edited = await call(
+                session,
+                "apply_project_template",
+                project_id=child,
+                request={
+                    "revision": draft["revision"],
+                    "look": {"template_id": "dynamic-fill"},
+                },
+            )
+            assert edited["timeline"]["background"]["mode"] == "fill"
+            batch = await call(
+                session,
+                "apply_short_templates",
+                project_id=project_id,
+                request={
+                    "items": [{"project_id": child, "revision": edited["revision"]}],
+                    "look": {"template_id": "standstill-source"},
+                },
+            )
+            updated = batch["items"][0]
+            assert updated["background"]["mode"] == "still"
+            captioned = await call(
+                session,
+                "generate_short_captions",
+                project_id=project_id,
+                short_id=child,
+                revision=updated["revision"],
+            )
+            assert captioned["captioned"]
             status = await call(
                 session,
                 "start_clipping_analysis",

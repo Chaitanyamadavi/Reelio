@@ -12,7 +12,7 @@ from pydantic import (
 )
 
 from .audio_models import SOUND_LENGTHS, AudioMix
-from .camera_models import Aspect, CameraEffect
+from .camera_models import Aspect, CameraEffect, OutputLayout
 from .motion_models import MotionElement, Transition
 from .scene_models import Brand, Scene, Storyboard
 from .schema import MAX_TIMESTAMP_US
@@ -230,7 +230,20 @@ class TextElement(TimedText):
         return self
 
 
+class TemplateState(SchemaV1):
+    key: Name
+    width: Literal[720, 1080]
+    layout: OutputLayout | None = None
+    opening_us: Timestamp = 0
+    # Only replace layers owned by the prior template when changing looks.
+    layers: tuple[UUID, ...] = ()
+    graded: tuple[UUID, ...] = ()
+
+
 class Timeline(SchemaV1):
+    production: TemplateState | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     background: VideoBackground | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -391,9 +404,22 @@ class Project(ProjectSummary):
                 )
             return asset
 
+        production = self.timeline.production
+        if production and production.layout:
+            layout = production.layout
+            if layout.facecam_id:
+                require(layout.facecam_id, {"video"})
+            if layout.showcase:
+                for item in (layout.showcase.artwork_id, layout.showcase.avatar_id):
+                    if item:
+                        require(item, {"image"})
         background = self.timeline.background
         if background:
-            if background.mode in {"image", "video"}:
+            if background.mode == "still":
+                media = require(background.asset_id, {"video"})
+                if not media.duration_us or background.still_us >= media.duration_us:
+                    raise ValueError("Choose a still inside the source video.")
+            elif background.mode in {"image", "video"}:
                 media = require(background.asset_id, {background.mode})
                 if not media.resolution or (
                     media.kind == "video" and not media.duration_us

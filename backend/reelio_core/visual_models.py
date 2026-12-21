@@ -5,6 +5,7 @@ from pydantic import Field, StringConstraints, model_validator
 
 from .camera_models import Region
 from .schema import Colour, Duration, SchemaV1, Timestamp
+from .template_registry import TEMPLATES
 
 Unit = Annotated[float, Field(strict=True, ge=0, le=1)]
 Bipolar = Annotated[float, Field(strict=True, ge=-1, le=1)]
@@ -169,9 +170,10 @@ BackgroundPreset = Literal[
 class VideoBackground(SchemaV1):
     """Portrait composition. Positions are fractions of available travel."""
 
-    mode: Literal["blur", "fill", "mirror", "image", "video", "solid", "gradient"] = (
-        "blur"
-    )
+    still_us: Timestamp = Field(default=0, exclude_if=lambda v: not v)
+    mode: Literal[
+        "blur", "fill", "mirror", "image", "video", "solid", "gradient", "still"
+    ] = "blur"
     asset_id: UUID | None = None
     width: Literal[720, 1080] = 1080
     blur: int = Field(default=55, strict=True, ge=0, le=100)
@@ -193,19 +195,8 @@ class VideoBackground(SchemaV1):
     shadow: Unit = 0
 
 
-BACKGROUND_PRESETS: dict[BackgroundPreset, VideoBackground] = {
-    "classic-blur": VideoBackground(),
-    "cinematic-blur": VideoBackground(
-        blur=68, brightness=0.52, contrast=1.13, shadow=0.55
-    ),
-    "dynamic-fill": VideoBackground(mode="fill", blur=0, zoom=1.12),
-    "anime-shorts": VideoBackground(blur=40, saturation=1.65, contrast=1.06),
-    "podcast-shorts": VideoBackground(
-        blur=75,
-        brightness=0.62,
-        foreground_y=0.33,
-        scale=0.94,
-        radius=0.032,
-        shadow=0.65,
-    ),
+BACKGROUND_PRESETS = {
+    key: VideoBackground.model_validate(item["background"])
+    for key, item in TEMPLATES.items()
+    if item["category"] == "Backgrounds"
 }

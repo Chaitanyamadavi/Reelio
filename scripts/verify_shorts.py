@@ -452,10 +452,10 @@ def verify(args):
         urls = []
         context.on("request", lambda request: urls.append(request.url))
         page.goto(args.origin)
-        page.get_by_role("button", name="Anime Shorts").wait_for()
+        page.get_by_role("button", name="Anime Shorts", exact=True).wait_for()
         page.screenshot(path=args.output / "home.png")
         for category in ("Anime", "Movie", "eSports", "Podcast"):
-            page.get_by_role("button", name=category + " Shorts").click()
+            page.get_by_role("button", name=category + " Shorts", exact=True).click()
             if category != "Podcast":
                 page.get_by_role("button", name="All categories").click()
         start = monotonic()
@@ -519,8 +519,8 @@ def verify(args):
             assert len(ranges) == 2 and all(not item["excerpt"] for item in items)
             assert ranges[0][0] < 78 and ranges[0][1] > 93
             assert all(not a <= 13 <= b for a, b in ranges)
-        shorts = page.locator(".shorts-grid")
-        choices = shorts.locator(".short-list button")
+        shorts = page.locator(".shorts-workspace")
+        choices = shorts.locator(".short-list button[aria-pressed]")
         expect(choices).to_have_count(len(items), timeout=60000)
         for i, (a, b) in enumerate(ranges):
             choices.nth(i).click()
@@ -555,9 +555,9 @@ def verify(args):
                 )
                 print("Swapped, rejected, approved and exported both pairs", flush=True)
             if args.ten:
-                card = shorts.locator("article").last
+                card = shorts.locator(".production-actions")
                 with context.expect_page() as opened:
-                    card.get_by_role("link", name="Open timeline").click()
+                    card.get_by_role("link", name="Open in Editor").click()
                 editor = opened.value
                 editor.locator(".track-blocks button[draggable]").first.click()
                 expect(
@@ -652,7 +652,7 @@ def verify(args):
             print("Reopened saved revision and reused both previews", flush=True)
             return
         with context.expect_page() as opened:
-            shorts.get_by_role("link", name="Open timeline").first.click()
+            shorts.get_by_role("link", name="Open in Editor").first.click()
         editor = opened.value
         editor.locator(".track-blocks button[draggable]").first.click()
         editor.screenshot(path=args.output / "timeline.png")

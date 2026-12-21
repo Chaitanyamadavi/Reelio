@@ -1,3 +1,4 @@
+import { EditorTemplates } from "@/TemplatePanel"
 import AgentEdit from "@/AgentEdit"
 import SceneEditor from "@/SceneEditor"
 import VisualEditor from "@/VisualEditor"
@@ -75,6 +76,11 @@ function ClipControls({
 export default function TimelineEditor({ project, library, importAudio, automation }: { project: Project; library?: ReactNode; importAudio?: ReactNode; automation?: boolean }) {
   const { id, assets } = project
   const [state, setState] = useState<TimelineState | null>(null)
+  useEffect(() => {
+    if (state?.revision === undefined) return
+    try { localStorage.setItem("reelio:timeline:" + id, String(state.revision)) }
+    catch { /* The results view also checks the revision on focus. */ }
+  }, [id, state?.revision])
   const [attempt, setAttempt] = useState(0)
   const [selectedId, setSelectedId] = useState("")
   const [sceneId, setSceneId] = useState("")
@@ -106,7 +112,7 @@ export default function TimelineEditor({ project, library, importAudio, automati
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [zoom, setZoom] = useState(1)
-  const [panel, selectPanel] = useState<"director" | "inspector" | "scenes" | "export" | "background">(project.timeline?.background ? "background" : automation === false ? "inspector" : "director")
+  const [panel, selectPanel] = useState<"director" | "inspector" | "scenes" | "export" | "background">(project.timeline?.background || project.timeline?.production ? "background" : automation === false ? "inspector" : "director")
   const inspector = useRef<HTMLElement>(null)
   function setPanel(next: typeof panel, target?: string) {
     selectPanel(next)
@@ -310,6 +316,10 @@ export default function TimelineEditor({ project, library, importAudio, automati
         <Button size="sm" aria-pressed={panel === "scenes"} variant="ghost" onClick={openScenes}>Scenes</Button>
         <Button size="sm" aria-pressed={panel === "inspector"} variant="ghost" onClick={() => setPanel("inspector")}>{automation ? "Manual controls" : "Inspector"}</Button>
       </div>
+      {panel === "background" && state && <EditorTemplates project={project} state={state} disabled={busy} save={setBusy}
+        error={setError} update={next=>{setSeePreview(false);setState(current=>!current||next.revision>=current.revision?next:current)}}/>}
+      {panel === "background" && state?.timeline.production && <ExportPanel projectId={id}
+        revision={state.revision} enabled={!busy} mode={mode} preview label="Render template preview" />}
       {panel === "background" && state && <BackgroundEditor value={liveTimeline?.background} assets={assets} disabled={saving}
         change={value => {setSeePreview(false);setError("");draftBackground({revision:state.revision,value})}}/>}
       <div hidden={!showExport} className="export-controls">

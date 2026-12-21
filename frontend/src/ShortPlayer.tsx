@@ -12,7 +12,7 @@ const labels = { vertical: "Vertical · 9:16", horizontal: "Horizontal · 16:9" 
 let slot = Promise.resolve()
 type Preview = { src?: string; stage?: string; error?: string }
 
-function usePreview(project: string, short: Short, format: Variant) {
+function usePreview(project: string, short: Short, format: Variant, regenerate=false) {
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<Preview>({})
   const active = useRef<AbortController | null>(null)
@@ -26,7 +26,7 @@ function usePreview(project: string, short: Short, format: Variant) {
       while (!signal.aborted) {
         try {
           const src = await previewShort(project, { project_id, revision }, format, signal,
-            (stage, percent) => { if (!signal.aborted) setState({stage: stage + (percent == null ? "" : ` · ${percent}%`)}) })
+            (stage, percent) => { if (!signal.aborted) setState({stage: stage + (percent == null ? "" : ` · ${percent}%`)}) },regenerate)
           if (!signal.aborted) setState({src})
           return
         } catch (error) {
@@ -42,7 +42,7 @@ function usePreview(project: string, short: Short, format: Variant) {
       }
     })
     return () => controller.abort()
-  }, [attempt, project, project_id, revision, layout, format])
+  }, [attempt, project, project_id, revision, layout, format,regenerate])
   return {
     ...state,
     cancel() { active.current?.abort(); setState({error:"Preview cancelled"}) },
@@ -52,18 +52,19 @@ function usePreview(project: string, short: Short, format: Variant) {
 }
 
 type Props = {
+  regenerate?:boolean
   project: string; short: Short; duration: number; aspect: number; disabled: boolean
   thumbnail: (time:number) => void
   save: (format: Variant, layout: Layout) => void
 }
 
-function Pane({expanded, toggle, project, short, format, aspect, disabled, save, active, video, onTime, onReady, pause, time, guides, setGuides}: Props & {
+function Pane({regenerate,expanded, toggle, project, short, format, aspect, disabled, save, active, video, onTime, onReady, pause, time, guides, setGuides}: Props & {
   expanded: boolean; toggle: (button: HTMLButtonElement) => void
   guides: boolean; setGuides: (on: boolean) => void
   format: Variant; active: boolean; video: React.RefObject<HTMLVideoElement | null>
   onTime: () => void; onReady: () => void; pause: () => void; time: number
 }) {
-  const preview = usePreview(project, short, format)
+  const preview = usePreview(project, short, format,regenerate)
   const vertical = format === "vertical"
   const layout: Layout = short.layouts?.[format] ?? {framing: vertical ? "timeline" : "fit", x:.5, y:.5}
   useEffect(() => {

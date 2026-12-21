@@ -82,9 +82,29 @@ Vite supplies the same-origin API proxy in development and local preview.
 A standalone static host for the built frontend would need to route
 `/api` to the backend.
 
+## Automated video production
+
+Select a moving example under **Ready-to-Go Templates**, choose a local recording and click **Create video**. **Entire video** keeps the complete recording. Tracking and montage templates sample the picture for camera movement or shot joins without ranking highlights. Choose **Generate Shorts** instead to pick multiple moments. Horizontal imports default to **Classic Blur** unless you chose another template.
+
+- **Change Template** recompiles the look against the existing cut. **Quick Customize** changes layout, placement, treatment and vertical resolution. Use the checkboxes to work on selected projects or apply one template to all.
+- **Generate Captions** first uses any timed dialogue already saved. Clicking it also authorizes local Whisper tiny for missing dialogue on the chosen cuts. Recognition requires the optional transcription package and cached weights. Each speech request covers at most two minutes.
+- **Download** renders a vertical MP4. **Download Selected** and **Download All** package multiple results in one ZIP. Local renders run sequentially, with lightweight previews, automatic NVENC probing for eligible final renders and software fallback. Retry the same export to reuse completed files in the current results view.
+- **Open in Editor** opens the editable child project in another tab. Return to results to see saved changes. After a refresh, **Resume last results** reopens the saved projects in that browser tab. **Open Editor** on Home still opens the standalone workspace.
+
+### Template registry and MCP
+
+[templates.json](backend/reelio_core/templates.json) defines the shared catalog. Add a compatible definition and its rendered MP4 under `frontend/src/assets/templates/<id>.mp4`. Rebuild the frontend and restart the API. The editor collection is available under **Background → Production templates**. Existing source media and generated layers remain in the project. Template changes replace owned layers while keeping source cuts and subtitle text. Motion titles use the optional local renderer.
+
+1. Use `list_production_templates` with a project UUID. Import local media and read the current timeline revision.
+2. Call `automate_video` with a source asset ID and a plan specifying `revision`, `template_id` and `output.width` (720 or 1080). For highlights use `scout_short_highlights`, poll analysis status, then call `rank_short_highlights` and `generate_shorts_batch`.
+3. Use `apply_short_templates` with the parent project ID, a list of child project IDs and revisions in `request.items`, and `request.look`. Omit the template ID to change just the background or width. Use `apply_project_template` for an existing editor project.
+4. Call `generate_short_captions` with saved dialogue or an approved clip speech run. Use the returned revision for `preview_short` and `export_shorts_batch`. An agent cannot grant its own speech approval.
+
+After `npm run build`, run `backend/.venv/bin/python scripts/verify_automation_templates.py` for the local Chrome import, restyle, edit and download test. Run it with `--speech` to check local recognition separately.
+
 ## Dynamic video backgrounds
 
-Under **Ready-to-Go Templates** on Home, choose **Classic Blur**, **Cinematic Blur**, **Dynamic Fill**, **Anime Shorts** or **Podcast Shorts** and select a local video. Reelio opens a new editable project. To work on an existing cut, open **Background** in the editor and pick a preset.
+Under **Ready-to-Go Templates** on Home, choose **Classic Blur**, **Cinematic Blur**, **Dynamic Fill**, **Anime Shorts** or **Podcast Shorts** and select a local video. Reelio prepares an editable project and shows the clipping options. To work on an existing cut, open **Background** in the editor and pick a preset.
 
 The foreground fits inside a 9:16 canvas. At full width, reduce **Foreground scale** to make room for horizontal movement. **Background X** and **Background Y** move the enlarged layer within its available crop. Increase zoom for more travel. For a still or custom video, use **Import media** in the Media library, then select the asset under **Background type**. Custom video loops silently on the timeline clock.
 
@@ -112,7 +132,7 @@ Choose **Anime**, **Podcast**, **Movie** or **eSports** on Home. Upload a video,
 
 **Anime Showcase** fits the entire picture in a centered window. Select a source still or local image, then set the dimming, window size and channel header. **Save branding preset** remembers the channel, handle, headline and avatar in this browser. Formatted previews and exports composite the header and backdrop around the captioned video. **Original quality** keeps the source canvas. **Anime Kinetic** uses tighter timed phrases, individual word accents and a reaction zoom. **Edit with Agent** opens a revision-scoped proposal before export. Play it, apply it or discard it. **Undo edit** restores the previous timeline. Use **Captions & motion** to adjust the result.
 
-Generation starts with saved subtitles or an uploaded SRT, VTT or JSON transcript. You can opt into full dialogue analysis with a cached model. For just one draft, choose **Transcribe this short**, approve the local task, review the words and choose **Add editable captions**. Without timed speech, it still ranks picture and sound and skips unavailable captions. Podcast defaults to **Complete thoughts**, which prioritizes timed hooks and answers. The other three categories default to **Visual-first**.
+Generation starts with saved subtitles or an uploaded SRT, VTT or JSON transcript. For just one draft, choose **Transcribe this short**, approve the local task, review the words and choose **Add editable captions**. Without timed speech, it still ranks picture and sound and skips unavailable captions. Podcast defaults to **Complete thoughts**, which prioritizes timed hooks and answers. The other three categories default to **Visual-first**.
 
 Reelio copies the video to its local project store, analyzes the full duration in one-minute chunks and shows thumbnails and source ranges. It renders the selected pair one at a time in Eco mode. Keep the page open while it works. To try again with saved analysis, use **Resume generation** after cancelling or **Use a video from a project** on the upload screen. Importing a new file creates a new project.
 
@@ -128,13 +148,13 @@ Voice measurements compare nearby speech without identifying speakers. A speaker
 
 Choose a thumbnail to compare the 360 × 640 and 640 × 360 previews. They share one playhead and one audible stream. Narrow screens show tabs. The fullscreen button expands either view with the shared controls. Press Escape to return. Choose **Fit**, **Fill**, **Split screen** or **Use camera** for each format, or drag the picture to override the crop. Vertical guides appear only in the preview. Caption placement is independent in each format.
 
-**Edit** trims a continuous pick and corrects timed captions in a single history entry. For multi-scene templates, use **Open timeline**. After a timeline change in another tab, generate again from the existing project video to load the saved revision. Changing a layout or saving timeline edits clears approval.
+**Edit** trims a continuous pick and corrects timed captions in a single history entry. For multi-scene templates, use **Open in Editor**. Results refresh from the saved revision. Changing a layout or saving timeline edits clears approval.
 
-- **Export Vertical** produces 720 × 1280. Auto follows a visible speaker or action. You can choose the template camera or a fixed crop instead.
+- **Export Vertical** produces 720 × 1280 or 1080 × 1920. Auto follows a visible speaker or action. You can choose the template camera or a fixed crop instead.
 - **Export Horizontal** produces 1280 × 720. Most templates fit the whole picture, with padding as needed.
 - **Original quality** keeps the full source frame at its original dimensions and aspect ratio. The renderer supports even dimensions up to 3840 pixels per side and 4K UHD total pixels.
 
-The three options re-encode the same cut and audio on a 30 fps timeline. Check multiple clips to queue one batch per selected format. Each completed file gets its own download link.
+Vertical template exports use the common source frame clock where supported. Mixed clocks use the project rate. Check multiple clips to queue one batch per selected format. Each completed file gets its own download link.
 
 **Approve** opens a local title and description draft. Scrub to a frame, select **Use current frame as thumbnail** and click a thumbnail to download its JPEG after exporting. To enable optional private uploads, start the backend with a short-lived `REELIO_YOUTUBE_ACCESS_TOKEN` for the intended channel with the [YouTube upload scope](https://developers.google.com/youtube/v3/docs/videos/insert). Keep the token out of project files. Save any metadata changes, choose **Upload privately** for the desired export and confirm. Only that MP4 and its title and description go to YouTube. Thumbnails remain local. Reelio has no publish action or automatic retry.
 

@@ -1,112 +1,39 @@
+import definitions from "../../../backend/reelio_core/templates.json"
+import type { MediaAsset } from "./projects"
 import type { Style } from "./clipping"
+import type { Background } from "./background"
 
 export type Template = {
+  id: string
+  category: string
+  style: Partial<Style> & { name: string }
   name: string
-  caption: string
   needs: string
-  camera: Style["camera"]
-  intensity: number
-  grade?: string
+  background?: Partial<Background>
   composition?: "showcase" | "split" | "facecam"
 }
-
-export const categories: Record<string, Template[]> = {
-  Anime: [
-    {
-      name: "Anime Showcase",
-      caption: "bold",
-      camera: "fit",
-      intensity: 0,
-      composition: "showcase",
-      needs: "Source still or artwork · channel",
-    },
-    {
-      name: "Anime Kinetic",
-      caption: "bold",
-      camera: "center",
-      intensity: 0.48,
-      grade: "soft-portrait",
-      needs: "Dialogue for timed phrases · reaction punch-in",
-    },
-    {
-      name: "Action Highlight",
-      caption: "karaoke",
-      camera: "action",
-      intensity: 0.72,
-      grade: "high-contrast",
-      needs: "Moving subject · action tracking",
-    },
-  ],
-  Podcast: [
-    {
-      name: "Clean Captions",
-      caption: "podcast",
-      camera: "center",
-      intensity: 0,
-      needs: "Dialogue · centered crop",
-    },
-    {
-      name: "Speaker Focus",
-      caption: "keyword_highlight",
-      camera: "face",
-      intensity: 0.35,
-      grade: "natural",
-      needs: "Visible speaker · OpenCV or center fallback",
-    },
-    {
-      name: "Two-Speaker Split",
-      caption: "bold",
-      camera: "fit",
-      intensity: 0,
-      composition: "split",
-      needs: "Two speakers in opposite halves",
-    },
-  ],
-  Movie: [
-    {
-      name: "Cinematic Scene",
-      caption: "cinematic",
-      camera: "fit",
-      intensity: 0,
-      grade: "cinematic",
-      needs: "Wide scene · full frame",
-    },
-    {
-      name: "Dialogue Moment",
-      caption: "minimal",
-      camera: "face",
-      intensity: 0.16,
-      grade: "warm-film",
-      needs: "Dialogue · OpenCV or center fallback",
-    },
-    {
-      name: "Reveal",
-      caption: "bold",
-      camera: "center",
-      intensity: 0.93,
-      grade: "teal-and-orange",
-      needs: "Centered subject · zoom in",
-    },
-  ],
-  eSports: [
-    { name: "Gameplay Focus", caption: "minimal", camera: "fit", intensity: 0, needs: "Gameplay · full HUD" },
-    {
-      name: "Gameplay + Facecam",
-      caption: "bold",
-      camera: "fit",
-      intensity: 0,
-      composition: "facecam",
-      needs: "Synchronized facecam video",
-    },
-    {
-      name: "Clutch Highlight",
-      caption: "karaoke",
-      camera: "action",
-      intensity: 0.9,
-      grade: "cool-documentary",
-      needs: "Gameplay · action tracking",
-    },
-  ],
+export const templates: Template[] = Object.entries(definitions).map(([id, t]) => ({
+  id,
+  ...t,
+  name: t.style.name,
+})) as Template[]
+export const groups = [...new Set(templates.map((t) => t.category))]
+export const categories = Object.fromEntries(
+  groups.map((group) => [group, templates.filter((t) => t.category === group)]),
+)
+export const byId = Object.fromEntries(templates.map((t) => [t.id, t]))
+export type Starter = { template: Template } & (
+  { file: File } | { project: string; asset: MediaAsset; whole: boolean; width?: 720 | 1080 }
+)
+export type Look = {
+  crop?: boolean
+  template_id?: string
+  width?: 720 | 1080
+  background?: Background
+  clear_background?: boolean
+  showcase?: Showcase
+  facecam_id?: string
+  hook?: string
 }
 
 export type Branding = { channel: string; handle: string; headline: string; avatar?: string }
@@ -123,23 +50,57 @@ export type ShortOptions = {
   pacing: "off" | "balanced" | "brisk"
   captions: "saved" | "off" | "full"
   skipRejected: boolean
+  whole?: boolean
+  crop?: boolean
+  width?: 720 | 1080
+  background?: Background
+  hook?: string
 }
 
-export function treatment(template: Template, camera: string, showcase: Showcase | undefined, facecam_id: string | undefined, options: ShortOptions) {
+export function treatment(
+  template: Template,
+  camera: string,
+  showcase: Showcase | undefined,
+  facecam_id: string | undefined,
+  options: ShortOptions,
+) {
+  const style = template.style
   return {
     options,
+    template_id: template.id,
+    background: options.background,
+    hook: options.hook,
     style: {
+      ...style,
       name: template.name,
-      cut: options.pacing,
-      camera: camera || template.camera,
-      captions: options.captions === "off" ? null : template.caption,
-      caption_y: template.name === "Anime Kinetic" ? 55 : 79,
-      camera_intensity: options.pacing === "brisk" ? Math.max(0.65, template.intensity) : template.intensity,
-      grade: template.grade,
-      motion_intensity: 0,
+      cut: options.whole ? "off" : options.pacing === "off" && style.cut === "shots" ? "shots" : options.pacing,
+      camera: camera || style.camera || "center",
+      captions: options.captions === "off" ? null : style.captions === undefined ? "podcast" : style.captions,
+      camera_intensity:
+        options.pacing === "brisk"
+          ? Math.max(0.65, style.camera_intensity ?? 0.1)
+          : (style.camera_intensity ?? 0.1),
     },
     split_screen: template.composition === "split",
     showcase,
     facecam_id,
   }
+}
+
+export function initialLook(t: Template, asset: MediaAsset, width: 720 | 1080): Look {
+  const bg = t.background as Background | undefined
+  return {
+    template_id: t.id,
+    width,
+    crop: t.id === "full-screen-crop",
+    background: bg ? { ...bg, width, asset_id: bg.mode === "still" ? asset.id : null } : undefined,
+  }
+}
+
+export function incomplete(look: Look) {
+  const bg = look.background
+  return !!(
+    (bg && ["image", "video"].includes(bg.mode) && !bg.asset_id) ||
+    (look.template_id && byId[look.template_id]?.composition === "facecam" && !look.facecam_id)
+  )
 }

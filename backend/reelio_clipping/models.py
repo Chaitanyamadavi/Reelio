@@ -8,7 +8,7 @@ from reelio_core.models import Name, TimedText
 from reelio_core.scene_models import Brand
 from reelio_core.schema import Duration, SchemaV1, Timestamp
 from reelio_core.typography import Preset as CaptionPreset
-from reelio_core.visual_models import ColorPreset, VisualPreset
+from reelio_core.visual_models import ColorPreset, VideoBackground, VisualPreset
 from reelio_render.control import Mode
 from reelio_transcribe.models import TranscriptionOptions
 
@@ -293,6 +293,12 @@ class Output(SchemaV1):
 
 
 class Produce(SchemaV1):
+    crop: bool = Field(default=False, exclude_if=lambda v: not v)
+    template_id: Name | None = Field(default=None, exclude_if=lambda v: v is None)
+    background: VideoBackground | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
     showcase: Showcase | None = None
     facecam_id: UUID | None = None
     split_screen: bool = False
@@ -329,6 +335,9 @@ Review = Literal["pending", "approved", "rejected"]
 
 
 class Short(SchemaV1):
+    template_id: Name | None = None
+    background: VideoBackground | None = None
+    analysis_id: UUID | None = None
     asset_id: UUID | None = None
     captioned: bool = False
     removed_us: Timestamp = 0

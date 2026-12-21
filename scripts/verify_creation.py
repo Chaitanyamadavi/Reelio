@@ -83,7 +83,7 @@ def verify(page, root):
     assert len(set(ranges)) == 10 and any("00:05:00" in value for value in ranges)
 
     def timeline():
-        url = page.get_by_role("link", name="Open timeline").get_attribute("href")
+        url = page.get_by_role("link", name="Open in Editor").get_attribute("href")
         return page.request.get(
             page.url.split("#")[0]
             + "api/projects/"

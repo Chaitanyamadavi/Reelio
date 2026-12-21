@@ -76,9 +76,11 @@ def compose_background(plan, segment, work, media_path, first_input):
         base = "[back]"
     else:
         graph = ["null[front]"]
-        if bg.mode in ("image", "video"):
+        if bg.mode in ("image", "video", "still"):
             options = ["-protocol_whitelist", "file", "-format_whitelist"]
-            if bg.mode == "video":
+            if bg.mode == "still":
+                options += ["mov,matroska,ogg", "-ss", f"{bg.still_us / 1e6:.6f}"]
+            elif bg.mode == "video":
                 offset = float(segment.start_frame / plan.rate) % (
                     plan.background_duration / 1e6
                 )

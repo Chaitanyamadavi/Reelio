@@ -52,6 +52,7 @@ pnpm-debug.log*
 /renderer/output/
 *.mp4
 !frontend/src/assets/backgrounds/*.mp4
+!frontend/src/assets/templates/*.mp4
 *.mov
 *.mkv
 *.webm
