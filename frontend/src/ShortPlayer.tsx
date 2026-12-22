@@ -12,7 +12,7 @@ const labels = { vertical: "Vertical · 9:16", horizontal: "Horizontal · 16:9" 
 let slot = Promise.resolve()
 type Preview = { src?: string; stage?: string; error?: string }
 
-function usePreview(project: string, short: Short, format: Variant) {
+function usePreview(project: string, short: Short, format: Variant, regenerate=false, before=false) {
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<Preview>({})
   const active = useRef<AbortController | null>(null)
@@ -26,7 +26,7 @@ function usePreview(project: string, short: Short, format: Variant) {
       while (!signal.aborted) {
         try {
           const src = await previewShort(project, { project_id, revision }, format, signal,
-            (stage, percent) => { if (!signal.aborted) setState({stage: stage + (percent == null ? "" : ` · ${percent}%`)}) })
+            (stage, percent) => { if (!signal.aborted) setState({stage: stage + (percent == null ? "" : ` · ${percent}%`)}) },regenerate,before)
           if (!signal.aborted) setState({src})
           return
         } catch (error) {
@@ -42,7 +42,7 @@ function usePreview(project: string, short: Short, format: Variant) {
       }
     })
     return () => controller.abort()
-  }, [attempt, project, project_id, revision, layout, format])
+  }, [attempt, project, project_id, revision, layout, format,regenerate,before])
   return {
     ...state,
     cancel() { active.current?.abort(); setState({error:"Preview cancelled"}) },
@@ -52,19 +52,23 @@ function usePreview(project: string, short: Short, format: Variant) {
 }
 
 type Props = {
+  regenerate?:boolean
   project: string; short: Short; duration: number; aspect: number; disabled: boolean
   thumbnail: (time:number) => void
   save: (format: Variant, layout: Layout) => void
 }
 
-function Pane({expanded, toggle, project, short, format, aspect, disabled, save, active, video, onTime, onReady, pause, time, guides, setGuides}: Props & {
+function Pane({compare,originalAudio,regenerate,expanded, toggle, project, short, format, aspect, disabled, save, active, video, onTime, onReady, pause, time, guides, setGuides}: Props & {
+  compare:boolean; originalAudio:boolean
   expanded: boolean; toggle: (button: HTMLButtonElement) => void
   guides: boolean; setGuides: (on: boolean) => void
   format: Variant; active: boolean; video: React.RefObject<HTMLVideoElement | null>
   onTime: () => void; onReady: () => void; pause: () => void; time: number
 }) {
-  const preview = usePreview(project, short, format)
   const vertical = format === "vertical"
+  const before = compare && !vertical
+  const label = compare ? (before ? "Before · source cut" : "After · edited") : labels[format]
+  const preview = usePreview(project, short, format,regenerate && !before,before)
   const layout: Layout = short.layouts?.[format] ?? {framing: vertical ? "timeline" : "fit", x:.5, y:.5}
   useEffect(() => {
     const player = video.current
@@ -75,15 +79,15 @@ function Pane({expanded, toggle, project, short, format, aspect, disabled, save,
     pause()
     save(format, next)
   }
-  return <section className="short-pane" aria-label={labels[format]} data-active={active}>
-    <strong>{labels[format]}</strong>
-    <div className="short-screen" data-vertical={vertical}>
-      {preview.src ? <video ref={video} src={preview.src} aria-label={format + " preview"} playsInline muted={!vertical}
+  return <section className="short-pane" aria-label={label} data-active={active}>
+    <strong>{label}</strong>
+    <div className="short-screen" data-vertical={vertical||before}>
+      {preview.src ? <video ref={video} src={preview.src} aria-label={(before?"before":format) + " preview"} playsInline muted={compare && originalAudio ? vertical : !vertical}
         onLoadedMetadata={e => { e.currentTarget.currentTime = time; onReady() }}
         onTimeUpdate={vertical ? onTime : undefined} onEnded={vertical ? pause : undefined}
         onError={() => { pause(); preview.failed() }}
         onPointerDown={e => {
-          if (disabled) return
+          if (disabled || before) return
           e.currentTarget.setPointerCapture(e.pointerId)
           drag.current = {x:e.clientX, y:e.clientY}
         }}
@@ -115,7 +119,7 @@ function Pane({expanded, toggle, project, short, format, aspect, disabled, save,
         aria-label={expanded ? "Exit fullscreen" : `Fullscreen ${format}`}
         onClick={e => toggle(e.currentTarget)}>{expanded ? <Minimize/> : <Maximize/>}</Button>
     </div>
-    <div className="shorts-actions">
+    {!before && <><div className="shorts-actions">
       {(["fill", "fit", "split", "timeline"] as const).map(framing => <Button key={framing} size="sm" variant="outline"
         disabled={disabled} aria-pressed={framing === layout.framing}
         onClick={() => change({...layout, framing, x:.5, y:.5})}>{({fill:"Fill",fit:"Fit",split:"Split screen",timeline:"Use camera"})[framing]}</Button>)}
@@ -124,7 +128,7 @@ function Pane({expanded, toggle, project, short, format, aspect, disabled, save,
     <label>Captions <select aria-label={format + " caption placement"} disabled={disabled} value={layout.caption_y ?? ""}
       onChange={e => change({...layout, caption_y: Number(e.target.value) || null})}>
       <option value="">Timeline</option><option value="25">Top</option><option value="55">Middle</option><option value="85">Bottom</option>
-    </select></label>
+    </select></label></>}
     {vertical && <label><input type="checkbox" checked={guides} onChange={e => setGuides(e.target.checked)}/> Safe-area guides</label>}
   </section>
 }
@@ -134,6 +138,8 @@ export default function ShortPlayer(props: Props) {
   const horizontal = useRef<HTMLVideoElement>(null)
   const shell = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLButtonElement | null>(null)
+  const [compare, setCompare] = useState(!!props.short.recipe)
+  const [originalAudio, setOriginalAudio] = useState(false)
   const [expanded, expand] = useState<Variant>()
   function close() {
     expand(undefined)
@@ -182,14 +188,13 @@ export default function ShortPlayer(props: Props) {
     if (!a) return
     setTime(a.currentTime)
     if (!b || !b.readyState) return
-    // The audible player owns the clock and the end of the clip. Ease out
-    // small decoder differences without repeatedly seeking the muted video.
+    // The vertical edit owns the transport. Avoid retiming audible source audio.
     const drift = a.currentTime - b.currentTime
     if (a.paused || a.ended || Math.abs(drift) > .1) {
       b.playbackRate = 1
       if (!b.seeking && Math.abs(drift) > .001) b.currentTime = a.currentTime
     } else if (!a.seeking && !b.seeking) {
-      b.playbackRate = Math.abs(drift) < .01 ? 1 : 1 + Math.max(-.06, Math.min(.06, drift))
+      b.playbackRate = !b.muted || Math.abs(drift) < .01 ? 1 : 1 + Math.max(-.06, Math.min(.06, drift))
     }
   }
   async function play() {
@@ -201,12 +206,20 @@ export default function ShortPlayer(props: Props) {
     setError("")
     if (a.ended) seek(0)
     else if (Math.abs(a.currentTime - b.currentTime) > .01) b.currentTime = a.currentTime
-    b.muted = true
+    a.muted = compare && originalAudio
+    b.muted = !a.muted
+    b.playbackRate = 1
     setPlaying(true)
     try { await Promise.all([a.play(), b.play()]) }
     catch { pause(); setError("Playback interrupted. Press play to retry.") }
   }
   return <>
+    <div className="shorts-actions">
+      <Button size="sm" variant="outline" aria-pressed={compare} onClick={()=>{pause();setCompare(!compare);setOriginalAudio(false);setTab("vertical")}}>
+        {compare?"Show horizontal preview":"Compare before and after"}
+      </Button>
+      {compare && <label><input type="checkbox" checked={originalAudio} onChange={e=>setOriginalAudio(e.target.checked)}/> Listen to source audio</label>}
+    </div>
     <div ref={shell} className="short-player" data-expanded={!!expanded}
       role={expanded ? "dialog" : undefined} aria-modal={expanded ? true : undefined}
       aria-label={expanded ? labels[expanded] : undefined}
@@ -222,9 +235,9 @@ export default function ShortPlayer(props: Props) {
       }}>
     <div className="short-tabs" role="tablist">{variants.map(format =>
       <Button key={format} role="tab" aria-selected={tab === format} variant={tab === format ? "default" : "outline"}
-        onClick={() => { sync(); setTab(format) }}>{labels[format]}</Button>)}</div>
-    <div className="short-pair">{variants.map(format =>
-      <Pane key={format + JSON.stringify(props.short.layouts?.[format])} {...props} expanded={expanded === format} toggle={button => toggle(format, button)} format={format} active={tab === format} guides={guides} setGuides={setGuides}
+        onClick={() => { sync(); setTab(format) }}>{compare ? format==="vertical"?"After":"Before":labels[format]}</Button>)}</div>
+    <div className="short-pair" data-compare={compare}>{variants.map(format =>
+      <Pane compare={compare} originalAudio={originalAudio} key={format + (format==="horizontal" && compare ? "-before":"") + JSON.stringify(props.short.layouts?.[format])} {...props} expanded={expanded === format} toggle={button => toggle(format, button)} format={format} active={tab === format} guides={guides} setGuides={setGuides}
         video={format === "vertical" ? vertical : horizontal} pause={pause} time={time} onTime={sync}
         onReady={() => { setDuration(vertical.current?.duration || props.duration); setError("") }}/>)}</div>
     <div className="short-transport">

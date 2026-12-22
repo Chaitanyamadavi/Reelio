@@ -99,7 +99,7 @@ type Props = {
 export default function BackgroundPreview({video, background, project, time, playing, width}: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const custom = useRef<HTMLVideoElement | HTMLImageElement | null>(null)
-  const url = background.asset_id ? assetUrl(project,background.asset_id) : undefined
+  const url = background.mode==="still" ? `/api/projects/${project}/assets/${background.asset_id}/thumbnail?at_us=${background.still_us??0}` : background.asset_id ? assetUrl(project,background.asset_id) : undefined
   useEffect(() => {
     const media = custom.current
     if (!(media instanceof HTMLVideoElement)) return
@@ -149,7 +149,7 @@ export default function BackgroundPreview({video, background, project, time, pla
     }
   }, [background, video, width, url])
   return <>
-    {url && (background.mode === "image"
+    {url && (background.mode === "image" || background.mode === "still"
       ? <img hidden alt="" ref={node => {custom.current=node}} src={url}/>
       : <video hidden ref={node => {custom.current=node}} src={url} muted playsInline loop preload="auto"/>)}
     <canvas ref={canvas} width={width} height={width*16/9} aria-label="Background composition" className="absolute inset-0 size-full"/>

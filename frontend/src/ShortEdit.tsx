@@ -21,7 +21,7 @@ export default function ShortEdit({draft, save, disabled}: {
   if (error) return <p role="alert">{error}</p>
   if (!timeline) return <p role="status">Loading timeline…</p>
   const clips = timeline.tracks[0]?.clips
-  if (clips?.length !== 1 || timeline.scenes?.length) return <p>Open timeline to edit a multi-scene cut.</p>
+  if (clips?.length !== 1 || timeline.scenes?.length) return <p>Choose Open in Editor to edit a multi-scene cut.</p>
   const {source_start_us:start,source_end_us:end} = clips[0]
   const remaining = (trim.end ?? end) - (trim.start ?? start)
   const minimum = short.minimum_us ?? 0

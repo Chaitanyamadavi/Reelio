@@ -7,7 +7,10 @@ from pydantic import Field, StringConstraints
 
 from reelio_api.clipping import (
     AnalysisPage,
+    ApplyShortCaptions,
     BatchControl,
+    HighlightPicks,
+    HighlightRank,
     InputReceipt,
     ShortPage,
     StyleEntry,
@@ -29,9 +32,19 @@ from reelio_clipping.models import (
     RankRequest,
     SegmentPage,
     Selection,
+    Short,
     Style,
     Variant,
 )
+from reelio_clipping.templates import (
+    ApplyLook,
+    ApplyTemplates,
+    FullVideo,
+    Look,
+    Template,
+)
+from reelio_core.cut import TimelineState
+from reelio_core.recipe import EditRecipe
 from reelio_core.schema import MAX_TIMESTAMP_US, Timestamp
 from reelio_render.control import Mode
 from reelio_render.jobs import ExportStatus
@@ -58,6 +71,107 @@ def register_clipping_tools(
             }
         return await api(ctx).request(
             model, method, f"/{project}/clipping{route}", **values
+        )
+
+    @server.tool()
+    async def list_production_templates(
+        ctx: Context, project_id: UUID
+    ) -> list[Template]:
+        """List registered looks for whole videos, shorts and editor projects. Facecam needs a second synchronized video. Other media references are imported asset IDs."""
+        return await call(ctx, list[Template], "GET", project_id, "/templates")
+
+    @server.tool()
+    async def automate_video(
+        ctx: Context, project_id: UUID, request: FullVideo
+    ) -> Production:
+        """Apply plan.template_id to one whole imported video without scouting. Use the source revision. Returns an editable short for preview and batch export."""
+        return await call(ctx, Production, "POST", project_id, "/whole", request)
+
+    @server.tool()
+    async def validate_edit_recipe(ctx: Context, recipe: EditRecipe) -> EditRecipe:
+        """Validate a v1 edit recipe and show all intensity defaults without editing media."""
+        return recipe.resolve()
+
+    @server.tool()
+    async def apply_edit_recipe(
+        ctx: Context,
+        project_id: UUID,
+        revision: Timestamp,
+        recipe: EditRecipe,
+        template_id: str | None = None,
+    ) -> TimelineState:
+        """Apply one undoable recipe to an existing video project. Music must be imported. For batches pass look.recipe to apply_short_templates."""
+        return await call(
+            ctx,
+            TimelineState,
+            "PUT",
+            project_id,
+            "/template",
+            ApplyLook(
+                revision=revision, look=Look(recipe=recipe, template_id=template_id)
+            ),
+        )
+
+    @server.tool()
+    async def apply_project_template(
+        ctx: Context, project_id: UUID, request: ApplyLook
+    ) -> TimelineState:
+        """Apply a registered look to an existing editable video timeline, retaining source cuts."""
+        return await call(ctx, TimelineState, "PUT", project_id, "/template", request)
+
+    @server.tool()
+    async def apply_short_templates(
+        ctx: Context, project_id: UUID, request: ApplyTemplates
+    ) -> ShortPage:
+        """Apply one look to selected generated projects at their current revisions. Omit template_id to only adjust background or width. Keeps source ranges and caption text."""
+        return await call(ctx, ShortPage, "PUT", project_id, "/templates", request)
+
+    @server.tool()
+    async def scout_short_highlights(
+        ctx: Context, project_id: UUID, asset_id: UUID, faces: bool = False
+    ) -> AnalysisStatus:
+        """Reuse local video/audio evidence without full-source transcription. Poll get_analysis_status, then rank_short_highlights."""
+        return await call(
+            ctx,
+            AnalysisStatus,
+            "POST",
+            project_id,
+            "/highlights/analysis",
+            {"asset_id": str(asset_id), "faces": faces, "full_transcription": False},
+        )
+
+    @server.tool()
+    async def rank_short_highlights(
+        ctx: Context, project_id: UUID, analysis_id: UUID, request: HighlightRank
+    ) -> HighlightPicks:
+        """Rank distinct moments from a completed scout. Pass returned revision, candidate_ids and template_id to generate_shorts_batch."""
+        return await call(
+            ctx,
+            HighlightPicks,
+            "POST",
+            project_id,
+            f"/analyses/{analysis_id}/highlights",
+            request,
+        )
+
+    @server.tool()
+    async def generate_short_captions(
+        ctx: Context,
+        project_id: UUID,
+        short_id: UUID,
+        revision: Timestamp,
+        transcript: ApplyShortCaptions | None = None,
+    ) -> Short:
+        """Style saved dialogue for just this cut. If missing, use analyze_media clip_speech on the child with user approval, then supply its run_id and revision."""
+        if transcript and transcript.revision != revision:
+            raise ValueError("Use the same revision for this short and transcript.")
+        return await call(
+            ctx,
+            Short,
+            "PUT",
+            project_id,
+            f"/shorts/{short_id}/" + ("captions" if transcript else "saved-captions"),
+            transcript or {"revision": revision},
         )
 
     @server.tool()
@@ -386,6 +500,7 @@ def register_clipping_tools(
         revision: Timestamp,
         mode: Mode = "eco",
         format: Variant = "vertical",
+        before: bool = False,
     ) -> ExportStatus:
         """Start a lower-resolution review of an editable short. Poll its regular export job."""
         return await call(
@@ -394,7 +509,7 @@ def register_clipping_tools(
             "POST",
             project_id,
             f"/shorts/{short_id}/preview",
-            {"revision": revision, "mode": mode, "format": format},
+            {"revision": revision, "mode": mode, "format": format, "before": before},
         )
 
     @server.tool()

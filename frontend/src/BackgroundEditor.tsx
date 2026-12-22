@@ -5,24 +5,26 @@ import { backgroundPresets } from "@/lib/visual"
 import type { MediaAsset } from "@/lib/projects"
 
 type Props = {
+  compact?: boolean
   value?: Background
   assets: MediaAsset[]
   disabled: boolean
   change: (value: Background | null) => void
 }
-type Slider = Exclude<keyof Background,"mode" | "width" | "asset_id" | "color" | "color_end" | "border_color">
+type Slider = Exclude<keyof Background,"still_us" | "mode" | "width" | "asset_id" | "color" | "color_end" | "border_color">
 
-export default function BackgroundEditor({value,assets,disabled,change}: Props) {
+export default function BackgroundEditor({compact,value,assets,disabled,change}: Props) {
   const [catalog, setCatalog] = useState<Record<Preset,Background>>()
   const [error, fail] = useState("")
   const [wanted, want] = useState<"image" | "video">()
   useEffect(() => {
+    if (compact) return
     const controller = new AbortController()
     backgroundPresets(controller.signal).then(setCatalog).catch(e => {
       if (!controller.signal.aborted) fail(e.message)
     })
     return () => controller.abort()
-  }, [])
+  }, [compact])
 
   function patch(changes: Partial<Background>) {
     if (value) change({...value,...changes})
@@ -38,6 +40,11 @@ export default function BackgroundEditor({value,assets,disabled,change}: Props) 
 
   function switchMode(mode: Background["mode"]) {
     want(undefined)
+    if (mode==="still") {
+      const source=assets.find(a=>a.kind==="video")
+      if (source) patch({mode,asset_id:source.id,still_us:0,blur:0})
+      return
+    }
     const media = mode === "image" || mode === "video"
     const asset = media && (assets.findLast(item => item.kind === mode))
     if (media && !asset) return want(mode)
@@ -46,6 +53,7 @@ export default function BackgroundEditor({value,assets,disabled,change}: Props) 
   const mode = wanted ?? value?.mode
   const colors = mode === "solid" || mode === "gradient"
   return <fieldset className="portrait-panel" disabled={disabled}>
+    {!compact && <>
     <h2>Background</h2>
     <p>Set a 9:16 canvas for the entire timeline. The original camera framing returns when you remove it.</p>
     {error && <p role="alert">{error}</p>}
@@ -53,7 +61,9 @@ export default function BackgroundEditor({value,assets,disabled,change}: Props) 
       {Object.entries(presets).map(([id,label]) => <Button key={id} size="sm" variant="outline" disabled={!catalog}
         onClick={() => {want(undefined); change({...catalog![id as Preset],width:value?.width ?? 1080})}}>{label}</Button>)}
     </div>
+    </>}
     {value && <>
+      {!compact && <>
       <label>Export resolution<select value={value.width} onChange={e => patch({width:+e.target.value as 720 | 1080})}>
         <option value="720">720 × 1280</option><option value="1080">1080 × 1920</option>
       </select></label>
@@ -67,6 +77,8 @@ export default function BackgroundEditor({value,assets,disabled,change}: Props) 
         </select>
         <small>Use Import media in the library to add a {mode}. {mode === "video" && "Plays muted and loops on the timeline clock."}</small>
       </label>}
+      </>}
+      {mode==="still" && <label>Standstill frame (seconds)<input type="number" min={0} max={Math.max(0,((assets.find(a=>a.id===value.asset_id)?.duration_us ?? 1)-1)/1e6)} step={.1} value={(value.still_us??0)/1e6} onChange={e=>patch({still_us:Math.round(+e.target.value*1e6)})}/></label>}
       {!wanted && <>
         {colors ? <div className="flex gap-4">
           <label>Color<input type="color" value={value.color} onChange={e=>patch({color:e.target.value})}/></label>
@@ -88,7 +100,7 @@ export default function BackgroundEditor({value,assets,disabled,change}: Props) 
       {slider("border","Border width",0,35,1000)}
       {value.border>0 && <label>Border color<input type="color" value={value.border_color} onChange={e=>patch({border_color:e.target.value})}/></label>}
       {slider("shadow","Shadow")}
-      <Button size="sm" variant="outline" onClick={() => {want(undefined);change(null)}}>Remove background</Button>
+      {!compact && <Button size="sm" variant="outline" onClick={() => {want(undefined);change(null)}}>Remove background</Button>}
     </>}
   </fieldset>
 }

@@ -76,9 +76,11 @@ def compose_background(plan, segment, work, media_path, first_input):
         base = "[back]"
     else:
         graph = ["null[front]"]
-        if bg.mode in ("image", "video"):
+        if bg.mode in ("image", "video", "still"):
             options = ["-protocol_whitelist", "file", "-format_whitelist"]
-            if bg.mode == "video":
+            if bg.mode == "still":
+                options += ["mov,matroska,ogg", "-ss", f"{bg.still_us / 1e6:.6f}"]
+            elif bg.mode == "video":
                 offset = float(segment.start_frame / plan.rate) % (
                     plan.background_duration / 1e6
                 )
@@ -129,6 +131,15 @@ def compose_background(plan, segment, work, media_path, first_input):
     base += f",lutyuv=y='(val-16)*{gain}+16':u='(val-128)*{gain * bg.saturation}+128':v='(val-128)*{gain * bg.saturation}+128'[canvas]"
     graph.append(base)
     foreground = f"[front]scale={w}:{h},setsar=1,format=yuv444p"
+    if segment.camera and segment.camera.keyframes:
+        from .camera import camera_filters
+
+        camera = segment.camera.model_copy(update={"framing": "fit"})
+        foreground += (
+            ","
+            + camera_filters(camera, w, h, plan.rate, segment.source_start_us, w / h)
+            + ",format=yuv444p"
+        )
     if bg.contrast != 1:
         foreground += f",eq=contrast={bg.contrast}"
     if bg.radius or bg.shadow or bg.border:

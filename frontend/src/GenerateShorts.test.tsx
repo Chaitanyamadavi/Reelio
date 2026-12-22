@@ -77,7 +77,7 @@ it("accepts one drop, ranks before production, and waits for each playable previ
   expect(screen.getByText("2 of 10 drafts ready. Found 2 of 10 distinct moments. Repeated moments were skipped.")).toBeTruthy()
   expect(second.getAttribute("src")).toBe("/api/projects/draft1/exports/first/video")
   expect(screen.getAllByText(/Captions unavailable/)).toHaveLength(1)
-  expect(screen.getAllByRole("link", { name:"Open timeline" })[0].getAttribute("href")).toBe("#editor/draft1/manual")
+  expect(screen.getAllByRole("link", { name:"Open in Editor" })[0].getAttribute("href")).toBe("#editor/draft1/manual")
   expect(screen.getByText("Source 00:01:00 – 00:01:10")).toBeTruthy()
   expect(routes.slice(-4)).toEqual([
     "/api/projects/source/clipping/shorts/draft1/preview",
@@ -179,7 +179,7 @@ it("renders only the selected pair and prioritizes a new selection over queued w
   finish()
   await screen.findByLabelText("horizontal preview")
   expect(previews).toEqual(["draft1", "draft10", "draft10"])
-  expect(screen.getByRole("link", {name:"Open timeline"}).getAttribute("href")).toBe("#editor/draft10/manual")
+  expect(screen.getByRole("link", {name:"Open in Editor"}).getAttribute("href")).toBe("#editor/draft10/manual")
   for (const name of ["Original quality", "Export Vertical", "Export Horizontal"]) {
     expect(screen.getByRole("button", {name})).toBeTruthy()
   }
@@ -354,6 +354,7 @@ it("passes the requested duration and pacing, scores the picks and queues one ba
     }
     if (url.endsWith("/shorts")) {
       expect(body.style).toMatchObject({cut:"brisk",camera:"auto"})
+      expect(body.recipe).toMatchObject({schema_version:1,intensity:"aggressive",stabilize:true})
       return Response.json({items:items.map(i=>({candidate_id:i.id, short:{project_id:"draft"+i.id,revision:1,review:"approved"}}))})
     }
     if (url.endsWith("/preview")) return Response.json({id:"preview",status:"succeeded"})
@@ -366,7 +367,9 @@ it("passes the requested duration and pacing, scores the picks and queues one ba
   await prepare()
   fireEvent.change(screen.getByLabelText("Minimum (s)"),{target:{value:"20"}})
   fireEvent.change(screen.getByLabelText("Maximum (s)"),{target:{value:"25"}})
-  fireEvent.change(screen.getByLabelText("Editing intensity"),{target:{value:"brisk"}})
+  fireEvent.change(screen.getByLabelText("Cut pacing"),{target:{value:"brisk"}})
+  fireEvent.change(screen.getByLabelText("Editing intensity"),{target:{value:"aggressive"}})
+  fireEvent.click(screen.getByLabelText("Stabilize footage"))
   generate()
   await screen.findByText("Candidate quality 83/100")
   fireEvent.click(screen.getByRole("button",{name:"Select approved"}))

@@ -103,6 +103,7 @@ class ExportJobs:
         revision: int,
         *,
         preview: bool = False,
+        regenerate: bool = False,
         audio_preview: bool = False,
         visual_baseline: bool = False,
         mode: Mode = "eco",
@@ -129,6 +130,11 @@ class ExportJobs:
         size = output_resolution(
             snapshot.settings.resolution, snapshot.timeline.output_aspect_ratio
         )
+        if snapshot.timeline.production and not (
+            layout or original_frame or scene_id or audio_preview
+        ):
+            width = snapshot.timeline.production.width
+            size = Resolution(width=width, height=width * 16 // 9)
         if snapshot.timeline.background and not (
             layout or original_frame or scene_id or audio_preview
         ):
@@ -228,7 +234,7 @@ class ExportJobs:
         if input_key and layout:
             input_key += f":{layout[0]}:{layout[1].model_dump_json()}"
         with self._lock:
-            if input_key is not None and settings_override is None:
+            if input_key is not None and settings_override is None and not regenerate:
                 for cached in reversed(self._jobs.values()):
                     if (
                         cached.project_id == project_id
@@ -412,7 +418,9 @@ class ExportJobs:
             output = directory / f"{job.id}.mp4"
             control.progress = progress
             control.check()
-            control.hardware = job.mode == "performance" and self._hardware_available()
+            control.hardware = (
+                job.mode == "performance" or (plan.automated and not job.preview)
+            ) and self._hardware_available()
             optional = (
                 {"visual_dir": store.visual_directory(job.project_id)}
                 if plan.visual

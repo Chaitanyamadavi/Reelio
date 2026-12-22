@@ -1,80 +1,79 @@
 import { useEffect, useRef, useState } from "react"
 import { ArrowUpRight } from "lucide-react"
-import { presets, type Preset } from "@/lib/background"
-import { uploadLongRecording } from "@/lib/clipping"
-import { createProject, importAsset, loadTimeline } from "@/lib/projects"
-import { editVisual } from "@/lib/visual"
+import { categories, groups, type Starter, type Template } from "@/lib/shortTemplates"
 
-const examples = import.meta.glob<string>("./assets/backgrounds/*.mp4", {
-  eager: true, query: "?url", import: "default",
-})
+const media = import.meta.glob<string>(
+  ["./assets/*.mp4", "./assets/backgrounds/*.mp4", "./assets/templates/*.mp4"],
+  {
+    eager: true,
+    query: "?url",
+    import: "default",
+  },
+)
+const examples = Object.fromEntries(
+  Object.entries(media).map(([file, url]) => [file.split("/").pop()!.slice(0, -4), url]),
+)
 
-export default function ReadyTemplates() {
-  const input = useRef<HTMLInputElement>(null)
-  const chosen = useRef<Preset>("classic-blur")
-  const request = useRef<AbortController | null>(null)
-  const [status, setStatus] = useState("")
-  const [error, setError] = useState("")
-  const grid = useRef<HTMLDivElement>(null)
+export function TemplateVideo({ id }: { id: string }) {
+  const video = useRef<HTMLVideoElement>(null)
   useEffect(() => {
-    if (!grid.current || typeof IntersectionObserver === "undefined") return
-    const observer = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        const clip = entry.target as HTMLVideoElement
-        if (entry.isIntersecting) void clip.play().catch(() => {})
-        else clip.pause()
-      }
+    const clip = video.current
+    if (!clip || typeof IntersectionObserver === "undefined") return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) void clip.play().catch(() => {})
+      else clip.pause()
     })
-    grid.current.querySelectorAll("video").forEach(clip => observer.observe(clip))
+    observer.observe(clip)
     return () => observer.disconnect()
-  }, [])
-  useEffect(() => () => request.current?.abort(), [])
+  }, [id])
+  return <video ref={video} src={examples[id]} muted loop playsInline preload="metadata" aria-hidden="true" />
+}
 
-  async function start(file: File) {
-    const preset = chosen.current
-    const controller = new AbortController()
-    const {signal} = controller
-    request.current = controller
-    setStatus("Importing video…")
-    setError("")
-    try {
-      const project = await createProject(`${presets[preset]} · ${file.name}`.slice(0,100))
-      const asset = file.size >= 64 * 1024 * 1024
-        ? await uploadLongRecording(project.id, file, signal, true, p => setStatus(`Importing video · ${Math.round(p*100)}%`))
-        : await importAsset(project.id, file, signal, true)
-      if (asset.kind !== "video" || !asset.duration_us) throw new Error("Choose a video with a known duration.")
-      setStatus(`Applying ${presets[preset]}…`)
-      const state = await loadTimeline(project.id, signal)
-      await editVisual(project.id, state.revision, {operation:"video_background", preset}, signal)
-      if (!signal.aborted) window.location.hash = `editor/${project.id}/manual`
-    } catch (e) {
-      if (!signal.aborted) setError(e instanceof Error ? e.message : "Could not import this video.")
-    } finally {
-      setStatus("")
-    }
-  }
-
-  return <section id="templates" className="marketing-section">
-    <div className="section-heading">
-      <h2>Ready-to-Go Templates</h2>
-      <p>Pick a look and choose a video. Your editable 9:16 project opens with the effect applied.</p>
-    </div>
-    <input hidden type="file" ref={input} accept="video/*,.mkv,.m4v" onChange={event => {
-      const file = event.target.files?.[0]
-      event.target.value = ""
-      if (file) void start(file)
-    }}/>
-    <div ref={grid} className="ready-templates">
-      {Object.entries(presets).map(([id, name]) =>
-        <button key={id} disabled={!!status} aria-label={`Use ${name} template`} onClick={() => {
-          chosen.current = id as Preset
-          input.current?.click()
-        }}>
-          <video src={examples[`./assets/backgrounds/${id}.mp4`]} muted loop playsInline preload="metadata" aria-hidden="true"/>
-          <span>{name} <ArrowUpRight size={17}/></span>
-        </button>)}
-    </div>
-    {status && <p role="status">{status}</p>}
-    {error && <p role="alert">{error}</p>}
-  </section>
+export default function ReadyTemplates({ start }: { start: (item: Starter) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const chosen = useRef<Template>(categories.Backgrounds[0])
+  const [group, setGroup] = useState("Backgrounds")
+  return (
+    <section id="templates" className="marketing-section">
+      <div className="section-heading">
+        <h2>Ready-to-Go Templates</h2>
+        <p>Choose a video, then process the whole recording or find highlights. Preview and download here.</p>
+      </div>
+      <input
+        hidden
+        type="file"
+        ref={input}
+        accept="video/*,.mkv,.m4v"
+        onChange={(event) => {
+          const file = event.target.files?.[0]
+          event.target.value = ""
+          if (file) start({ template: chosen.current, file })
+        }}
+      />
+      <div className="shorts-actions mb-5">
+        {groups.map((g) => (
+          <button key={g} className="template-group" aria-pressed={g === group} onClick={() => setGroup(g)}>
+            {g}
+          </button>
+        ))}
+      </div>
+      <div className="ready-templates">
+        {categories[group].map((item) => (
+          <button
+            key={item.id}
+            aria-label={`Use ${item.name} template`}
+            onClick={() => {
+              chosen.current = item
+              input.current?.click()
+            }}
+          >
+            <TemplateVideo id={item.id} />
+            <span>
+              {item.name} <ArrowUpRight size={17} />
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
+  )
 }

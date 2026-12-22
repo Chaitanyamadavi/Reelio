@@ -3,11 +3,12 @@ import {
   type Analysis, type Batch, type Candidate, type Candidates, type Short, type Variant,
 } from "@/lib/clipping"
 import {
-  ProjectRequestError, cancelExport, createProject, exportStatus, exportVideoUrl,
+  request, loadProject, loadTimeline, ProjectRequestError, cancelExport, createProject, exportStatus, exportVideoUrl,
   type ExportStatus, type MediaAsset,
 } from "@/lib/projects"
 
-import type { treatment } from "./shortTemplates"
+import { byId, type treatment } from "./shortTemplates"
+import type { SpeechRun } from "@/ShortCaptions"
 
 export type RankingMode = "dialogue" | "auto" | "voice_reactions" | "visual_first"
 export type Source = { project?: string; file?: File; asset?: MediaAsset }
@@ -71,11 +72,11 @@ export async function follow<T extends Analysis | ExportStatus | Batch["items"][
 }
 
 export async function previewShort(
-  project: string, short: Pick<Short, "project_id" | "revision">, format: Variant, signal: AbortSignal, progress: Progress,
+  project: string, short: Pick<Short, "project_id" | "revision">, format: Variant, signal: AbortSignal, progress: Progress, regenerate=false, before=false,
 ) {
   const id = short.project_id
   signal.throwIfAborted()
-  const job = await clippingSend<ExportStatus>(project, `/shorts/${id}/preview`, { revision: short.revision, mode: "eco", format })
+  const job = await clippingSend<ExportStatus>(project, `/shorts/${id}/preview`, { revision: short.revision, mode:"eco",format:before?"vertical":format,before:before||undefined, regenerate:regenerate||undefined })
   await follow(job, signal, current => progress(current.stage || "Rendering", current.progress),
     () => exportStatus(id, job.id, AbortSignal.timeout(15000)), () => cancelExport(id, job.id))
   return exportVideoUrl(id, job.id)
@@ -138,11 +139,24 @@ export async function generateShorts(
   show: (drafts: Draft[], summary: string, pool: Pool) => void, save: (source: Source) => void, target: number, treatment:Treatment,
 ) {
   const {project,asset} = await prepareSource(source,signal,progress,save)
+  if (treatment.options.whole) {
+    progress("Applying template to the entire video")
+    const { revision } = await loadTimeline(project,signal)
+    const result=await clippingSend<Production>(project,"/whole",{
+      asset_id:asset.id, plan: productionPlan(treatment, revision, []),
+    },"POST",signal)
+    const item=result.items[0]
+    if (!item?.short) throw new Error(item?.error || "Unable to create video.")
+    const candidate:Candidate={id:item.candidate_id,asset_id:asset.id,start_us:0,end_us:asset.duration_us!,
+      excerpt:"",components:{},score:0,explanations:["Entire source video"],origin:"custom",selected:true}
+    show([withShort(candidate,item.short)],"",{path:"/whole",revision,alternatives:[],treatment})
+    return
+  }
   if (asset.duration_us != null && asset.duration_us < 15_000_000) {
     throw new Error(`0 of ${target} drafts. Generate Shorts needs at least 15 seconds of video.`)
   }
   progress("Checking saved analysis")
-  const faces = ["face","auto"].includes(treatment.style.camera)
+  const faces = !!treatment.options.recipe || ["face","auto"].includes(treatment.style.camera)
   const job = await queueLocal(()=>clippingSend<Analysis>(project, "/highlights/analysis", {asset_id:asset.id, faces, full_transcription:treatment.options.captions === "full"}),signal,progress)
   const path = `/analyses/${job.id}`
   const analysis = await follow(job, signal,
@@ -199,12 +213,15 @@ export function withShort(candidate: Candidate, short: Short): Draft {
   return {short, candidate: {...candidate, start_us:short.start_us ?? candidate.start_us, end_us:short.end_us ?? candidate.end_us}}
 }
 
+function productionPlan(treatment:Treatment,revision:number,candidate_ids:string[]) {
+  return {revision,candidate_ids,recipe:treatment.options.recipe,crop:treatment.options.crop,template_id:treatment.template_id,style:treatment.style,
+    background:treatment.background,hook:treatment.hook,showcase:treatment.showcase,
+    facecam_id:treatment.facecam_id,split_screen:treatment.split_screen,output:{width:treatment.options.width ?? 720,fps:30}}
+}
+
 export async function buildDrafts(project:string, pool:Pool, items:Candidate[], signal?:AbortSignal) {
-  const result = await clippingSend<Production>(project, pool.path + "/shorts", {
-    revision: pool.revision, candidate_ids: items.map(item => item.id),
-    style:pool.treatment.style, showcase:pool.treatment.showcase, facecam_id:pool.treatment.facecam_id, split_screen:pool.treatment.split_screen,
-    output: { width: 720, fps: 30 },
-  }, "POST", signal)
+  const result = await clippingSend<Production>(project, pool.path + "/shorts",
+    productionPlan(pool.treatment, pool.revision,items.map(item => item.id)), "POST", signal)
   const drafts: Draft[] = []
   const failures: string[] = []
   for (const candidate of items) {
@@ -213,4 +230,87 @@ export async function buildDrafts(project:string, pool:Pool, items:Candidate[], 
     else failures.push(item?.error || "Unable to build a draft. Check the recording in the editor.")
   }
   return {drafts, failures}
+}
+
+// A click on Generate Captions authorizes local recognition for the selected
+// cuts. Reuse existing timed dialogue first, including imported subtitles.
+export async function captionDraft(parent:string, draft:Draft, signal:AbortSignal, progress:Progress) {
+  const {short,candidate}=draft
+  const {project_id:id,revision}=short
+  const root=`/shorts/${id}`
+  try {
+    return await clippingSend<Short>(parent,root+"/saved-captions",{revision},"PUT",signal)
+  } catch(error) {
+    if(!(error instanceof ProjectRequestError && error.status===404)) throw error
+  }
+  const post=<T,>(path:string,body?:object)=>request<T>(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
+  const ids:string[]=[]
+  for(let start=candidate.start_us;start<candidate.end_us;start+=120_000_000){
+    signal.throwIfAborted()
+    const path=`/${id}/workflows`
+    let job=await post<SpeechRun>(path+"/media",{
+      request_id:crypto.randomUUID(), revision, asset_id:candidate.asset_id,
+      action:{kind:"clip_speech",model:"tiny",start_us:start,end_us:Math.min(candidate.end_us,start+120_000_000)},
+    })
+    const run=path+"/"+job.id
+    while (["approval","running","cancelling"].includes(job.status)) {
+      if(signal.aborted) {
+        await post(run+"/control/cancel")
+        signal.throwIfAborted()
+      }
+      if(job.status==="approval") {
+        job=await post<SpeechRun>(run+"/tasks/analysis/approve")
+      } else {
+        progress(job.tasks.analysis.message||"Transcribing selected audio")
+        await new Promise(resolve=>setTimeout(resolve,500))
+        job=await request<SpeechRun>(run,{signal:AbortSignal.timeout(15000)})
+      }
+    }
+    if(job.status!=="succeeded") throw new Error(job.tasks.analysis.message||"Local transcription stopped.")
+    ids.push(job.id)
+  }
+  signal.throwIfAborted()
+  return clippingSend<Short>(parent,root+"/captions",{revision,run_id:ids[0],additional_runs:ids.slice(1),preset:byId[short.template_id??""]?.style.captions??"podcast"},"PUT",signal)
+}
+
+// The tab stores references and settings only. The local project store owns
+// every timeline, caption and revision, including edits from another tab.
+const lastResults = "reelio:production:v1"
+type Bookmark = {
+  project:string; asset:string; children:string[]; mode:RankingMode; target:number; treatment:Treatment
+}
+
+export function rememberResults(value: Bookmark) {
+  try { sessionStorage.setItem(lastResults, JSON.stringify(value)) }
+  catch { /* Private browsing can disable session storage. */ }
+}
+
+export function recentResults(): Bookmark | undefined {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(lastResults) ?? "null")
+    if (value?.children?.length && value.children.length<=40 && byId[value.treatment.template_id]
+      && [value.project,value.asset,...value.children].every(id=>/^[a-f0-9-]{36}$/i.test(id))) return value
+  } catch { /* An invalid bookmark does not block new imports. */ }
+}
+
+export async function reopenResults(saved:Bookmark, signal:AbortSignal) {
+  const project=await loadProject(saved.project,signal)
+  const asset=project.assets.find(a=>a.id===saved.asset)
+  if(!asset)throw new Error("The original recording is unavailable.")
+  const drafts=await Promise.all(saved.children.map(async id=>{
+    const short=await clippingRequest<Short>(project.id,`/shorts/${id}`,{signal})
+    const fallback:Candidate={id:short.candidate_id,asset_id:asset.id,start_us:0,end_us:asset.duration_us!,
+      excerpt:"",components:{},score:0,explanations:[saved.treatment.options.whole?"Entire source video":"Saved cut"],origin:"custom",selected:true}
+    let candidate=fallback
+    if(short.analysis_id){
+      try{
+        candidate=await clippingRequest<Candidate>(project.id,`/analyses/${short.analysis_id}/candidates/${short.candidate_id}`,{signal})
+      }catch(e){
+        // A later ranking can replace the candidate pool without changing the saved edit.
+        if(!(e instanceof ProjectRequestError && e.status===404)) throw e
+      }
+    }
+    return withShort(candidate,short)
+  }))
+  return {source:{project:project.id,asset},drafts}
 }

@@ -61,8 +61,15 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
   const usingProxy = quality === "proxy" && proxy?.assetId === asset?.id && proxy?.mode === mode && proxy.job.status === "succeeded"
   const source = asset ? (usingProxy ? exportVideoUrl(project.id, proxy.job.id) : assetUrl(project.id, asset.id)) : undefined
   const background = timeline?.background
-  const { width, height } = background ? {width:background.width, height:background.width*16/9} : outputSize(project.settings.resolution, timeline?.output_aspect_ratio)
-  const camera = timeline?.camera?.find((effect) => effect.clip_id === clip?.id)
+  const vertical = background ?? timeline?.production
+  const layout = timeline?.production?.layout
+  const { width, height } = vertical ? {width:vertical.width, height:vertical.width*16/9} : outputSize(project.settings.resolution, timeline?.output_aspect_ratio)
+  const savedCamera = timeline?.camera?.find((effect) => effect.clip_id === clip?.id)
+  const camera = savedCamera && layout?.framing === "fill" ? {
+    ...savedCamera, framing: "manual" as const,
+    transform: {...savedCamera.transform, x:layout.x, y:layout.y},
+    keyframes: savedCamera.keyframes.map(frame=>({...frame, x:layout.x, y:layout.y})),
+  } : savedCamera && layout?.framing === "fit" ? {...savedCamera, framing:"fit" as const} : savedCamera
   const pictureStyle = camera && asset?.resolution ? cameraPicture(camera, asset.resolution, { width, height }, sourceTime) : undefined
 
   useEffect(() => {
@@ -107,7 +114,7 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
     }
   }
 
-  const playbackRate = (background && asset?.frame_rate) || project.settings.frame_rate
+  const playbackRate = (vertical && asset?.frame_rate) || project.settings.frame_rate
   useEffect(() => { at.current = time }, [time])
   useEffect(() => {
     if (!playing) return
@@ -205,8 +212,8 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
           time={pictureTime} fontSize={`${element.properties.font_size * height / width / 7.2}cqw`}
           renderImage={(id) => id && <img src={assetUrl(project.id, id)} alt="" style={{ width: "100%", height: "100%", objectFit: "contain" }} />}
         />)}
-        {captions.map(({ id, style, text }) => <span key={id} className="program-caption" style={{
-          left: style.x + "%", top: style.y + "%", color: style.colour, background: style.background ?? undefined,
+        {captions.map(({ id, style, text, asset_id }) => <span key={id} className="program-caption" style={{
+          left: style.x + "%", top: (asset_id ? layout?.caption_y ?? style.y : style.y) + "%", color: style.colour, background: style.background ?? undefined,
           fontFamily: style.font_family, fontWeight: style.font_weight, opacity: style.opacity / 100,
           fontSize: `clamp(10px, ${style.font_size / width * 100}cqw, 8rem)`,
         }}>{text}</span>)}

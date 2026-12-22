@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { ArrowLeft, ArrowUpFromLine, Check, Shuffle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { importAsset, type MediaAsset } from "@/lib/projects"
 import { clippingSend, transcriptCues, uploadLongRecording } from "@/lib/clipping"
 import { describe, prepareSource, type RankingMode, type Source, type Treatment } from "@/lib/shorts"
-import { categories, treatment, type Branding, type ShortOptions, type Template } from "@/lib/shortTemplates"
+import { TemplateVideo } from "@/ReadyTemplates"
+import { LookOptions } from "@/ProductionControls"
+import { byId, initialLook, incomplete, groups, type Look, type Starter, categories, treatment, type Branding, type ShortOptions, type Template } from "@/lib/shortTemplates"
 import ShortCategories from "@/ShortCategories"
 import { ExistingVideo } from "@/ExistingVideo"
 
@@ -22,59 +24,15 @@ function thumbnail(project: string, asset: MediaAsset, at: number) {
   return `/api/projects/${project}/assets/${asset.id}/thumbnail?at_us=${at}`
 }
 
-function Sample({
-  template,
-  src,
-  face,
-  channel,
-  art,
-  dim,
-  size,
-}: {
-  template: Template
-  src: string
-  face?: string
-  channel: string
-  art?: string
-  dim: number
-  size: number
-}) {
-  return (
-    <span
-      className="template-sample"
-      data-style={template.name === "Anime Kinetic" ? "kinetic" : template.composition || template.camera}
-      data-caption={template.caption}
-      aria-hidden
-    >
-      {template.composition === "showcase" && (
-        <>
-          <img className="sample-bg" alt="" src={art ?? src} style={{ opacity: 1 - dim }} />
-          <b>{channel}</b>
-        </>
-      )}
-      <img
-        alt=""
-        src={src}
-        style={template.composition === "showcase" ? { width: size * 100 + "%" } : undefined}
-      />
-      {template.composition === "split" && <img alt="" src={src} />}
-      {template.composition === "facecam" &&
-        (face ? <img className="sample-face" alt="" src={face} /> : <b className="sample-face">+</b>)}
-      <span>
-        One more <em>moment</em>
-      </span>
-    </span>
-  )
-}
-
 type Ready = { project: string; asset: MediaAsset }
 type Props = {
+  starter?:Starter
   start: (source: Ready, mode: RankingMode, target: number, style: Treatment) => void
   category?: string
   choose: (category: string) => void
 }
 
-export default function ShortSetup({ start, category, choose }: Props) {
+export default function ShortSetup({ start, category, choose,starter }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const active = useRef<AbortController | null>(null)
   useEffect(() => () => active.current?.abort(), [])
@@ -91,7 +49,21 @@ export default function ShortSetup({ start, category, choose }: Props) {
   const [pacing, setPacing] = useState<ShortOptions["pacing"]>("off")
   const [captions, setCaptions] = useState<ShortOptions["captions"]>("saved")
   const [skipRejected, setSkip] = useState(true)
-  const [index, select] = useState(0)
+  const [whole,setWhole]=useState(starter && "whole" in starter ? starter.whole : !!starter)
+  const [group,setGroup]=useState(category)
+  const [look,change]=useState<Look>({})
+  const [template, pick]=useState<Template>(starter?.template??categories[category??""]?.[0]??byId["classic-blur"])
+  function select(t:Template,asset=source?.asset){
+    pick(t)
+    if(asset)change({...initialLook(t,asset,look.width??(starter && "width" in starter ? starter.width??720 : starter?1080:720)),
+      recipe:asset.id===source?.asset?.id ? look.recipe:undefined})
+  }
+  const startImport=useEffectEvent(()=>{if(starter)load(starter)})
+  useEffect(()=>{
+    if(!starter)return
+    const timer=setTimeout(startImport,0)
+    return ()=>clearTimeout(timer)
+  },[starter])
   const [brand, update] = useState<Branding>(loadBrand)
   const [saved, save] = useState(false)
   const [still, setStill] = useState(0)
@@ -137,6 +109,11 @@ export default function ShortSetup({ start, category, choose }: Props) {
         (stage, p) => report(stage + (p != null ? ` · ${p}%` : "")),
         resume,
       )
+      const r=video.asset.resolution
+      const horizontal=r && r.width>r.height
+      select(starter?.template??(horizontal?byId["classic-blur"]:template),video.asset)
+      if (r || starter) setCamera("")
+      if (video.asset.duration_us && video.asset.duration_us<15e6) setWhole(true)
       setSource(video)
       resume(undefined)
       const at = Math.floor((video.asset.duration_us ?? 0) * 0.35)
@@ -160,8 +137,9 @@ export default function ShortSetup({ start, category, choose }: Props) {
   }
 
   if (!category) return <ShortCategories choose={choose} />
-  const options = categories[category]
-  const template = options[index]
+  const collection = categories[group!]
+  const options = template.id==="classic-blur" && !collection.includes(template)
+    ? [template,...collection] : collection
   const showcase = template.composition === "showcase"
   const duration = source?.asset.duration_us ?? 0
   const compatible = (t: Template) =>
@@ -220,10 +198,11 @@ export default function ShortSetup({ start, category, choose }: Props) {
         target,
         treatment(
           template,
-          template.composition ? "" : camera,
+          template.composition || look.background || look.crop ? "" : camera,
           show,
           template.composition === "facecam" ? face?.id : undefined,
-          {window:{min_seconds:minSeconds, max_seconds:maxSeconds}, pacing, captions, skipRejected},
+          {whole,recipe:look.recipe && !template.composition && !look.background && !look.crop
+            ? {...look.recipe,tracking:"template"} : look.recipe,crop:look.crop,width:look.width,background:look.background,hook:look.hook,window:{min_seconds:minSeconds, max_seconds:maxSeconds}, pacing, captions, skipRejected},
         ),
       )
     })
@@ -250,7 +229,7 @@ export default function ShortSetup({ start, category, choose }: Props) {
         <ArrowLeft />
         All categories
       </Button>
-      <h1>{category} Shorts</h1>
+      <h1>{starter?template.name:category+" Shorts"}</h1>
       {!source ? (
         <>
           <div
@@ -310,7 +289,7 @@ export default function ShortSetup({ start, category, choose }: Props) {
                 setFace(undefined)
                 setArt(undefined)
                 setSubs(undefined)
-                select(0)
+                select(options[0])
                 fail("")
                 setTwo(false)
               }}
@@ -318,10 +297,17 @@ export default function ShortSetup({ start, category, choose }: Props) {
               Change video
             </Button>
           </div>
-          {duration < 15e6 ? (
+          <label className="workflow-mode">Clipping mode
+            <select value={whole?"whole":"highlights"} onChange={e=>setWhole(e.target.value==="whole")}>
+              <option value="whole">Entire video · skip highlight detection</option>
+              <option value="highlights">Generate Shorts · find highlights</option>
+            </select>
+          </label>
+          {!whole && duration < 15e6 ? (
             <p role="alert">Generate Shorts needs at least 15 seconds of video. Choose a longer recording.</p>
           ) : (
             <fieldset disabled={!!progress} className="setup-fields">
+              {!whole && <>
               <div className="setup-row">
                 <label>
                   Target Shorts{" "}
@@ -355,7 +341,7 @@ export default function ShortSetup({ start, category, choose }: Props) {
                 <label>Maximum (s) <select value={maxSeconds} onChange={e => setMax(+e.target.value)}>
                   {Array.from({length:61-minSeconds}, (_, i) => <option key={i}>{minSeconds+i}</option>)}
                 </select></label>
-                <label>Editing intensity <select value={pacing} onChange={e => setPacing(e.target.value as ShortOptions["pacing"])}>
+                <label>Cut pacing <select value={pacing} onChange={e => setPacing(e.target.value as ShortOptions["pacing"])}>
                   <option value="off">Natural · keep pauses</option>
                   <option value="balanced">Balanced · shorten long pauses</option>
                   <option value="brisk">Brisk · tighter cuts and zooms</option>
@@ -363,7 +349,8 @@ export default function ShortSetup({ start, category, choose }: Props) {
               </div>
               {minSeconds * 1e6 > duration && <p role="alert">Choose a minimum within the video duration.</p>}
               <label><input type="checkbox" checked={skipRejected} onChange={e => setSkip(e.target.checked)}/> Skip previously rejected moments</label>
-              {category === "eSports" && (
+              </>}
+              {(group === "eSports" || template.composition==="facecam") && (
                 <label>
                   Facecam · same start and full duration{" "}
                   <input
@@ -372,7 +359,7 @@ export default function ShortSetup({ start, category, choose }: Props) {
                     onChange={(e) => {
                       const file = e.target.files?.[0]
                       setFace(undefined)
-                      if (template.composition === "facecam") select(0)
+                      if (template.composition === "facecam") select(options[0])
                       if (file)
                         void run("Importing facecam", async (signal) => {
                           const cam = await uploadLongRecording(source.project, file, signal, false, (p) =>
@@ -386,14 +373,14 @@ export default function ShortSetup({ start, category, choose }: Props) {
                   />
                 </label>
               )}
-              {category === "Podcast" && (
+              {(group === "Podcast" || template.composition==="split") && (
                 <label>
                   <input
                     type="checkbox"
                     checked={two}
                     onChange={(e) => {
                       setTwo(e.target.checked)
-                      if (!e.target.checked && template.composition === "split") select(0)
+                      if (!e.target.checked && template.composition === "split") select(options[0])
                     }}
                   />{" "}
                   My video shows two speakers side by side
@@ -401,40 +388,36 @@ export default function ShortSetup({ start, category, choose }: Props) {
               )}
               <div className="setup-row">
                 <h2>Pick a template</h2>
+                <label>Collection <select value={group} onChange={e=>setGroup(e.target.value)}>
+                  {groups.map(g=><option key={g}>{g}</option>)}
+                </select></label>
                 <Button
                   variant="outline"
-                  onClick={() => select(options.indexOf(choices[Math.floor(Math.random() * choices.length)]))}
+                  disabled={!choices.length} onClick={() => select(choices[Math.floor(Math.random() * choices.length)])}
                 >
                   <Shuffle />
                   Pick for me
                 </Button>
               </div>
               <div className="template-grid">
-                {options.map((t, i) => (
+                {options.map(t => (
                   <button
                     type="button"
                     key={t.name}
                     aria-label={t.name}
-                    aria-pressed={i === index}
+                    aria-pressed={t.id===template.id}
                     disabled={!compatible(t) && t.composition !== "showcase"}
-                    onClick={() => select(i)}
+                    onClick={() => select(t)}
                   >
-                    <Sample
-                      template={t}
-                      src={thumbnail(source.project, source.asset, sample)}
-                      face={face && thumbnail(source.project, face, sample)}
-                      channel={brand.channel}
-                      art={art?.url}
-                      dim={dim}
-                      size={size}
-                    />
+                    <span className="template-sample"><TemplateVideo id={t.id}/></span>
                     <strong>
-                      {t.name} {i === index && <Check size={16} />}
+                      {t.name} {t.id===template.id && <Check size={16} />}
                     </strong>
                     <small>{t.needs}</small>
                   </button>
                 ))}
               </div>
+              <LookOptions project={source.project} asset={source.asset} look={look} change={change} setup/>
               {showcase && (
                 <div className="show-options">
                   <div>
@@ -550,7 +533,7 @@ export default function ShortSetup({ start, category, choose }: Props) {
                   </div>
                 </div>
               )}
-              {!template.composition && (
+              {!template.composition && !look.background && !look.crop && (
                 <label>
                   Vertical camera{" "}
                   <select value={camera} onChange={(e) => setCamera(e.target.value)}>
@@ -566,7 +549,7 @@ export default function ShortSetup({ start, category, choose }: Props) {
               <label>Captions <select value={captions} onChange={e => setCaptions(e.target.value as ShortOptions["captions"])}>
                 <option value="saved">Use saved subtitles or transcribe individual shorts later</option>
                 <option value="off">Start without captions</option>
-                <option value="full">Analyze full dialogue with a cached local model</option>
+
               </select></label>
               <details>
                 <summary>Add subtitles for ranking and captions</summary>
@@ -577,14 +560,14 @@ export default function ShortSetup({ start, category, choose }: Props) {
               </details>
               <div className="setup-row">
                 <strong>
-                  {template.name} · up to {target} shorts
+                  {template.name} · {whole?"Entire video":`up to ${target} shorts`}
                 </strong>
                 <Button
                   size="lg"
-                  disabled={minSeconds * 1e6 > duration || !compatible(template) || (showcase && !brand.channel.trim())}
+                  disabled={(!whole && minSeconds * 1e6 > duration) || incomplete({...look,facecam_id:face?.id}) || !compatible(template) || (showcase && !brand.channel.trim())}
                   onClick={() => generate(source)}
                 >
-                  Generate Shorts
+                  {whole?"Create video":"Generate Shorts"}
                 </Button>
               </div>
             </fieldset>

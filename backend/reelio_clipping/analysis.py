@@ -593,6 +593,93 @@ def _signals(ffmpeg, asset, path, work, start, end, mode, detector):
     return items, silence
 
 
+def _face_detector():
+    try:
+        import cv2
+        import numpy as np
+    except ImportError as error:
+        raise RenderFailed(
+            "Install the optional camera extra to sample face presence."
+        ) from error
+    cv2.setNumThreads(1)
+    model = cv2.CascadeClassifier(
+        cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+    )
+    if model.empty():
+        raise RenderFailed("The optional OpenCV face classifier is unavailable.")
+    return np, model
+
+
+def camera_samples(store, repo, asset, style, ffmpeg, *, joins=False, recipe=None):
+    """Sample for tracking and shot joins, including audio for dialogue-aware edits."""
+    if recipe and not (
+        recipe.speed != "off"
+        or recipe.shake
+        or recipe.sound_effects
+        or recipe.transitions != "off"
+        or recipe.beat_sync
+        or recipe.zoom > 1
+    ):
+        if recipe.tracking != "template":
+            style = style.model_copy(update={"camera": recipe.tracking})
+        recipe = None
+    if (
+        not recipe
+        and style.camera not in {"auto", "face", "action"}
+        and not (joins and style.transitions)
+    ):
+        return ()
+    path = store.media_path(repo.project_id, asset.id)
+    identity = media_fingerprint(path)
+    detector = None
+    if style.camera in {"auto", "face"} or (
+        recipe and recipe.tracking in ("auto", "face")
+    ):
+        try:
+            detector = _face_detector()
+        except RenderFailed:
+            pass  # The camera compiler can follow motion or fall back to center.
+    picture = asset if recipe else asset.model_copy(update={"has_audio": False})
+    samples = []
+    control = render_control.get()
+    for start in range(0, asset.duration_us, CHUNK_US):
+        if control:
+            control.check()
+        end = min(asset.duration_us, start + CHUNK_US)
+        key = f"camera:{bool(detector)}:{picture.has_audio}:{start}"
+        version = f"{PICTURE_VERSION}:{identity}"
+        cached = repo.input(asset.id, key)
+        if cached:
+            previous, data = json.loads(cached)
+            if previous == version:
+                samples.extend(SIGNALS.validate_json(data))
+                continue
+        with heavy_work, TemporaryDirectory() as folder:
+            try:
+                items, _ = _signals(
+                    ffmpeg, picture, path, Path(folder), start, end, "eco", detector
+                )
+            except RenderCancelled:
+                raise
+            except RenderFailed as error:
+                raise InvalidEdit(
+                    "Could not read video for camera tracking."
+                ) from error
+        if control:
+            control.check()
+        with repo.connect(write=True) as db:
+            db.execute(
+                "INSERT OR REPLACE INTO inputs(asset,kind,value) VALUES (?,?,?)",
+                (
+                    str(asset.id),
+                    key,
+                    json.dumps((version, SIGNALS.dump_json(tuple(items)).decode())),
+                ),
+            )
+        samples.extend(items)
+    return samples
+
+
 def compile_summary(rows):
     counts = dict(
         analyzed_us=0,
@@ -779,7 +866,7 @@ class AnalysisJobs:
                         ),
                     )
                     db.executemany(
-                        "INSERT INTO analysis_input SELECT ?, asset, kind, value FROM inputs WHERE asset=?",
+                        "INSERT INTO analysis_input SELECT ?, asset, kind, value FROM inputs WHERE asset=? AND kind NOT LIKE 'camera:%'",
                         [(str(identifier), str(asset.id)) for asset in assets],
                     )
                     if transcript:
@@ -846,22 +933,7 @@ class AnalysisJobs:
         try:
             detector = None
             if request.faces:
-                try:
-                    import cv2
-                    import numpy as np
-                except ImportError as error:
-                    raise RenderFailed(
-                        "Install the optional camera extra to sample face presence."
-                    ) from error
-                cv2.setNumThreads(1)
-                model = cv2.CascadeClassifier(
-                    cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-                )
-                if model.empty():
-                    raise RenderFailed(
-                        "The optional OpenCV face classifier is unavailable."
-                    )
-                detector = np, model
+                detector = _face_detector()
             done = 0
             repo.update(job.id, status="running")
             for asset in assets:

@@ -12,8 +12,9 @@ from pydantic import (
 )
 
 from .audio_models import SOUND_LENGTHS, AudioMix
-from .camera_models import Aspect, CameraEffect
+from .camera_models import Aspect, CameraEffect, OutputLayout
 from .motion_models import MotionElement, Transition
+from .recipe import EditRecipe, SpeedRamp
 from .scene_models import Brand, Scene, Storyboard
 from .schema import MAX_TIMESTAMP_US
 from .schema import Colour as Colour
@@ -230,7 +231,27 @@ class TextElement(TimedText):
         return self
 
 
+class TemplateState(SchemaV1):
+    recipe: EditRecipe | None = Field(default=None, exclude_if=lambda v: v is None)
+    ramps: tuple[SpeedRamp, ...] = Field(
+        default=(), max_length=200, exclude_if=lambda v: not v
+    )
+    beat_cuts_us: tuple[Timestamp, ...] = Field(
+        default=(), max_length=200, exclude_if=lambda v: not v
+    )
+    key: Name
+    width: Literal[720, 1080]
+    layout: OutputLayout | None = None
+    opening_us: Timestamp = 0
+    # Only replace layers owned by the prior template when changing looks.
+    layers: tuple[UUID, ...] = ()
+    graded: tuple[UUID, ...] = ()
+
+
 class Timeline(SchemaV1):
+    production: TemplateState | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     background: VideoBackground | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -323,6 +344,35 @@ class Timeline(SchemaV1):
         self.transition_windows()
         return self
 
+    def source_cut(self):
+        """A clean, editable comparison at matching retained source positions."""
+        tracks = self.tracks
+        if tracks and self.production and self.production.beat_cuts_us:
+            beats = set(self.production.beat_cuts_us)
+            merged: list[Clip] = []
+            for clip in tracks[0].clips:
+                prev = merged[-1] if merged else None
+                if (
+                    prev
+                    and clip.timeline_start_us in beats
+                    and prev.asset_id == clip.asset_id
+                    and prev.source_end_us == clip.source_start_us
+                    and prev.timeline_start_us
+                    + prev.source_end_us
+                    - prev.source_start_us
+                    == clip.timeline_start_us
+                ):
+                    merged[-1] = prev.model_copy(
+                        update={"source_end_us": clip.source_end_us}
+                    )
+                else:
+                    merged.append(clip)
+            tracks = (
+                tracks[0].model_copy(update={"clips": tuple(merged)}),
+                *tracks[1:],
+            )
+        return Timeline(tracks=tracks, output_aspect_ratio=self.output_aspect_ratio)
+
     def transition_windows(self) -> dict[UUID, tuple[int, int, int]]:
         candidates = {}
         for track in self.tracks:
@@ -391,9 +441,22 @@ class Project(ProjectSummary):
                 )
             return asset
 
+        production = self.timeline.production
+        if production and production.layout:
+            layout = production.layout
+            if layout.facecam_id:
+                require(layout.facecam_id, {"video"})
+            if layout.showcase:
+                for item in (layout.showcase.artwork_id, layout.showcase.avatar_id):
+                    if item:
+                        require(item, {"image"})
         background = self.timeline.background
         if background:
-            if background.mode in {"image", "video"}:
+            if background.mode == "still":
+                media = require(background.asset_id, {"video"})
+                if not media.duration_us or background.still_us >= media.duration_us:
+                    raise ValueError("Choose a still inside the source video.")
+            elif background.mode in {"image", "video"}:
                 media = require(background.asset_id, {background.mode})
                 if not media.resolution or (
                     media.kind == "video" and not media.duration_us

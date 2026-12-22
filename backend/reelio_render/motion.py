@@ -73,6 +73,39 @@ def _time_at_frame(frame: int, rate: Fraction) -> int:
     return (2 * value.numerator + value.denominator) // (2 * value.denominator)
 
 
+def _transition_opacity(t: RenderTransition, time: int) -> float:
+    if time < t.cut_us:
+        return (time - t.start_us) / (t.cut_us - t.start_us)
+    return (t.end_us - time) / (t.end_us - t.cut_us)
+
+
+def colour_fades(manifest: MotionManifest) -> str | None:
+    """Opaque colour at the join, matching the renderer's linear alpha on each side.
+
+    A short sequence of frame-enabled boxes needs neither edge snapshots nor a
+    browser. Keep larger manifests on the existing windowed overlay path.
+    """
+    if (
+        manifest.elements
+        or manifest.scenes
+        or not manifest.transitions
+        or any(t.kind != "fade_through_colour" for t in manifest.transitions)
+        or sum(w.end - w.start for w in manifest.windows) > 384
+    ):
+        return None
+    rate = Fraction(manifest.numerator, manifest.denominator)
+    filters = []
+    for t in manifest.transitions:
+        for n in range(_first_frame(t.start_us, rate), _first_frame(t.end_us, rate)):
+            time = _time_at_frame(n, rate)
+            opacity = _transition_opacity(t, time)
+            if opacity > 0:
+                filters.append(
+                    f"drawbox=color={t.colour}@{opacity:.8f}:t=fill:enable='eq(n,{n})'"
+                )
+    return ",".join(filters)
+
+
 def plan_motion(
     project: Project,
     rate: Fraction,
@@ -334,6 +367,79 @@ def render_depth_motion(
     _render_frames(front, work, deadline, progress, behind=behind)
 
 
+def _transition_frames(manifest, work, deadline, progress) -> bool:
+    """Render simple transition windows with a single edge image in memory.
+
+    Match CutTransition's opposite edge, centered scale and half-opacity
+    dissolve. More complex layers stay on the browser renderer.
+    """
+    if (
+        manifest.elements
+        or manifest.scenes
+        or not manifest.transitions
+        or any(
+            t.kind not in ("fade_through_colour", "crossfade", "scale", "wipe")
+            for t in manifest.transitions
+        )
+        or sum(w.end - w.start for w in manifest.windows) > 384
+        or manifest.width * manifest.height > 1080 * 1920
+    ):
+        return False
+    try:
+        import cv2
+        import numpy as np
+    except (ImportError, OSError):
+        return False
+    progress("Rendering transitions", 40)
+    rate = Fraction(manifest.numerator, manifest.denominator)
+    width, height = manifest.width, manifest.height
+    control = render_control.get()
+    edge = image = None
+    for index, window in enumerate(manifest.windows):
+        folder = work / f"motion-frames-{index}"
+        folder.mkdir()
+        for n in range(window.start, window.end):
+            if control:
+                control.check(work)
+                control.check_memory()
+            if monotonic() > deadline:
+                raise RenderFailed("The motion renderer timed out.")
+            time = _time_at_frame(n, rate)
+            t = next(t for t in manifest.transitions if t.start_us <= time < t.end_us)
+            opacity = _transition_opacity(t, time)
+            frame = np.zeros((height, width, 4), dtype=np.uint8)
+            if t.kind == "fade_through_colour":
+                frame[:] = (*bytes.fromhex(t.colour[1:])[::-1], round(255 * opacity))
+            else:
+                before = time < t.cut_us
+                name = t.incoming if before else t.outgoing
+                if name != edge:
+                    edge = name
+                    image = cv2.imread(str(work / "motion-assets" / name))
+                    if image is None or image.shape[:2] != (height, width):
+                        raise RenderFailed("Could not load a transition edge.")
+                scale = 0.7 + 0.3 * opacity if t.kind == "scale" else 1
+                w, h = round(width * scale), round(height * scale)
+                x, y = (width - w) // 2, (height - h) // 2
+                region = frame[y : y + h, x : x + w]
+                region[:, :, :3] = cv2.resize(image, (w, h)) if scale != 1 else image
+                if t.kind == "wipe":
+                    vertical = t.direction in ("up", "down")
+                    alpha = region[:, :, 3]
+                    if vertical:
+                        alpha = alpha.T
+                    if (t.direction in ("left", "up")) != before:
+                        alpha = alpha[:, ::-1]
+                    alpha[:, : round(alpha.shape[1] * opacity / 2)] = 255
+                else:
+                    region[:, :, 3] = round(255 * opacity / 2)
+            if not cv2.imwrite(
+                str(folder / f"frame-{n - window.start:06d}.png"), frame
+            ):
+                raise RenderFailed("Could not store a transition frame.")
+    return True
+
+
 def _render_frames(
     manifest: MotionManifest,
     work: Path,
@@ -342,6 +448,8 @@ def _render_frames(
     *,
     behind: MotionManifest | None = None,
 ) -> None:
+    if behind is None and _transition_frames(manifest, work, deadline, progress):
+        return
     node = shutil.which(os.environ.get("REELIO_NODE", "node"))
     if not node or not RENDER_ENTRY.is_file():
         raise RenderFailed(

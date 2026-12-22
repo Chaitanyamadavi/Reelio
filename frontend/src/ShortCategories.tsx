@@ -161,7 +161,7 @@ export default function ShortCategories({ choose }: { choose: (name: string) => 
     <section className="category-home">
       <h1>Make shorts out of…</h1>
       <div className="category-grid">
-        {Object.keys(categories).map((name) => (
+        {Object.keys(categories).filter(name=>["Anime","Podcast","Movie","eSports"].includes(name)).map((name) => (
           <button key={name} onClick={() => choose(name)}>
             <Poster name={name} />
             <span>

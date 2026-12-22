@@ -540,22 +540,6 @@ body:has(.short-player[data-expanded=true]) { overflow: hidden; }
 .template-grid strong {font-size:clamp(.77rem,2vw,1rem);line-height:1.25}
 .template-grid strong svg {display:inline;color:var(--primary)}
 .template-grid small {font-size:clamp(.68rem,1.6vw,.83rem)}
-.template-sample {display:flex; flex-direction:column; align-items:center; justify-content:center; width:min(100%,7rem); aspect-ratio:9/16; background:#1c182b; border-radius:.5rem; color:white; position:relative; overflow:hidden; container-type:inline-size}
-.template-sample img {width:100%;height:100%; object-fit:cover; min-height:0}
-.template-sample[data-style=fit] img {object-fit:contain}
-.template-sample[data-style=action] img {object-position:65%; transform:scale(1.16)}
-.template-sample[data-style=split] img {height:50%;object-position:0}
-.template-sample[data-style=split] img+img {object-position:100%}
-.template-sample[data-style=showcase] img:not(.sample-bg) {height:auto; max-height:68%; width:93%; object-fit:contain; z-index:1;border:1px solid white}
-.template-sample .sample-bg {position:absolute;inset:0;opacity:.45}
-.template-sample b {position:absolute; top:23%; font-size:9cqw; max-width:90%; overflow:hidden; white-space:nowrap}
-.template-sample .sample-face {position:absolute;top:4%; right:6%;width:30%;height:17%;border:1px solid white; background:var(--primary)}
-.template-sample span {position:absolute; bottom:18%; text-shadow:0 1px 2px black; font-size:8cqw;z-index:2}
-.template-sample em {font-style:normal}
-.template-sample[data-style=showcase] span {bottom:40%}
-.template-sample[data-caption=bold] span,.template-sample[data-caption=karaoke] span {font-weight:850;text-transform:uppercase;font-size:8cqw}
-.template-sample[data-caption=karaoke] em,.template-sample[data-caption=keyword_highlight] em {color:yellow}
-.template-sample[data-caption=cinematic] span {font-family:serif}
 .show-options {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:1.5rem;background:white;padding:1.25rem;border:1px solid var(--border);border-radius:.8rem}
 .show-options div,.show-options label {display:grid;gap:.5rem;min-width:0;align-content:start}
 .show-options label {gap:.2rem}
@@ -563,8 +547,6 @@ body:has(.short-player[data-expanded=true]) { overflow: hidden; }
 .short-setup details {text-align:left}
 
 .home-actions { display:flex;gap:.45rem }
-.template-sample[data-style=kinetic] span { bottom:47%;font-size:10cqw;line-height:1 }
-.template-sample[data-style=kinetic] em { color:#68ffa4;font-size:1.3em;text-shadow:0 0 6px #008a50 }
 @media(max-width:680px) {
   .site-header nav { display:none }
   .home-actions button { padding-inline:.55rem;font-size:.8rem }
@@ -619,3 +601,33 @@ body:has(.short-player[data-expanded=true]) { overflow: hidden; }
 @media (max-width: 850px) {
   .ready-templates { grid-template-columns: repeat(5,minmax(10rem, 1fr)); overflow-x:auto; padding: 6px; }
 }
+
+/* The same production controls fit the setup form, results and editor sidebar. */
+.template-sample video {width:100%;height:100%;object-fit:contain}
+.template-group {padding:.42rem .85rem;border-radius:2rem;font-weight:550;font-size:.9rem;cursor:pointer;border:1px solid var(--border)}
+.template-group[aria-pressed=true] {background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}
+.production-actions,.template-panel,.production-settings {display:grid;min-width:0;width:100%;gap:.85rem}
+.production-actions {padding:1rem;border:1px solid var(--border);border-radius:1rem;background:var(--card)}
+.production-actions small,.template-panel small {color:var(--muted-foreground);font-size:.8rem}
+.template-panel {max-width:46rem;border-top:1px solid var(--border);padding-top:1rem}
+.template-panel h3 {font-weight:600}
+.production-settings fieldset {display:grid;gap:.75rem;grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr));min-width:0}
+.look-picker {display:grid;grid-template-columns:4rem minmax(0,1fr);gap:1rem;align-items:center}
+.look-picker video {width:100%;aspect-ratio:9/16;border-radius:.55rem}
+.workflow-mode,.production-settings label,.look-picker label {display:grid;gap:.3rem;font-size:.85rem;min-width:0}
+.workflow-mode {margin:1rem 0}
+.workflow-mode select,.production-settings :is(select,input:not([type=range])),.look-picker select {min-width:0;width:100%;background:var(--card);font-size:.9rem;border:1px solid var(--border);padding:.55rem;border-radius:.55rem}
+.editor-templates {padding:.7rem 0;border-bottom:1px solid var(--border)}
+.editor-templates summary,.production-settings summary {cursor:pointer;font-weight:550;font-size:.88rem}
+.editor-templates .look-picker {grid-template-columns:3rem minmax(0,1fr)}
+.editor-templates .template-panel {margin-top:.65rem}
+.production-settings .portrait-panel {grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));align-items:start}
+.production-settings .portrait-panel h3 {grid-column:1/-1}
+
+.recipe-controls { display:grid; grid-column:1/-1; gap:.65rem; font-size:.86rem; min-width:0; padding:.85rem; background:var(--muted); border-radius:.75rem; }
+.recipe-controls summary { cursor:pointer; font-weight:600; }
+.recipe-controls details[open] { display:grid; gap:.6rem; }
+.recipe-controls label:has(input[type=checkbox]) { display:flex; align-items:center; gap:.45rem; }
+.recipe-controls button { justify-self:start; text-decoration:underline; }
+.recipe-controls small { color:var(--muted-foreground); }
+.short-pair[data-compare=true] { grid-template-columns:repeat(2,minmax(0,1fr)); }

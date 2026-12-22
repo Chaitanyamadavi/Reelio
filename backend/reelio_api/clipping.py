@@ -1,9 +1,11 @@
+import asyncio
 import os
 import re
 import subprocess
 from hashlib import sha256
 from importlib.util import find_spec
 from pathlib import Path
+from threading import Event
 from typing import Annotated, Literal
 from uuid import UUID, uuid5
 
@@ -11,10 +13,13 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
 
+from reelio_clipping.advanced import beat_grid
 from reelio_clipping.analysis import (
     PICTURE_VERSION,
+    SIGNALS,
     AnalysisJobs,
     assets_for,
+    camera_samples,
     store_input,
 )
 from reelio_clipping.batches import BatchExports
@@ -43,6 +48,7 @@ from reelio_clipping.models import (
     Production,
     RankRequest,
     Review,
+    Segment,
     SegmentPage,
     Selection,
     Short,
@@ -52,18 +58,34 @@ from reelio_clipping.models import (
     Variant,
     output_layout,
 )
-from reelio_clipping.production import STYLES, caption_short, check_footage, produce
+from reelio_clipping.production import (
+    STYLES,
+    caption_short,
+    check_footage,
+    produce,
+    whole_video,
+)
 from reelio_clipping.repository import Repository
+from reelio_clipping.templates import (
+    REGISTRY,
+    ApplyLook,
+    ApplyTemplates,
+    FullVideo,
+    Template,
+    current_short,
+    restyle,
+)
 from reelio_clipping.voice import VOICE_VERSION
 from reelio_clipping.youtube import upload_private
 from reelio_core.camera_models import OutputLayout
-from reelio_core.cut import TrimClip, apply_cut
+from reelio_core.cut import TimelineState, TrimClip, apply_cut
 from reelio_core.errors import ExportNotFound, InvalidEdit, MediaTooLarge, ProjectError
 from reelio_core.models import MAX_TIMESTAMP_US, Timestamp
 from reelio_core.store import media_fingerprint
 from reelio_core.typography import Preset, edit_text, resolve_text
 from reelio_director.draft import Treatment
 from reelio_intelligence.models import Dialogue
+from reelio_render.control import RenderCancelled, RenderControl, render_control
 from reelio_render.ffmpeg import build_plan
 from reelio_render.jobs import ExportStatus, proposal_key
 from reelio_transcribe.jobs import runtime_signature
@@ -549,7 +571,9 @@ def generated_projects(
         item = Short.model_validate_json(row[0])
         snapshot = projects.project_snapshot(item.project_id)
         items.append(
-            item.model_copy(
+            current_short(item, snapshot.project, snapshot.revision)
+            if item.template_id
+            else item.model_copy(
                 update={"revision": snapshot.revision, "name": snapshot.project.name}
             )
         )
@@ -572,6 +596,315 @@ def _save_short(db, short: Short, **changes) -> Short:
         (saved.model_dump_json(), str(saved.project_id)),
     )
     return saved
+
+
+@router.get("/templates")
+def template_catalog(project_id: UUID, projects: Store) -> list[Template]:
+    projects.load(project_id)
+    return list(REGISTRY.values())
+
+
+@router.post("/whole")
+async def whole(
+    project_id: UUID, body: FullVideo, projects: Store, request: Request
+) -> Production:
+    # Propagate a cancelled import to FFmpeg even during a long whole-video
+    # camera pass. The regular analysis and export jobs have their own controls.
+    stop = Event()
+    token = render_control.set(RenderControl("eco", stop))
+
+    def build():
+        return whole_video(projects, Repository(projects, project_id), body)
+
+    try:
+        task = asyncio.create_task(asyncio.to_thread(build))
+        while not task.done():
+            await asyncio.wait([task], timeout=0.4)
+            if not task.done() and await request.is_disconnected():
+                stop.set()
+                break
+        return await task
+    except RenderCancelled as e:
+        raise InvalidEdit("Template processing cancelled.") from e
+    except ValidationError as e:
+        raise InvalidEdit(e.errors()[0]["msg"]) from e
+    finally:
+        stop.set()
+        render_control.reset(token)
+
+
+@router.put("/template")
+def apply_project_template(
+    project_id: UUID, body: ApplyLook, projects: Store
+) -> TimelineState:
+    snapshot = projects.export_snapshot(project_id, body.revision)
+    signals = ()
+    state = snapshot.timeline.production
+    recipe = body.look.recipe.resolve() if body.look.recipe else None
+    beats = ()
+    definition = REGISTRY.get(
+        body.look.template_id or (state.key if state else "clean-captions")
+    )
+    if definition and (
+        recipe or not (definition.background or body.look.background or body.look.crop)
+    ):
+        tracks = snapshot.timeline.tracks
+        if tracks and tracks[0].clips:
+            asset = _asset(projects, project_id, tracks[0].clips[0].asset_id)
+            if asset.kind == "video":
+                beats = beat_grid(projects, project_id, asset, recipe, snapshot.assets)
+                signals = camera_samples(
+                    projects,
+                    Repository(projects, project_id),
+                    asset,
+                    definition.style,
+                    os.environ.get("REELIO_FFMPEG", "ffmpeg"),
+                    recipe=recipe,
+                )
+    try:
+        return projects.edit_timeline(
+            project_id,
+            body.revision,
+            lambda p: restyle(p, body.look, signals=signals, beats=beats),
+        )
+    except ValidationError as e:
+        raise InvalidEdit(e.errors()[0]["msg"]) from e
+
+
+@router.get("/shorts/{short_id}")
+def read_short(project_id: UUID, short_id: UUID, projects: Store) -> Short:
+    with Repository(projects, project_id).connect() as db:
+        short = _short(db, short_id)
+    snapshot = projects.project_snapshot(short_id)
+    return current_short(short, snapshot.project, snapshot.revision)
+
+
+@router.put("/templates")
+def apply_templates(
+    project_id: UUID, body: ApplyTemplates, projects: Store
+) -> ShortPage:
+    repo = Repository(projects, project_id)
+    if len({x.project_id for x in body.items}) != len(body.items):
+        raise InvalidEdit("Choose each short once.")
+    look = body.look
+    ids = {look.facecam_id, look.background.asset_id if look.background else None}
+    recipe = look.recipe.resolve() if look.recipe else None
+    if recipe and recipe.music_id:
+        ids.add(recipe.music_id)
+    if look.showcase:
+        ids.update([look.showcase.artwork_id, look.showcase.avatar_id])
+    ids.discard(None)
+    # Validate the entire selection before publishing any timeline edits.
+    pending = []
+    parent = projects.load(project_id)
+    with repo.connect() as db:
+        for target in body.items:
+            short = _short(db, target.project_id)
+            project = projects.export_snapshot(short.project_id, target.revision)
+            existing = {a.id for a in project.assets}
+            extra = tuple(a for a in parent.assets if a.id in ids - existing)
+            if len(extra) != len(ids - existing):
+                raise InvalidEdit("Choose imported background or branding media.")
+            project = project.model_copy(update={"assets": (*project.assets, *extra)})
+            signals = []
+            beats = (
+                beat_grid(
+                    projects,
+                    project_id,
+                    _asset(projects, project_id, short.asset_id),
+                    recipe,
+                    parent.assets,
+                )
+                if recipe
+                else ()
+            )
+            if short.analysis_id and (look.template_id or recipe):
+                rows = db.execute(
+                    "SELECT signals FROM chunk WHERE job=? AND asset=? AND start<? AND end>? ORDER BY start",
+                    (
+                        str(short.analysis_id),
+                        str(short.asset_id),
+                        short.end_us,
+                        short.start_us,
+                    ),
+                )
+                signals = [
+                    signal for row in rows for signal in SIGNALS.validate_json(row[0])
+                ]
+            elif recipe or look.template_id and not (look.background or look.crop):
+                definition = REGISTRY.get(
+                    look.template_id or short.template_id or "clean-captions"
+                )
+                if definition and (recipe or not definition.background):
+                    signals = camera_samples(
+                        projects,
+                        repo,
+                        _asset(projects, project_id, short.asset_id),
+                        definition.style,
+                        os.environ.get("REELIO_FFMPEG", "ffmpeg"),
+                        recipe=recipe,
+                    )
+            try:
+                timeline = restyle(project, look, short, signals, beats)
+            except ValidationError as e:
+                raise InvalidEdit(e.errors()[0]["msg"]) from e
+            pending.append((target, short, project, timeline))
+    result = []
+    for target, short, project, timeline in pending:
+        projects.share_short_assets(project_id, short.project_id, target.revision, ids)
+        with repo.connect(write=True) as db:
+            state = projects.edit_timeline(
+                short.project_id, target.revision, lambda _, new=timeline: new
+            )
+            saved = current_short(
+                short,
+                project.model_copy(update={"timeline": state.timeline}),
+                state.revision,
+            )
+            layouts = {} if look.template_id else dict(saved.layouts)
+            if timeline.production and timeline.production.layout:
+                layouts["vertical"] = timeline.production.layout
+                if look.template_id:
+                    layouts["horizontal"] = timeline.production.layout
+            result.append(_save_short(db, saved, layouts=layouts))
+    return ShortPage(items=tuple(result))
+
+
+@router.put("/shorts/{short_id}/saved-captions")
+def apply_saved_captions(
+    project_id: UUID, short_id: UUID, body: RevisionRequest, projects: Store
+) -> Short:
+    repo = Repository(projects, project_id)
+    with repo.connect(write=True) as db:
+        short = _short(db, short_id)
+        project = projects.export_snapshot(short_id, body.revision)
+        short = current_short(short, project, body.revision)
+        if short.captioned:
+            return short
+        asset = _asset(projects, project_id, short.asset_id)
+        saved = _saved_transcript(projects, project_id, asset, repo)
+        cues = (
+            [
+                c
+                for c in saved.cues
+                if c.start_us < short.end_us and c.end_us > short.start_us
+            ]
+            if saved
+            else []
+        )
+        if not cues and short.analysis_id:
+            rows = db.execute(
+                "SELECT cue FROM transcript WHERE job=? AND asset=? AND start<? AND end>? ORDER BY start LIMIT 800",
+                (str(short.analysis_id), str(asset.id), short.end_us, short.start_us),
+            )
+            cues = [Segment.model_validate_json(row[0]).cue for row in rows]
+        if not cues:
+            raise HTTPException(
+                status_code=404, detail="No saved dialogue in this interval."
+            )
+        dialogue = Dialogue(
+            asset_id=asset.id,
+            start_us=short.start_us,
+            end_us=short.end_us,
+            segments=tuple(cues),
+            words_per_minute=0,
+            questions=0,
+        )
+        definition = REGISTRY.get(short.template_id)
+        preset = definition.style.captions if definition else None
+        state = projects.edit_timeline(
+            short_id,
+            body.revision,
+            lambda p: caption_short(p, dialogue, preset or "podcast"),
+        )
+        return _save_short(
+            db,
+            short,
+            revision=state.revision,
+            captioned=True,
+            review="pending",
+            thumbnail_us=None,
+        )
+
+
+@router.get("/archive")
+def archive(
+    project_id: UUID,
+    batch: Annotated[list[UUID], Query(max_length=40)],
+    short: Annotated[list[UUID], Query(max_length=40)],
+    projects: Store,
+):
+    if not batch or len(batch) != len(short):
+        raise InvalidEdit("Choose a completed export for each video.")
+    return bundle(
+        project_id,
+        [
+            DownloadEntry(batch_id=b, short_id=s)
+            for b, s in zip(batch, short, strict=True)
+        ],
+        projects,
+    )
+
+
+class DownloadEntry(BaseModel):
+    batch_id: UUID
+    short_id: UUID
+
+
+@router.post("/downloads")
+def bundle(
+    project_id: UUID,
+    body: Annotated[list[DownloadEntry], Field(min_length=1, max_length=40)],
+    projects: Store,
+):
+    """Stream completed MP4s in a single ZIP, without loading them into RAM."""
+    from zipfile import ZipFile
+
+    from fastapi.responses import StreamingResponse
+
+    repo = Repository(projects, project_id)
+    files = [
+        batches.video(projects, repo, item.batch_id, item.short_id, False)
+        for item in body
+    ]
+
+    class Buffer:
+        def __init__(self):
+            self.data = bytearray()
+
+        def write(self, b):
+            self.data.extend(b)
+            return len(b)
+
+        def flush(self):
+            pass
+
+        def take(self):
+            chunk = bytes(self.data)
+            self.data.clear()
+            return chunk
+
+    def stream():
+        sink = Buffer()
+        with ZipFile(sink, "w") as archive:
+            for index, (path, name) in enumerate(files, 1):
+                safe = re.sub(r"[^\w .-]", "_", name)[:100]
+                with (
+                    path.open("rb") as src,
+                    archive.open(
+                        f"{index:02d}-{safe}.mp4", "w", force_zip64=True
+                    ) as dest,
+                ):
+                    while chunk := src.read(1024 * 1024):
+                        dest.write(chunk)
+                        yield sink.take()
+        yield sink.take()
+
+    return StreamingResponse(
+        stream(),
+        media_type="application/zip",
+        headers={"Content-Disposition": "attachment; filename=reelio.zip"},
+    )
 
 
 class ReviewRequest(RevisionRequest):
@@ -605,6 +938,7 @@ def review_short(
 
 class ApplyShortCaptions(RevisionRequest):
     run_id: UUID
+    additional_runs: tuple[UUID, ...] = Field(default=(), max_length=59)
     preset: Preset = "podcast"
 
 
@@ -618,23 +952,37 @@ def save_short_captions(
 ) -> Short:
     with Repository(projects, project_id).connect(write=True) as db:
         short = _short(db, short_id)
-        run = request.app.state.workflows.journal.get(short_id, body.run_id)
-        task = run.tasks.get("analysis")
-        if (
-            run.status != "succeeded"
-            or run.workflow.revision != body.revision
-            or not task
-            or not task.approved
-            or not isinstance(task.artifact, Dialogue)
-            or short.asset_id != task.artifact.asset_id
-        ):
-            raise InvalidEdit(
-                "Choose an approved clip transcript from this short's current revision."
-            )
+        dialogue = None
+        for run_id in (body.run_id, *body.additional_runs):
+            run = request.app.state.workflows.journal.get(short_id, run_id)
+            task = run.tasks.get("analysis")
+            if (
+                run.status != "succeeded"
+                or run.workflow.revision != body.revision
+                or not task
+                or not task.approved
+                or not isinstance(task.artifact, Dialogue)
+                or short.asset_id != task.artifact.asset_id
+            ):
+                raise InvalidEdit(
+                    "Choose an approved clip transcript from this short's current revision."
+                )
+            part = task.artifact
+            if dialogue is not None:
+                if part.start_us != dialogue.end_us:
+                    raise InvalidEdit("Transcript intervals must be consecutive.")
+                dialogue = dialogue.model_copy(
+                    update={
+                        "segments": (*dialogue.segments, *part.segments),
+                        "end_us": part.end_us,
+                    }
+                )
+            else:
+                dialogue = part
         state = projects.edit_timeline(
             short_id,
             body.revision,
-            lambda project: caption_short(project, task.artifact, body.preset),
+            lambda project: caption_short(project, dialogue, body.preset),
         )
         return _save_short(
             db,
@@ -714,23 +1062,42 @@ def save_layout(
 ) -> Short:
     with Repository(projects, project_id).connect(write=True) as db:
         short = _short(db, short_id)
-        projects.export_snapshot(short_id, body.revision)
+        snapshot = projects.export_snapshot(short_id, body.revision)
         original = short.layouts.get(format, OutputLayout())
         if (body.layout.showcase, body.layout.facecam_id) != (
             original.showcase,
             original.facecam_id,
         ):
             raise InvalidEdit("Change composition assets when choosing a template.")
+        revision = body.revision
+        state = snapshot.timeline.production
+        if format == "vertical" and state:
+            updated = state.model_copy(update={"layout": body.layout})
+            background = (
+                snapshot.timeline.background
+                if body.layout.framing == "timeline"
+                else None
+            )
+            revision = projects.edit_timeline(
+                short_id,
+                revision,
+                lambda p: p.timeline.model_copy(
+                    update={"production": updated, "background": background}
+                ),
+            ).revision
+            short = short.model_copy(update={"background": background})
         return _save_short(
             db,
             short,
-            revision=body.revision,
+            revision=revision,
             layouts={**short.layouts, format: body.layout},
             review="pending",
         )
 
 
 class PreviewRequest(ExportRequest):
+    before: bool = False
+    regenerate: bool = False
     format: Variant = "vertical"
 
 
@@ -753,7 +1120,15 @@ def preview_short(
         mode=body.mode,
         preview=True,
         minimum_us=short.minimum_us,
-        layout=output_layout(body.format, short.layouts.get(body.format)),
+        regenerate=body.regenerate,
+        preview_timeline=projects.export_snapshot(
+            short_id, body.revision
+        ).timeline.source_cut()
+        if body.before
+        else None,
+        layout=None
+        if body.format == "vertical" and (short.template_id or body.before)
+        else output_layout(body.format, short.layouts.get(body.format)),
     )
 
 

@@ -1,18 +1,20 @@
-export const presets = {
-  "classic-blur": "Classic Blur",
-  "cinematic-blur": "Cinematic Blur",
-  "dynamic-fill": "Dynamic Fill",
-  "anime-shorts": "Anime Shorts",
-  "podcast-shorts": "Podcast Shorts",
-}
+import { categories } from "./shortTemplates"
+export const presets = Object.fromEntries(categories.Backgrounds.map((t) => [t.id, t.name]))
 export type Preset = keyof typeof presets
 export const modes = {
-  blur: "Dynamic blurred video", fill: "Dynamic unblurred video", mirror: "Mirrored video",
-  image: "Static image", video: "Custom video", solid: "Solid color", gradient: "Gradient",
+  blur: "Dynamic Blur",
+  fill: "Dynamic Fill",
+  still: "Standstill Source",
+  mirror: "Mirrored video",
+  image: "Static image",
+  video: "Custom video",
+  solid: "Solid color",
+  gradient: "Gradient",
 }
 export type Background = {
   mode: keyof typeof modes
   asset_id: string | null
+  still_us?: number
   width: 720 | 1080
   blur: number
   zoom: number
