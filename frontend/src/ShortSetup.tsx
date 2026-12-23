@@ -6,7 +6,8 @@ import { clippingSend, transcriptCues, uploadLongRecording } from "@/lib/clippin
 import { describe, prepareSource, type RankingMode, type Source, type Treatment } from "@/lib/shorts"
 import { TemplateVideo } from "@/ReadyTemplates"
 import { LookOptions } from "@/ProductionControls"
-import { byId, initialLook, incomplete, groups, type Look, type Starter, categories, treatment, type Branding, type ShortOptions, type Template } from "@/lib/shortTemplates"
+import { useLibrary } from "./lib/templateLibrary"
+import { libraryRecipe,templateKey, byId, initialLook, incomplete, groups, type Look, type Starter, categories, treatment, type Branding, type ShortOptions, type Template } from "@/lib/shortTemplates"
 import ShortCategories from "@/ShortCategories"
 import { ExistingVideo } from "@/ExistingVideo"
 
@@ -25,6 +26,17 @@ function thumbnail(project: string, asset: MediaAsset, at: number) {
 }
 
 type Ready = { project: string; asset: MediaAsset }
+async function attachSubtitles({ project, asset }: Ready, subs: File, signal: AbortSignal) {
+  if (subs.size > 16 * 1024 * 1024) throw new Error("Choose a transcript up to 16 MiB.")
+  await clippingSend(
+    project,
+    "/inputs/transcript",
+    { asset_id: asset.id, cues: transcriptCues(subs.name, await subs.text()) },
+    "PUT",
+    signal,
+  )
+}
+
 type Props = {
   starter?:Starter
   start: (source: Ready, mode: RankingMode, target: number, style: Treatment) => void
@@ -38,6 +50,7 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
   useEffect(() => () => active.current?.abort(), [])
   const [dragging, drag] = useState(false)
   const [source, setSource] = useState<Ready>()
+  const library=useLibrary(!!source)
   const [progress, report] = useState("")
   const [error, fail] = useState("")
   const [partial, resume] = useState<Source>()
@@ -55,8 +68,10 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
   const [template, pick]=useState<Template>(starter?.template??categories[category??""]?.[0]??byId["classic-blur"])
   function select(t:Template,asset=source?.asset){
     pick(t)
-    if(asset)change({...initialLook(t,asset,look.width??(starter && "width" in starter ? starter.width??720 : starter?1080:720)),
-      recipe:asset.id===source?.asset?.id ? look.recipe:undefined})
+    if(asset){
+      const next=initialLook(t,asset,look.width??(starter && "width" in starter ? starter.width??720 : starter?1080:720))
+      change({...next,recipe:next.recipe??(asset.id===source?.asset?.id&&!look.recipe?.origin ? look.recipe:undefined)})
+    }
   }
   const startImport=useEffectEvent(()=>{if(starter)load(starter)})
   useEffect(()=>{
@@ -119,6 +134,14 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
       const at = Math.floor((video.asset.duration_us ?? 0) * 0.35)
       setStill(at)
       setSample(at)
+      if(starter && "file" in starter && starter.auto && starter.template.saved){
+        if (starter.subtitles) await attachSubtitles(video, starter.subtitles, signal)
+        signal.throwIfAborted()
+        start(video,"auto",1,treatment(starter.template,"",undefined,undefined,{
+          whole:true,recipe:libraryRecipe(starter.template.saved),width:720,window:{min_seconds:15,max_seconds:60},
+          pacing:"off",captions:"saved",skipRejected:true,
+        }))
+      }
     })
   }
 
@@ -137,7 +160,7 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
   }
 
   if (!category) return <ShortCategories choose={choose} />
-  const collection = categories[group!]
+  const collection = group==="My templates"?library.templates:categories[group!]??[]
   const options = template.id==="classic-blur" && !collection.includes(template)
     ? [template,...collection] : collection
   const showcase = template.composition === "showcase"
@@ -163,16 +186,7 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
 
   function generate({ project, asset }: Ready) {
     void run("Preparing template", async (signal) => {
-      if (subs) {
-        if (subs.size > 16 * 1024 * 1024) throw new Error("Choose a transcript up to 16 MiB.")
-        await clippingSend(
-          project,
-          "/inputs/transcript",
-          { asset_id: asset.id, cues: transcriptCues(subs.name, await subs.text()) },
-          "PUT",
-          signal,
-        )
-      }
+      if (subs) await attachSubtitles({ project, asset }, subs, signal)
       const { channel, handle, headline, avatar } = brand
       let avatar_id
       if (showcase && avatar) {
@@ -201,7 +215,7 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
           template.composition || look.background || look.crop ? "" : camera,
           show,
           template.composition === "facecam" ? face?.id : undefined,
-          {whole,recipe:look.recipe && !template.composition && !look.background && !look.crop
+          {whole,recipe:look.recipe && !look.recipe.origin && !template.composition && !look.background && !look.crop
             ? {...look.recipe,tracking:"template"} : look.recipe,crop:look.crop,width:look.width,background:look.background,hook:look.hook,window:{min_seconds:minSeconds, max_seconds:maxSeconds}, pacing, captions, skipRejected},
         ),
       )
@@ -389,6 +403,7 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
               <div className="setup-row">
                 <h2>Pick a template</h2>
                 <label>Collection <select value={group} onChange={e=>setGroup(e.target.value)}>
+                  {!!library.templates.length && <option>My templates</option>}
                   {groups.map(g=><option key={g}>{g}</option>)}
                 </select></label>
                 <Button
@@ -403,15 +418,15 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
                 {options.map(t => (
                   <button
                     type="button"
-                    key={t.name}
+                    key={templateKey(t)}
                     aria-label={t.name}
-                    aria-pressed={t.id===template.id}
+                    aria-pressed={templateKey(t)===templateKey(template)}
                     disabled={!compatible(t) && t.composition !== "showcase"}
                     onClick={() => select(t)}
                   >
-                    <span className="template-sample"><TemplateVideo id={t.id}/></span>
+                    <span className="template-sample"><TemplateVideo id={t.id} saved={t.saved}/></span>
                     <strong>
-                      {t.name} {t.id===template.id && <Check size={16} />}
+                      {t.name} {templateKey(t)===templateKey(template) && <Check size={16} />}
                     </strong>
                     <small>{t.needs}</small>
                   </button>

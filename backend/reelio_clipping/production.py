@@ -379,10 +379,12 @@ def _camera(clip, style, signals):
     )
 
 
-def _picture_visual(clips, style, motion, enabled_person):
+def _picture_visual(clips, style, motion, enabled_person, recipe=None):
     grade, effects = (
         VISUAL_PRESETS[style.visual_preset] if style.visual_preset else (None, ())
     )
+    if recipe and recipe.effect:
+        effects = (*effects, recipe.effect)
     grade = style.grade or grade
     blur = style.background_blur or "background-blur" in effects
     depth = style.behind_subject or style.visual_preset == "behind-subject-typography"
@@ -787,7 +789,9 @@ def build_short(
                 asset, ranges, placements, project, request, style, source_end + closing
             ),
             "camera": camera,
-            "visual": _picture_visual(picture, style, motion, enabled_person)
+            "visual": _picture_visual(
+                picture, style, motion, enabled_person, request.recipe
+            )
             if picture
             else None,
         }
@@ -1001,6 +1005,7 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
         position = 1_000_000 if style.opening else 0
         expanded = []
         matched = 0
+        remaining = 12
         for left, right in ranges:
             cuts = rhythm_cuts(
                 left,
@@ -1010,12 +1015,20 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
                 signals,
                 request.recipe,
                 music.duration_us if music else None,
-            )[: max(0, 12 - matched)]
+            )[:remaining]
             matched += len(cuts)
+            if remaining and not cuts and request.recipe.shot_interval_ms:
+                cuts = shot_boundaries(left, right, signals, request.recipe)[:remaining]
+            remaining -= len(cuts)
             expanded.extend(zip([left, *cuts], [*cuts, right], strict=True))
             position += right - left
         ranges = expanded
-        if not matched and len(ranges) == 1 and request.recipe.transitions != "off":
+        if (
+            not matched
+            and len(ranges) == 1
+            and request.recipe.transitions != "off"
+            and not request.recipe.shot_interval_ms
+        ):
             left, right = ranges[0]
             cuts = shot_boundaries(left, right, signals, request.recipe)
             ranges = list(zip([left, *cuts], [*cuts, right], strict=True))

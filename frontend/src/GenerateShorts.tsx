@@ -34,11 +34,17 @@ function timestamp(time: number) {
     .map(n => String(n).padStart(2, "0")).join(":") + seconds.toFixed(3).slice(-4).replace(/\.?0+$/, "")
 }
 
-export default function GenerateShorts({visible=true,gallery=false}:{visible?:boolean;gallery?:boolean}) {
+export default function GenerateShorts({visible=true,gallery=false,onGalleryChange}:{
+  visible?:boolean
+  gallery?:boolean
+  onGalleryChange?:(visible:boolean)=>void
+}) {
   const [starter,setStarter]=useState<Starter>()
   const [reset,restart] = useState(0)
   const [category,choose] = useState("")
   const [setup,configure] = useState(true)
+  const showGallery = gallery && setup && !category
+  useEffect(() => { onGalleryChange?.(showGallery) }, [onGalleryChange, showGallery])
   const [treatment,setTreatment] = useState<Treatment>()
   const active = useRef<AbortController | null>(null)
   useEffect(() => () => active.current?.abort(), [])
@@ -321,7 +327,7 @@ export default function GenerateShorts({visible=true,gallery=false}:{visible?:bo
       </div>}
       <ShortSetup key={category+reset} category={category} starter={starter}
         choose={value=>{choose(value);setStarter(undefined); setSource(undefined)}} start={generate}/>
-      {gallery && !category && setup && <ReadyTemplates start={item=>{
+      {showGallery && <ReadyTemplates start={item=>{
         setStarter(item);choose(item.template.category);configure(true);restart(v=>v+1)
         window.scrollTo(0,0)
       }}/>}

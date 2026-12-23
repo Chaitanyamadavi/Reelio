@@ -41,6 +41,7 @@ it("accepts one drop, ranks before production, and waits for each playable previ
   const queued: unknown[] = []
   vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
     routes.push(url)
+    if (url === "/api/clipping/library") return Response.json([])
     if (url === "/api/projects") return Response.json({ id: "source" })
     if (url.endsWith("/highlights/analysis")) return Response.json(analysis)
     if (url.endsWith("/job/highlights")) {
@@ -71,7 +72,7 @@ it("accepts one drop, ranks before production, and waits for each playable previ
   expect(routes).toEqual([])
   fireEvent.drop(button, { dataTransfer: { files: [file] } })
   fireEvent.click(await screen.findByRole("radio",{name:"Auto"}))
-  expect(routes).toEqual(["/api/projects"])
+  expect(routes).toEqual(["/api/projects","/api/clipping/library"])
   generate()
   const second = await screen.findByLabelText("horizontal preview", {}, {timeout:3000})
   expect(screen.getByText("2 of 10 drafts ready. Found 2 of 10 distinct moments. Repeated moments were skipped.")).toBeTruthy()

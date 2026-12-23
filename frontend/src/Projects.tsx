@@ -298,6 +298,9 @@ export default function Projects({ connection, home, initialProject, automation 
           {projects.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
         </select>
       </div>
+      <Button asChild size="sm" variant="outline">
+        <a href="#template-builder" target="_blank" rel="noopener">Build a template</a>
+      </Button>
       {project && <Button type="button" size="sm" variant="secondary" onClick={() => setClipping((previous) => !previous)}>
         {clipping ? "Back to editor" : "Intelligent clipping"}
       </Button>}

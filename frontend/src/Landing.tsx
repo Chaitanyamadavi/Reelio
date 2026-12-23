@@ -32,15 +32,20 @@ export function AgentSetup() {
 
 export default function Landing({ openEditor, startEdit }: { openEditor: () => void; startEdit: (style: Style) => void }) {
   const [creating,create]=useState(false)
+  const [galleryVisible, setGalleryVisible] = useState(true)
+  // Keep an in-progress edit or upload open when the gallery isn't on screen.
+  const galleryTarget = creating || !galleryVisible ? "_blank" : undefined
   return <>
     <header className="site-header">
       <a href="#" aria-label="Reelio home"><Brand /></a>
-      <nav aria-label="Main navigation"><a href="#templates">Templates</a><a href="#connect">Agent editing</a></nav>
-      <div className="home-actions"><Button variant="outline" onClick={() => {create(true);window.scrollTo(0,0)}}>Create Video</Button>
+      <nav aria-label="Main navigation"><a href="#templates" target={galleryTarget} rel="noopener">Templates</a><a href="#connect">Agent editing</a></nav>
+      <div className="home-actions">
+      <Button asChild><a href="#template-builder" target={galleryTarget} rel="noopener">Build a template</a></Button>
+      <Button variant="outline" onClick={() => {create(true);window.scrollTo(0,0)}}>Create Video</Button>
       <Button onClick={openEditor} className="site-nav-button">Open Editor</Button></div>
     </header>
     <main className="site-content">
-      <div hidden={creating}><GenerateShorts gallery visible={!creating}/></div>
+      <div hidden={creating}><GenerateShorts gallery visible={!creating} onGalleryChange={setGalleryVisible}/></div>
       {creating&&<CreateVideo back={()=>create(false)}/>}
       <section id="skills" className="marketing-section">
         <div className="section-heading"><h2>Agent templates</h2><p>Start an optional agent-assisted edit with Codex or Claude Code.</p></div>

@@ -38,6 +38,7 @@ from .scene import catalog as scene_catalog
 from .scene import router as scene_router
 from .security import LocalBoundary
 from .skills import router as skills_router
+from .template_library import router as library_router
 from .typography import catalog as typography_catalog
 from .typography import router as typography_router
 from .typography import transcriptions
@@ -101,6 +102,7 @@ app.include_router(visual_catalog)
 app.include_router(skills_router)
 app.include_router(clipping_router)
 app.include_router(clipping_catalog)
+app.include_router(library_router)
 app.include_router(clipping_uploads)
 app.include_router(director_router)
 app.include_router(director_catalog)

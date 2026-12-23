@@ -3,7 +3,11 @@ import type { MediaAsset } from "./projects"
 import type { Style } from "./clipping"
 import type { Background } from "./background"
 
+export type Category = "Custom" | "Anime" | "Cinematic" | "Podcast" | "Gaming" | "Product"
+export type PortableTemplate = { schema_version: 1; name: string; category: Category; recipe: EditRecipe }
+export type SavedTemplate = { id: string; version: number; template: PortableTemplate }
 export type Template = {
+  saved?: SavedTemplate
   id: string
   category: string
   style: Partial<Style> & { name: string }
@@ -23,7 +27,8 @@ export const categories = Object.fromEntries(
 )
 export const byId = Object.fromEntries(templates.map((t) => [t.id, t]))
 export type Starter = { template: Template } & (
-  { file: File } | { project: string; asset: MediaAsset; whole: boolean; width?: 720 | 1080 }
+  | { file: File; auto?: boolean; subtitles?: File }
+  | { project: string; asset: MediaAsset; whole: boolean; width?: 720 | 1080 }
 )
 export type EditRecipe = {
   schema_version: 1
@@ -31,6 +36,11 @@ export type EditRecipe = {
   music_id?: string | null
   background?: "template" | "blur" | "fill" | "crop"
   tracking?: "template" | "auto" | "face" | "action" | "center"
+  origin?: { id: string; version: number; name: string }
+  shot_interval_ms?: number | null
+  effect?: "vignette" | "film-grain" | "glow" | "diffusion" | "letterbox" | null
+  normalize?: boolean
+  caption?: { x: number; y: number; size: number; colour: string; bold: boolean; outline: number } | null
   zoom?: number
   shake?: number
   grade?: Style["grade"]
@@ -93,7 +103,11 @@ export function treatment(
     style: {
       ...style,
       name: template.name,
-      cut: options.whole ? "off" : options.pacing === "off" && style.cut === "shots" ? "shots" : options.pacing,
+      cut: options.whole
+        ? "off"
+        : options.pacing === "off" && style.cut === "shots"
+          ? "shots"
+          : options.pacing,
       camera: camera || style.camera || "center",
       captions: options.captions === "off" ? null : style.captions === undefined ? "podcast" : style.captions,
       camera_intensity:
@@ -108,11 +122,19 @@ export function treatment(
 }
 
 export function initialLook(t: Template, asset: MediaAsset, width: 720 | 1080): Look {
-  const bg = t.background as Background | undefined
+  const learned = t.saved && libraryRecipe(t.saved)
+  const bg = (
+    learned?.background === "blur"
+      ? byId["classic-blur"].background
+      : learned?.background === "fill"
+        ? byId["dynamic-fill"].background
+        : t.background
+  ) as Background | undefined
   return {
     template_id: t.id,
     width,
-    crop: t.id === "full-screen-crop",
+    recipe: learned && { ...learned, background: "template" },
+    crop: learned?.background === "crop" || t.id === "full-screen-crop",
     background: bg ? { ...bg, width, asset_id: bg.mode === "still" ? asset.id : null } : undefined,
   }
 }
@@ -125,3 +147,21 @@ export function incomplete(look: Look) {
     (look.template_id && byId[look.template_id]?.composition === "facecam" && !look.facecam_id)
   )
 }
+
+export function libraryRecipe(entry: SavedTemplate): EditRecipe {
+  return {
+    ...entry.template.recipe,
+    origin: { id: entry.id, version: entry.version, name: entry.template.name },
+  }
+}
+export function asTemplate(saved: SavedTemplate): Template {
+  const { name, category } = saved.template
+  return {
+    ...byId["clean-captions"],
+    name,
+    category: "My templates",
+    needs: category + " · v" + saved.version,
+    saved,
+  }
+}
+export const templateKey = (t: Template) => t.saved?.id ?? t.id

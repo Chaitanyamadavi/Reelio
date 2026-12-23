@@ -57,6 +57,12 @@ TOOL_NAMES = {
     "get_style_compatibility",
     "compare_reference_style",
     "check_reelio_connection",
+    "learn_edit_template",
+    "save_edit_template",
+    "list_edit_templates",
+    "export_edit_template",
+    "validate_edit_template",
+    "apply_edit_template",
     "list_production_templates",
     "automate_video",
     "apply_project_template",
@@ -1060,6 +1066,43 @@ def test_stdio_clipping_reviews_candidates_and_creates_a_shared_short(
             )
             assert applied["timeline"]["production"]["recipe"]["intensity"] == "minimal"
             assert applied["timeline"]["text"][0]["style"]["animation"] == "fade"
+            learned = await call(
+                session,
+                "learn_edit_template",
+                project_id=project_id,
+                asset_id=asset["id"],
+                category="Podcast",
+            )
+            saved = await call(
+                session, "save_edit_template", request={"template": learned["template"]}
+            )
+            assert saved in (await call(session, "list_edit_templates"))["result"]
+            exported = await call(
+                session, "export_edit_template", template_id=saved["id"], version=1
+            )
+            assert exported == learned["template"]
+            checked = await call(
+                session,
+                "validate_edit_template",
+                project_id=project_id,
+                asset_id=asset["id"],
+                template=exported,
+            )
+            assert checked["compatible"]
+            changed = await call(
+                session,
+                "apply_edit_template",
+                project_id=child,
+                request={
+                    "revision": applied["revision"],
+                    "id": saved["id"],
+                    "version": 1,
+                },
+            )
+            assert (
+                changed["timeline"]["production"]["recipe"]["origin"]["id"]
+                == saved["id"]
+            )
             status = await call(
                 session,
                 "start_clipping_analysis",

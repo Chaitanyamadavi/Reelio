@@ -616,6 +616,7 @@ def camera_samples(store, repo, asset, style, ffmpeg, *, joins=False, recipe=Non
         recipe.speed != "off"
         or recipe.shake
         or recipe.sound_effects
+        or recipe.shot_interval_ms
         or recipe.transitions != "off"
         or recipe.beat_sync
         or recipe.zoom > 1
