@@ -15,6 +15,9 @@ from reelio_api.clipping import (
     ShortPage,
     StyleEntry,
 )
+from reelio_api.template_library import LIBRARY, ApplyVersion
+from reelio_clipping.learning import Category, Learned, TechniqueTemplate
+from reelio_clipping.library import Compatibility, SavedTemplate, SaveTemplate
 from reelio_clipping.models import (
     AnalysisRequest,
     AnalysisStatus,
@@ -46,6 +49,7 @@ from reelio_clipping.templates import (
 from reelio_core.cut import TimelineState
 from reelio_core.recipe import EditRecipe
 from reelio_core.schema import MAX_TIMESTAMP_US, Timestamp
+from reelio_director.models import ReferenceRequest
 from reelio_render.control import Mode
 from reelio_render.jobs import ExportStatus
 
@@ -71,6 +75,86 @@ def register_clipping_tools(
             }
         return await api(ctx).request(
             model, method, f"/{project}/clipping{route}", **values
+        )
+
+    @server.tool()
+    async def learn_edit_template(
+        ctx: Context,
+        project_id: UUID,
+        asset_id: UUID,
+        category: Category = "Custom",
+        start_us: Timestamp = 0,
+        sample_us: Annotated[int, Field(ge=1000000, le=120000000)] = 60000000,
+    ) -> Learned:
+        """Sample imported reference footage locally. Review confidence and limitations before saving the portable recipe."""
+        request = ReferenceRequest(
+            asset_id=asset_id,
+            start_us=start_us,
+            sample_us=sample_us,
+            mode="performance",
+        )
+        return await api(ctx).request(
+            Learned,
+            "POST",
+            f"/{project_id}/clipping/library/analyze",
+            params={"category": category},
+            json=request.model_dump(mode="json"),
+            deadline=245,
+            timeout=240,
+        )
+
+    @server.tool()
+    async def save_edit_template(ctx: Context, request: SaveTemplate) -> SavedTemplate:
+        """Save or import a media-free template and render its demo. Include id and expected_version to append a version."""
+        return await api(ctx).request(
+            SavedTemplate,
+            "POST",
+            base=LIBRARY,
+            json=request.model_dump(mode="json"),
+            deadline=245,
+            timeout=240,
+        )
+
+    @server.tool()
+    async def list_edit_templates(ctx: Context) -> list[SavedTemplate]:
+        """List latest reusable local templates. Pass template.recipe as plan.recipe to automate_video with a different video."""
+        return await api(ctx).request(list[SavedTemplate], "GET", base=LIBRARY)
+
+    @server.tool()
+    async def export_edit_template(
+        ctx: Context, template_id: UUID, version: int
+    ) -> TechniqueTemplate:
+        """Retrieve an immutable portable template version without media, paths or local links."""
+        return await api(ctx).request(
+            TechniqueTemplate, "GET", f"/{template_id}/{version}", base=LIBRARY
+        )
+
+    @server.tool()
+    async def validate_edit_template(
+        ctx: Context, project_id: UUID, asset_id: UUID, template: TechniqueTemplate
+    ) -> Compatibility:
+        """Check source compatibility, timing constraints and caption requirements before applying a template."""
+        return await call(
+            ctx,
+            Compatibility,
+            "POST",
+            project_id,
+            f"/library/validate/{asset_id}",
+            template,
+        )
+
+    @server.tool()
+    async def apply_edit_template(
+        ctx: Context, project_id: UUID, request: ApplyVersion
+    ) -> TimelineState:
+        """Apply a pinned template version to a video timeline using revision checks and undo history."""
+        return await api(ctx).request(
+            TimelineState,
+            "PUT",
+            f"/{project_id}/clipping/library",
+            json=request.model_dump(mode="json"),
+            deadline=245,
+            timeout=240,
         )
 
     @server.tool()

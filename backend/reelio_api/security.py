@@ -48,7 +48,10 @@ def editor_request(request: Request) -> bool:
 
 
 def _limit(path: str, method: str) -> int:
-    if method == "POST" and re.fullmatch(r"/api/projects/[^/]+/assets/?", path):
+    if method == "POST" and (
+        re.fullmatch(r"/api/projects/[^/]+/assets/?", path)
+        or path == "/api/clipping/library/analyze"
+    ):
         return RAW_LIMIT
     if method == "PUT" and "/clipping/inputs/" in path:
         return INPUTS_LIMIT

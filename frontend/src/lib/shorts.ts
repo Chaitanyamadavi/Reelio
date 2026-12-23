@@ -139,6 +139,14 @@ export async function generateShorts(
   show: (drafts: Draft[], summary: string, pool: Pool) => void, save: (source: Source) => void, target: number, treatment:Treatment,
 ) {
   const {project,asset} = await prepareSource(source,signal,progress,save)
+  const recipe=treatment.options.recipe
+  let cautions=""
+  if(recipe?.origin){
+    const check=await clippingSend<{compatible:boolean;warnings:string[];errors:string[]}>(project,"/library/validate/"+asset.id,
+      {name:recipe.origin.name,recipe:{...recipe,origin:undefined,music_id:undefined}},"POST",signal)
+    if(!check.compatible)throw new Error(check.errors.join(" "))
+    cautions=check.warnings.join(" ")
+  }
   if (treatment.options.whole) {
     progress("Applying template to the entire video")
     const { revision } = await loadTimeline(project,signal)
@@ -149,7 +157,7 @@ export async function generateShorts(
     if (!item?.short) throw new Error(item?.error || "Unable to create video.")
     const candidate:Candidate={id:item.candidate_id,asset_id:asset.id,start_us:0,end_us:asset.duration_us!,
       excerpt:"",components:{},score:0,explanations:["Entire source video"],origin:"custom",selected:true}
-    show([withShort(candidate,item.short)],"",{path:"/whole",revision,alternatives:[],treatment})
+    show([withShort(candidate,item.short)],cautions,{path:"/whole",revision,alternatives:[],treatment})
     return
   }
   if (asset.duration_us != null && asset.duration_us < 15_000_000) {
@@ -175,7 +183,7 @@ export async function generateShorts(
   const pool = {treatment, path, revision:ranked.revision, alternatives:ranked.alternatives ?? []}
   const drafts: Draft[] = []
   const failures: string[] = []
-  const warning = [analysis.speech_unavailable ? "Local transcription stopped. Remaining sections use picture and audio evidence." : "", faces && analysis.sampled_faces === false ? "Speaker tracking unavailable. Using motion or center framing. Install the OpenCV camera extra to enable tracking." : ""].filter(Boolean).join(" ")
+  const warning = [cautions,analysis.speech_unavailable ? "Local transcription stopped. Remaining sections use picture and audio evidence." : "", faces && analysis.sampled_faces === false ? "Speaker tracking unavailable. Using motion or center framing. Install the OpenCV camera extra to enable tracking." : ""].filter(Boolean).join(" ")
   // Small groups let the first pair render while more timelines are built.
   const create = async (items: Candidate[]) => {
     signal.throwIfAborted()

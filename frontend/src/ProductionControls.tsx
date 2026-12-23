@@ -12,15 +12,49 @@ import {
 } from "@/lib/shortTemplates"
 import { modes, type Background } from "@/lib/background"
 import { TemplateVideo } from "@/ReadyTemplates"
+import { useLibrary } from "./lib/templateLibrary"
 import BackgroundEditor from "@/BackgroundEditor"
 
-export function TemplateSelect({ id, choose }: { id: string; choose: (t: Template) => void }) {
+export function TemplateSelect({
+  id,
+  choose,
+  origin,
+}: {
+  id: string
+  choose: (t: Template) => void
+  origin?: EditRecipe["origin"]
+}) {
+  const { templates } = useLibrary()
+  const key = origin ? origin.id + "/" + origin.version : id
   return (
     <div className="look-picker">
-      <TemplateVideo id={id} />
+      <TemplateVideo id={id} saved={origin} />
       <label>
         Production template
-        <select value={id} onChange={(e) => choose(byId[e.target.value])}>
+        <select
+          value={key}
+          onChange={(e) =>
+            choose(
+              byId[e.target.value] ??
+                templates.find((t) => t.saved?.id + "/" + t.saved?.version === e.target.value)!,
+            )
+          }
+        >
+          {origin &&
+            !templates.some((t) => t.saved?.id === origin.id && t.saved.version === origin.version) && (
+              <option value={key}>
+                {origin.name} · v{origin.version}
+              </option>
+            )}
+          {!!templates.length && (
+            <optgroup label="My templates">
+              {templates.map((t) => (
+                <option key={t.saved!.id} value={t.saved!.id + "/" + t.saved!.version}>
+                  {t.name} · v{t.saved!.version}
+                </option>
+              ))}
+            </optgroup>
+          )}
           {groups.map((group) => (
             <optgroup key={group} label={group}>
               {categories[group].map((t) => (
@@ -31,7 +65,7 @@ export function TemplateSelect({ id, choose }: { id: string; choose: (t: Templat
             </optgroup>
           ))}
         </select>
-        <small>{byId[id]?.needs}</small>
+        <small>{origin ? "Custom template · v" + origin.version : byId[id]?.needs}</small>
       </label>
     </div>
   )
@@ -285,7 +319,23 @@ export function LookOptions({
                 const intensity = e.target.value as EditRecipe["intensity"]
                 change({
                   ...look,
-                  recipe: intensity ? { schema_version: 1, intensity, music_id: recipe?.music_id } : undefined,
+                  recipe: intensity
+                    ? {
+                        schema_version: 1,
+                        intensity,
+                        music_id: recipe?.music_id,
+                        ...(recipe?.origin
+                          ? {
+                              origin: recipe.origin,
+                              caption: recipe.caption,
+                              effect: recipe.effect,
+                              shot_interval_ms: recipe.shot_interval_ms,
+                              grade: recipe.grade,
+                              normalize: recipe.normalize,
+                            }
+                          : {}),
+                      }
+                    : undefined,
                 })
               }}
             >
@@ -384,7 +434,9 @@ export function LookOptions({
                 <select
                   value={
                     recipe.typography ??
-                    { minimal: "fade", balanced: "pop", aggressive: "slide", cinematic: "fade" }[recipe.intensity]
+                    { minimal: "fade", balanced: "pop", aggressive: "slide", cinematic: "fade" }[
+                      recipe.intensity
+                    ]
                   }
                   onChange={(e) => patchRecipe({ typography: e.target.value as EditRecipe["typography"] })}
                 >

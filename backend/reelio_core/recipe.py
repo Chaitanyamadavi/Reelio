@@ -5,10 +5,25 @@ from uuid import UUID
 
 from pydantic import Field, StrictBool
 
-from .schema import SchemaV1, Timestamp
+from .schema import Colour, SchemaV1, Timestamp
 from .visual_models import ColorPreset
 
 Intensity = Literal["minimal", "balanced", "aggressive", "cinematic"]
+
+
+class LibraryOrigin(SchemaV1):
+    id: UUID
+    version: int = Field(strict=True, ge=1)
+    name: str = Field(min_length=1, max_length=80)
+
+
+class CaptionLook(SchemaV1):
+    x: int = Field(default=50, strict=True, ge=10, le=90)
+    y: int = Field(default=79, strict=True, ge=10, le=90)
+    size: int = Field(default=42, strict=True, ge=18, le=86)
+    colour: Colour = "#FFFFFF"
+    bold: StrictBool = True
+    outline: int = Field(default=2, strict=True, ge=0, le=8)
 
 
 class EditRecipe(SchemaV1):
@@ -31,6 +46,16 @@ class EditRecipe(SchemaV1):
     music_id: UUID | None = None
     ducking: StrictBool = True
     background: Literal["template", "blur", "fill", "crop"] = "template"
+
+    origin: LibraryOrigin | None = Field(default=None, exclude_if=lambda v: v is None)
+    shot_interval_ms: int | None = Field(
+        default=None, strict=True, ge=900, le=30000, exclude_if=lambda v: v is None
+    )
+    caption: CaptionLook | None = Field(default=None, exclude_if=lambda v: v is None)
+    effect: (
+        Literal["vignette", "film-grain", "glow", "diffusion", "letterbox"] | None
+    ) = Field(default=None, exclude_if=lambda v: v is None)
+    normalize: StrictBool | None = Field(default=None, exclude_if=lambda v: v is None)
 
     def resolve(self):
         minimal = self.intensity == "minimal"

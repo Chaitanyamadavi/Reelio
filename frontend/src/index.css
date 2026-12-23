@@ -546,11 +546,17 @@ body:has(.short-player[data-expanded=true]) { overflow: hidden; }
 .art-preview {width:100%;height:6.4rem;object-fit:cover;border-radius:.6rem}
 .short-setup details {text-align:left}
 
-.home-actions { display:flex;gap:.45rem }
-@media(max-width:680px) {
+.home-actions { display:flex;gap:.45rem;flex-wrap:wrap }
+@media(max-width:850px) {
   .site-header nav { display:none }
-  .home-actions button { padding-inline:.55rem;font-size:.8rem }
+  .home-actions [data-slot=button] { padding-inline:.55rem;font-size:.8rem }
   .site-header {flex-wrap:wrap}
+}
+#template-builder { scroll-margin-top: 6rem; }
+@media(max-width:530px) {
+  .home-actions { width:100%; gap:.3rem }
+  .home-actions [data-slot=button] { flex:1; padding-inline:.25rem; font-size:.75rem }
+  #template-builder, #templates { scroll-margin-top: 8rem; }
 }
 
 .studio {display:grid;gap:1rem;padding:clamp(.85rem,2vw,1.5rem);border:1px solid var(--border);border-radius:1rem;background:white;min-width:0;text-align:left;box-shadow:0 10px 42px #30286f0a}
@@ -631,3 +637,37 @@ body:has(.short-player[data-expanded=true]) { overflow: hidden; }
 .recipe-controls button { justify-self:start; text-decoration:underline; }
 .recipe-controls small { color:var(--muted-foreground); }
 .short-pair[data-compare=true] { grid-template-columns:repeat(2,minmax(0,1fr)); }
+
+.reference-builder {
+  margin: 0 0 1.75rem;
+  padding: clamp(1rem, 3vw, 2rem);
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 1.25rem;
+  font-size: .9rem;
+}
+.learn-heading {display:flex; flex-wrap:wrap; justify-content:space-between; gap:1rem; margin-bottom:1.4rem; align-items:center}
+.reference-builder h3 {font-size:1.6rem; font-weight:650; letter-spacing:-.04em}
+.reference-builder h4 {font-size:1.05rem; font-weight:600}
+.reference-builder :is(p,small) {display:block; color:var(--muted-foreground); line-height:1.5}
+.learn-body {display:grid; grid-template-columns:minmax(0,1fr) minmax(14rem,26%); gap:clamp(1rem,3vw,2rem);align-items:start;min-width:0}
+.learn-editor,.reference-builder aside,.learn-reference {display:grid;gap:1rem;min-width:0}
+.reference-builder aside {padding:1rem; border-radius:1rem; background:var(--muted);overflow-wrap:anywhere;position:sticky;top:1rem}
+.reference-builder aside video {aspect-ratio:9/16;max-height:40vh;max-width:100%;justify-self:center;border-radius:.75rem;background:#161926}
+.learn-reference {padding:1rem; border:1px dashed var(--border);border-radius:.9rem}
+.learn-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(9rem,100%),1fr));gap:.85rem;align-items:end}
+.reference-builder label {display:grid; gap:.4rem; min-width:0; font-weight:500;font-size:.84rem}
+.reference-builder :is(input:not([type=checkbox]), select) {background:var(--background);border:1px solid var(--border);border-radius:.6rem;width:100%;min-width:0;height:2.4rem;padding:.48rem;font-size:.83rem;font-weight:400}
+.reference-builder input::file-selector-button {color:var(--primary); margin-right:.5rem; font-weight:600; cursor:pointer}
+.learn-flags {display:flex; flex-wrap:wrap;gap:.7rem 1rem}
+.reference-builder label:has(input[type=checkbox]) {display:flex;align-items:center;gap:.4rem}
+.learn-evidence summary {cursor:pointer;font-weight:600;color:var(--primary)}
+.learn-evidence>div {display:grid; grid-template-columns:9rem 1fr;gap:.5rem;padding:.6rem 0;border-bottom:1px solid var(--border);font-size:.84rem}
+.reference-builder [role=alert]{color:var(--destructive)}
+.reference-builder .learn-import {max-width:14rem}
+@media(max-width:740px){
+  .learn-body {grid-template-columns:minmax(0,1fr)}
+  .learn-evidence>div {grid-template-columns:1fr}
+  .reference-builder aside {position:static}
+}

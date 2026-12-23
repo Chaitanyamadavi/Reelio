@@ -106,7 +106,9 @@ def _audio(path, work, ffmpeg, start, length, *, has_audio):
     )
 
 
-def _picture(path, work, request, duration, ffmpeg, width, height, control):
+def _picture(
+    path, work, request, duration, ffmpeg, width, height, control, observe=None
+):
     fps = SAMPLE_RATES[request.mode]
     total = max(1, math.ceil(duration * fps / 1_000_000))
     decoded = work / "reference.rgb"
@@ -142,6 +144,8 @@ def _picture(path, work, request, duration, ffmpeg, width, height, control):
     with decoded.open("rb") as stream:
         while len(frame := stream.read(frame_size)) == frame_size:
             control.check()
+            if observe:
+                observe(frame, width, height)
             sample = frame[0::12], frame[1::12], frame[2::12]
             chroma = 0
             for red, green, blue in zip(*sample, strict=True):
@@ -221,7 +225,15 @@ def _median_complete_shot(shots):
 
 
 def analyze_reference(
-    asset, path, request, transcript, control: RenderControl, ffmpeg, report
+    asset,
+    path,
+    request,
+    transcript,
+    control: RenderControl,
+    ffmpeg,
+    report,
+    *,
+    observe=None,
 ):
     if (
         asset.kind != "video"
@@ -251,6 +263,7 @@ def analyze_reference(
                 width,
                 height,
                 control,
+                observe,
             )
         )
         length = min(length, round(count * 1_000_000 / fps))
@@ -343,7 +356,13 @@ def reference_profile(project_id, reference: Reference, name: str) -> Profile:
         raise InvalidEdit(
             "Wait for a completed reference analysis before deriving a style."
         )
-    metrics = reference.metrics
+    return profile_from_metrics(reference.metrics, name).model_copy(
+        update={"reference_id": reference.id, "reference_project_id": project_id}
+    )
+
+
+def profile_from_metrics(metrics: ReferenceMetrics, name: str) -> Profile:
+    """Derive style estimates independently of project storage."""
     typical_shot = metrics.median_shot_us or _median_complete_shot(metrics.shots_us)
     speech_rate = metrics.words_per_minute
     caption_density = None
@@ -380,8 +399,6 @@ def reference_profile(project_id, reference: Reference, name: str) -> Profile:
         else None,
         transitions="cuts" if metrics.cuts else "unobserved",
         provenance="reference",
-        reference_id=reference.id,
-        reference_project_id=project_id,
         confidence={
             "pacing": 0.68 if typical_shot else 0.45 if metrics.cuts else 0.35,
             "camera": 0.52 if metrics.camera_shift is not None else 0,

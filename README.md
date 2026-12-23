@@ -5,6 +5,8 @@ transcribe speech, animate graphics, mix audio, and export a styled MP4 from the
 
 [Working prototype, screenshots and verification](docs/prototype.md)
 
+Open **Ready-to-Go Templates → Build a template** to [learn an editable recipe from a reference video and apply it to other footage](docs/reference-templates.md).
+
 Choose an editing intensity in Ready-to-Go Templates or Generate Shorts to [automate an edit, compare it with the source cut and download the result](docs/advanced-automated-editing.md).
 
 Open **Workflows** inside a project to run and review a clip workflow, approve edits and exports, or resume an interrupted run. See [Persistent workflows and recovery demo](docs/workflow-orchestration.md) for the DAG format, API and MCP tools.

@@ -37,8 +37,8 @@ export function TemplatePanel({
 }) {
   const [look, change] = useState<Look>(() => ({
     // Layout controls own the current background, including custom blur and crop.
-    recipe: recipe ? { ...recipe, background: "template" } : undefined,
     ...initialLook(byId[template ?? ""] ?? byId["classic-blur"], asset, width),
+    recipe: recipe ? { ...recipe, background: "template" } : undefined,
     ...(template
       ? {
           crop: (layout?.framing === "fill" || recipe?.background === "crop") && !background,
@@ -56,7 +56,11 @@ export function TemplatePanel({
       ) : (
         <TemplateSelect
           id={look.template_id!}
-          choose={(t) => change({ ...initialLook(t, asset, look.width!), recipe: look.recipe })}
+          origin={look.recipe?.origin}
+          choose={(t) => {
+            const next = initialLook(t, asset, look.width!)
+            change({ ...next, recipe: next.recipe ?? (look.recipe?.origin ? undefined : look.recipe) })
+          }}
         />
       )}
       <LookOptions

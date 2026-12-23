@@ -138,6 +138,9 @@ def compile_plan(request, asset):
             update={
                 "camera": camera,
                 "grade": recipe.grade or style.grade,
+                "normalize": style.normalize
+                if recipe.normalize is None
+                else recipe.normalize,
                 "transitions": False,
                 "sound_effects": False,
             }
@@ -227,7 +230,11 @@ def current_short(short, project, revision):
             recipe=state.recipe,
             beat_cuts_us=state.beat_cuts_us,
             speed_ramps=len(state.ramps),
-            template=definition.style.name if definition else state.key,
+            template=state.recipe.origin.name
+            if state.recipe and state.recipe.origin
+            else definition.style.name
+            if definition
+            else state.key,
             output=short.output.model_copy(
                 update={"width": t.background.width if t.background else state.width}
             ),
@@ -359,7 +366,9 @@ def restyle(project, look, short=None, signals=(), beats=()):
                 plan.recipe,
                 music.duration_us if music else None,
             )
-            if not cuts and plan.recipe.transitions != "off":
+            if not cuts and (
+                plan.recipe.transitions != "off" or plan.recipe.shot_interval_ms
+            ):
                 cuts = shot_boundaries(
                     clip.source_start_us, clip.source_end_us, signals, plan.recipe
                 )

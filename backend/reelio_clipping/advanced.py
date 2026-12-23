@@ -47,6 +47,25 @@ def shot_boundaries(start, end, signals, recipe=None):
         if recipe
         else 800_000
     )
+    if recipe and recipe.shot_interval_ms:
+        # Prefer a nearby target scene boundary. A camera cut keeps every source
+        # frame when the new footage has no suitable scene change.
+        interval = recipe.shot_interval_ms * 1000
+        points = []
+        cursor = start
+        while len(points) < 12 and cursor + interval <= end - 800_000:
+            target = cursor + interval
+            radius = min(500_000, interval // 4)
+            candidates = (
+                s.start_us
+                for s in signals
+                if s.cuts
+                and abs(s.start_us - target) <= radius
+                and cursor + 800_000 <= s.start_us <= end - 800_000
+            )
+            cursor = min(candidates, key=lambda p: abs(p - target), default=target)
+            points.append(cursor)
+        return points
     cursor = start
     points = []
     for signal in signals:
@@ -73,6 +92,8 @@ def rhythm_cuts(start, end, position, beats, signals, recipe, music_duration=Non
     gap = {"minimal": 6, "balanced": 3.2, "aggressive": 1.7, "cinematic": 4.8}[
         recipe.intensity
     ] * 1e6
+    if recipe.shot_interval_ms:
+        gap = recipe.shot_interval_ms * 1000
     left = position if music_duration else start
     right = left + end - start
     period = music_duration or max(right, 1)
@@ -99,6 +120,18 @@ def rhythm_cuts(start, end, position, beats, signals, recipe, music_duration=Non
 
 
 def animate(style, recipe):
+    if recipe and recipe.caption:
+        caption = recipe.caption
+        style = style.model_copy(
+            update={
+                "x": caption.x,
+                "y": caption.y,
+                "font_size": caption.size,
+                "colour": caption.colour,
+                "font_weight": "bold" if caption.bold else "normal",
+                "outline": caption.outline,
+            }
+        )
     if not recipe or recipe.typography == "template":
         return style
     return style.model_copy(
