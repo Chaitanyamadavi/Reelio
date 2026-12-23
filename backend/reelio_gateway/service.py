@@ -97,6 +97,7 @@ class Gateway:
             "whisper": Whisper(store, transcripts),
             "flite": Speech(ffmpeg),
             "comfyui": Comfy(),
+            "comfy_api": Comfy(),
         }
 
     def _asset(self, project, req):
@@ -137,6 +138,7 @@ class Gateway:
             p
             for p in settings.profiles
             if p.enabled
+            and p.provider != "comfy_api"
             and req.capability in p.capabilities
             and (req.profile is None or req.profile == p.id)
         )

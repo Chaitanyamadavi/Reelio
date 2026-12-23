@@ -671,3 +671,20 @@ body:has(.short-player[data-expanded=true]) { overflow: hidden; }
   .learn-evidence>div {grid-template-columns:1fr}
   .reference-builder aside {position:static}
 }
+
+.generation-menu { margin-bottom:2rem; display:grid; gap:.85rem; }
+.generation-menu h2 { font-size:1.28rem; font-weight:650; margin-right:auto; }
+.generation-menu .shorts-actions a,.generation a:not([data-slot]) {color:#4336ab; font-weight:600; text-decoration:underline; text-underline-offset:.18em}
+.generation-menu > div:last-child {display:grid;gap:.65rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
+.generation-menu > div:last-child a {display:grid;align-content:start;gap:.35rem;border:1px solid var(--border);background:white;padding:1rem;border-radius:.85rem;transition:background .15s}
+.generation-menu > div:last-child a:hover {background:#f0edff;border-color:#a19acd}
+.generation-menu small,.generation small {color:#595977;line-height:1.5}
+.generation > .shorts-actions {justify-content:space-between}
+.gen-status,.gen-shot,.gen-asset,.gen-consent,.gen-take {display:grid;gap:.8rem;min-width:0}
+.gen-status,.gen-consent {padding:1rem;border-radius:.85rem;border:1px solid #bdb4ef;background:#f5f3ff}
+.gen-take {grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center}
+.gen-take video,.gen-player {width:100%;max-height:45vh;object-fit:contain;background:#18152d;border-radius:.8rem}
+.generation .gen-take video {height:auto}
+.gen-asset img,.gen-asset video {max-width:100%;max-height:10rem;object-fit:contain;border-radius:.55rem}
+.generation [role=alert] {overflow-wrap:anywhere}
+@media(max-width:540px){.gen-take {grid-template-columns:1fr}}

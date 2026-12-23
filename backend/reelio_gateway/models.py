@@ -28,7 +28,15 @@ Capability = Literal[
     "video_generation",
 ]
 Provider = Literal[
-    "ollama", "ollama_api", "codex", "claude", "whisper", "flite", "comfyui", "numpy"
+    "ollama",
+    "ollama_api",
+    "codex",
+    "claude",
+    "whisper",
+    "flite",
+    "comfyui",
+    "comfy_api",
+    "numpy",
 ]
 Contract = Literal[
     "screenplay", "recommendation", "brief", "direction", "storyboard", "caption"
@@ -37,7 +45,7 @@ Digest = Annotated[str, Field(pattern="^[a-f0-9]{64}$")]
 Name = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}$")]
 Rate = Annotated[FiniteFloat, Field(ge=0, le=1e6)]
 MEDIA = {"vision", "video", "transcription"}
-EXTERNAL = {"ollama_api", "codex", "claude"}
+EXTERNAL = {"comfy_api", "ollama_api", "codex", "claude"}
 LANGUAGE = ("text", "reasoning", "summary")
 SUPPORT = {
     "numpy": ("summary",),
@@ -48,6 +56,7 @@ SUPPORT = {
     "flite": ("speech",),
     "whisper": ("transcription",),
     "comfyui": ("image_generation", "video_generation"),
+    "comfy_api": ("video_generation",),
 }
 
 
@@ -133,6 +142,7 @@ class Profile(Record):
     cpu: int = Field(1, ge=1, le=1024)
     ram_mib: int = Field(256, ge=1, le=1048576)
     gpu_mib: int = Field(0, ge=0, le=1048576)
+    usd_per_scene: Rate | None = Field(None, exclude_if=lambda v: v is None)
     input_per_million: Rate | None = None
     output_per_million: Rate | None = None
 
@@ -142,7 +152,7 @@ class Profile(Record):
 
     @property
     def endpoint(self):
-        if self.provider == "ollama_api":
+        if self.provider in ("ollama_api", "comfy_api"):
             return self.origin
         if self.provider in {"ollama", "comfyui"}:
             return f"http://127.0.0.1:{self.port or (8188 if self.provider == 'comfyui' else 11434)}"
@@ -153,7 +163,7 @@ class Profile(Record):
         caps = set(self.capabilities)
         if caps - set(SUPPORT[self.provider]) or len(caps) != len(self.capabilities):
             raise ValueError("Invalid provider capabilities.")
-        if self.provider == "ollama_api":
+        if self.provider in ("ollama_api", "comfy_api"):
             if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?", self.origin):
                 raise ValueError("API profiles require a trusted HTTPS origin.")
             if self.origin == "https://ollama.com" and caps & {
@@ -182,7 +192,15 @@ class Profile(Record):
             "kal16",
         }:
             raise ValueError("Unknown Flite voice.")
-        if self.provider == "comfyui" and (
+        if self.provider == "comfy_api" and (
+            self.usd_per_scene is None or self.origin == "https://ollama.com"
+        ):
+            raise ValueError(
+                "Set a trusted generation origin and an estimated price per scene."
+            )
+        if self.provider != "comfy_api" and self.usd_per_scene is not None:
+            raise ValueError("Only remote generation accepts a scene rate.")
+        if self.provider in ("comfyui", "comfy_api") and (
             len(caps) != 1 or not self.model.isidentifier()
         ):
             raise ValueError("Select one output and a local workflow name.")

@@ -4,6 +4,7 @@ import { NewEdit } from "@/AgentEdit"
 import type { Style } from "@/lib/skills"
 import { Button } from "@/components/ui/button"
 
+const GenerationStudio = lazy(() => import("@/GenerationStudio"))
 const Projects = lazy(() => import("@/Projects"))
 
 const statusLabels = {
@@ -20,17 +21,22 @@ const statusColors = {
 
 type HealthStatus = keyof typeof statusLabels
 
+function studioRoute() {
+  return window.location.hash.match(/^#generate(?:\/(new|[0-9a-f-]{36})(?:\/([a-z0-9-]+))?)?$/i)
+}
+
 function editorRoute() {
   return window.location.hash.match(/^#editor(?:\/([0-9a-f-]{36})(\/manual)?)?$/i)
 }
 
 export default function App() {
   const [route, setRoute] = useState(editorRoute)
+  const [studio, setStudio] = useState(studioRoute)
   const [style, setStyle] = useState<Style | null>(null)
   const editor = !!route
 
   useEffect(() => {
-    const navigate = () => setRoute(editorRoute())
+    const navigate = () => { setRoute(editorRoute()); setStudio(studioRoute()) }
     window.addEventListener("hashchange", navigate)
     return () => window.removeEventListener("hashchange", navigate)
   }, [])
@@ -76,6 +82,10 @@ export default function App() {
     window.location.hash = project ? `editor/${project}` : "editor"
     setRoute(editorRoute())
   }
+
+  if (studio) return <Suspense fallback={<p role="status">Opening generation studio…</p>}>
+    <GenerationStudio key={studio[0]} initialProject={studio[1]} target={studio[2]} />
+  </Suspense>
 
   if (editor) return <Suspense fallback={<p className="editor-loading" role="status">Opening editor…</p>}>
     <Projects key={route?.[1]} connection={connection} initialProject={route?.[1]} automation={!route?.[2]} home={() => {

@@ -109,11 +109,13 @@ class Journal:
             ).fetchall()
         return [Run.model_validate_json(row[0]) for row in rows]
 
-    def recent(self, project, offset=0):
+    def recent(self, project, offset=0, *, generation=False):
         with self.connect() as db:
             rows = db.execute(
-                "SELECT id,name,status,updated FROM runs WHERE project=? ORDER BY updated DESC LIMIT 50 OFFSET ?",
-                (str(project), offset),
+                """SELECT id,name,status,updated FROM runs WHERE project=?
+                AND (?=0 OR json_extract(document,'$.workflow.tasks[0].action.kind')='generate')
+                ORDER BY updated DESC LIMIT 50 OFFSET ?""",
+                (str(project), int(generation), offset),
             ).fetchall()
         return [Summary(id=i, name=n, status=s, updated_at=u) for i, n, s, u in rows]
 

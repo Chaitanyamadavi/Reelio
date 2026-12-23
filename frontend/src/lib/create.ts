@@ -108,7 +108,7 @@ export function storyboard(brief: string, shots: Shot[], aspect: Storyboard["asp
 }
 
 // Offline stand-ins let the user check identity, framing and shot timing without an upload.
-export async function mockFrame(seed: string, index: number, reference?: string) {
+export async function illustratedFrame(seed: string, index: number, reference?: string) {
   const canvas = document.createElement("canvas")
   canvas.width = 1280
   canvas.height = 720

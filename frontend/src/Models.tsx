@@ -10,12 +10,13 @@ const labels = {
 type Capability = keyof typeof labels
 const providers = {
   numpy: "Local extractive summary", whisper: "Local Whisper", flite: "FFmpeg Flite", ollama: "Local Ollama",
-  comfyui: "Local ComfyUI", codex: "Codex CLI", claude: "Claude Code", ollama_api: "Ollama HTTPS API",
+  comfyui: "Local ComfyUI", comfy_api:"ComfyUI HTTPS video API", codex: "Codex CLI", claude: "Claude Code", ollama_api: "Ollama HTTPS API",
 }
 type Provider = keyof typeof providers
 type Profile = {
   id: string; provider: Provider; model: string; capabilities: Capability[]; enabled: boolean
   origin: string; port: number | null; cpu: number; ram_mib: number; gpu_mib: number
+  usd_per_scene?: number | null
   input_per_million: number | null; output_per_million: number | null
 }
 type Settings = { profiles: Profile[]; fallback: boolean; cache: boolean }
@@ -31,7 +32,7 @@ type Plan = { digest: string; external: boolean; routes: Profile[]; disclosure: 
 const field = "w-full min-w-0 rounded-lg border bg-background p-2"
 const panel = "grid gap-3 rounded-xl border bg-card p-3"
 const errorMessage = (e: unknown) => e instanceof Error ? e.message : "Could not load models."
-const remote = (p: Profile) => ["codex", "claude", "ollama_api"].includes(p.provider)
+const remote = (p: Profile) => ["codex", "claude", "ollama_api","comfy_api"].includes(p.provider)
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch("/api/models" + path, { cache: "no-store", ...init })
@@ -70,11 +71,11 @@ function SettingsEditor({ onSave }: { onSave: () => void }) {
     update({ profiles: profiles.map((p, i) => i === index ? { ...p, ...changes } : p) })
   }
   function add() {
-    const defaults = { codex: "default", claude: "default", flite: "slt", whisper: "tiny", numpy: "lsa", ollama: "", ollama_api: "", comfyui: "" }
+    const defaults = { codex: "default", claude: "default", flite: "slt", whisper: "tiny", numpy: "lsa", ollama: "", ollama_api: "", comfyui: "",comfy_api:"" }
     let i = 1
     while (profiles.some(p => p.id === next + "-" + i)) i++
     update({ profiles: [...profiles, {
-      id: next + "-" + i, provider: next, model: defaults[next], enabled: true, origin: next === "ollama_api" ? "https://ollama.com" : "",
+      id: next + "-" + i, provider: next, model: defaults[next], enabled: true, origin: next === "ollama_api" ? "https://ollama.com" : next==="comfy_api" ? config?.origins.find(o=>o!=="https://ollama.com")??"" : "",
       port: null, cpu: 1, ram_mib: 256, gpu_mib: 0, input_per_million: null, output_per_million: null,
       capabilities: [support[next][0]],
     }] })
@@ -110,10 +111,11 @@ function SettingsEditor({ onSave }: { onSave: () => void }) {
           <Button size="sm" variant="ghost" onClick={() => update({ profiles: profiles.filter(item => item !== p) })}>Remove</Button>
         </div>
         {["codex", "claude", "numpy"].includes(p.provider) ? <p>{remote(p) ? "Uses the signed-in client and its default model." : "Extracts representative sentences with latent semantic analysis."}</p> :
-          <label>{p.provider === "comfyui" ? "Installed graph name" : "Model or voice"}<input className={field} value={p.model} onChange={e => edit(i, { model: e.target.value })} /></label>}
+          <label>{["comfyui","comfy_api"].includes(p.provider) ? "Installed graph name" : "Model or voice"}<input className={field} value={p.model} onChange={e => edit(i, { model: e.target.value })} /></label>}
         {["ollama", "comfyui"].includes(p.provider) && <label>Loopback port<input className={field} type="number" placeholder={p.provider === "ollama" ? "11434" : "8188"} value={p.port ?? ""} onChange={e => edit(i, { port: Number(e.target.value) || null })} /></label>}
-        {p.provider === "ollama_api" && <>
-          <label>Trusted API origin<select className={field} value={p.origin} onChange={e => edit(i, { origin: e.target.value })}>{config.origins.map(o => <option key={o}>{o}</option>)}</select></label>
+        {(p.provider === "ollama_api" || p.provider==="comfy_api") && <>
+          {p.provider==="comfy_api" && <p>For the generation studio. Configure a trusted bearer-authenticated ComfyUI server in REELIO_MODEL_API_ORIGINS.</p>}
+          <label>Trusted API origin<select className={field} value={p.origin} onChange={e => edit(i, { origin: e.target.value })}>{config.origins.filter(o=>p.provider!=="comfy_api"||o!=="https://ollama.com").map(o => <option key={o}>{o}</option>)}</select></label>
           <p>Changing the origin or model removes its saved key.</p>
           {!config.encrypted_storage ? <p>Set REELIO_GATEWAY_KEY on the server to enable encrypted credentials.</p> :
             <form className="grid gap-2" onSubmit={e => { e.preventDefault(); const form = e.currentTarget; void save(p.id, String(new FormData(form).get("secret"))); form.reset() }}>
@@ -125,7 +127,7 @@ function SettingsEditor({ onSave }: { onSave: () => void }) {
         <div className="grid gap-1 sm:grid-cols-2">{support[p.provider].map(c =>
           <label key={c}><input type={p.provider === "comfyui" ? "radio" : "checkbox"} name={p.id} checked={p.capabilities.includes(c)} onChange={e => edit(i, { capabilities: p.provider === "comfyui" ? [c] : e.target.checked ? [...p.capabilities, c] : p.capabilities.filter(v => v !== c) })} /> {labels[c]}</label>)}</div>
         <div className="grid grid-cols-2 gap-2">
-          {remote(p) ? (["input_per_million", "output_per_million"] as const).map(k => <label key={k}>{k.startsWith("in") ? "Input" : "Output"} USD / 1M tokens<input type="number" min="0" step="any" className={field} placeholder="Unknown" value={p[k] ?? ""} onChange={e => edit(i, { [k]: e.target.value === "" ? null : Number(e.target.value) })} /></label>) :
+          {p.provider==="comfy_api"?<label>Estimated USD per scene<input type="number" required className={field} min="0" step="any" value={p.usd_per_scene??""} onChange={e=>edit(i,{usd_per_scene:e.target.value===""?null:Number(e.target.value)})}/></label>:remote(p) ? (["input_per_million", "output_per_million"] as const).map(k => <label key={k}>{k.startsWith("in") ? "Input" : "Output"} USD / 1M tokens<input type="number" min="0" step="any" className={field} placeholder="Unknown" value={p[k] ?? ""} onChange={e => edit(i, { [k]: e.target.value === "" ? null : Number(e.target.value) })} /></label>) :
             (["cpu", "ram_mib", "gpu_mib"] as const).map(k => <label key={k}>{{ cpu: "CPUs", ram_mib: "RAM (MiB)", gpu_mib: "GPU (MiB)" }[k]}<input type="number" className={field} value={p[k]} onChange={e => edit(i, { [k]: Number(e.target.value) })} /></label>)}
         </div>
       </div>

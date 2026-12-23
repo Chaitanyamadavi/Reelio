@@ -11,7 +11,7 @@ import { seconds } from "@/lib/time"
 type Task = {
   id: string
   needs: string[]
-  action: { kind: "import" | "analyze" | "select" | "edit" | "render" | "export" | "model" | "agent" | "media_index" | "clip_speech"; start_us?: number; end_us?: number; deep?: boolean; role?: keyof typeof roles; inspect?: boolean; asset_id?: string; prompt?: string; capability?: string; treatment?: unknown }
+  action: { kind: "generate" | "import" | "analyze" | "select" | "edit" | "render" | "export" | "model" | "agent" | "media_index" | "clip_speech"; start_us?: number; end_us?: number; deep?: boolean; role?: keyof typeof roles; inspect?: boolean; asset_id?: string; prompt?: string; capability?: string; treatment?: unknown }
 }
 type State = {
   status: string; progress: number; attempts: number; message: string; approved: boolean
@@ -25,7 +25,7 @@ type Run = {
 type Summary = { id: string; name: string; updated_at: number }
 type Entry = { cursor: number; time: number; task_id?: string; message: string }
 
-const titles = { media_index: "Media index", clip_speech: "Clip transcription", agent: "Agent", model: "Model request", import: "Import video", analyze: "Analyze source", select: "Select clip", edit: "Edit timeline", render: "Render preview", export: "Export MP4" }
+const titles = { generate: "Generate scene", media_index: "Media index", clip_speech: "Clip transcription", agent: "Agent", model: "Model request", import: "Import video", analyze: "Analyze source", select: "Select clip", edit: "Edit timeline", render: "Render preview", export: "Export MP4" }
 const describe = (error: unknown) => error instanceof Error ? error.message : "Workflow request failed."
 const active = (status: string) => ["running", "pausing", "cancelling"].includes(status)
 
@@ -157,7 +157,8 @@ function RunDetails({ root, project, id, submit, starting }: { submit: (job: Med
                   <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(data.output, null, 2)}</pre>}
               </>}
             </>}
-            {state.status === "approval" && action.kind !== "model" && <>
+            {action.kind === "generate" && <a className="underline" target="_blank" rel="noopener" href={"#generate/"+project.id+"/"+run.id}>Review in generation studio</a>}
+            {state.status === "approval" && action.kind !== "model" && action.kind !== "generate" && <>
               {action.kind === "media_index" && action.deep && <p>Compute visual embeddings locally with the configured CLIP model.</p>}
               {action.kind === "clip_speech" && <p>Transcribe {seconds(action.start_us!)}–{seconds(action.end_us!)} seconds locally with Whisper.</p>}
               {action.kind === "edit" && <p>Apply the selected cuts and any listed operations as one undoable timeline edit.</p>}

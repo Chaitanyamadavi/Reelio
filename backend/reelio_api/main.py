@@ -29,6 +29,7 @@ from .director import director
 from .director import router as director_router
 from .editing import get_export_jobs
 from .editing import router as editing_router
+from .generation import router as generation_router
 from .models import router as models_router
 from .motion import catalog as motion_catalog
 from .motion import router as motion_router
@@ -90,6 +91,7 @@ app = FastAPI(title="Reelio API", docs_url=None, redoc_url=None, lifespan=lifesp
 app.include_router(router)
 app.include_router(workflows_router)
 app.include_router(models_router)
+app.include_router(generation_router)
 app.include_router(automation_router)
 app.include_router(diagnostics_router)
 app.include_router(editing_router)
