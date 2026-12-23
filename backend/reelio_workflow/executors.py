@@ -70,6 +70,15 @@ class Engines:
                     heavy_work.release()
             case "agent":
                 return self.delegate(ctx), False
+            case "generate":
+                from reelio_gateway.generation import execute_scene
+
+                if not heavy_work.acquire(blocking=False):
+                    raise Busy
+                try:
+                    return execute_scene(self.gateway, ctx)
+                finally:
+                    heavy_work.release()
             case "model":
                 return self.gateway.execute(ctx)
             case "import":

@@ -18,7 +18,7 @@ from .models import Artifact, Resources, Run, Task, TaskState, Workflow
 from .repository import ARTIFACT, Journal
 
 LOG = logging.getLogger(__name__)
-MEDIA = {"media_index", "clip_speech", "analyze", "render", "export"}
+MEDIA = {"generate", "media_index", "clip_speech", "analyze", "render", "export"}
 MAX_WORKERS = 4
 
 
@@ -156,9 +156,9 @@ class Scheduler:
                     or state.status != "approval"
                 ):
                     raise EditConflict("This task is not waiting for approval.")
-                if (
-                    next(t for t in run.workflow.tasks if t.id == task_id).action.kind
-                    == "model"
+                action = next(t for t in run.workflow.tasks if t.id == task_id).action
+                if action.kind == "model" or (
+                    action.kind == "generate" and action.remote
                 ):
                     if not model_grant:
                         raise InvalidEdit("Review the model request first.")
@@ -277,6 +277,10 @@ class Scheduler:
                 state.retry_at = time() + 1
                 continue
             worker = Worker(required, media, Event(), monotonic() + task.timeout_s)
+            # Consume a paid approval durably before calling a provider. Recovery
+            # and retries must wait for another grant even after a process crash.
+            if task.action.kind == "generate" and task.action.remote:
+                state.approved = False
             state.status = "running"
             state.attempts += 1
             state.progress = 0

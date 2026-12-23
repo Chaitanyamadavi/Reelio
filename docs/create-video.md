@@ -1,5 +1,7 @@
 # Reelio creation and draft review
 
+For generated footage, motion graphics and manual takes, choose a workflow in the [Generation studio](generative-video.md). The director below remains available for planning and animating layered scenes.
+
 ## Choose a director
 
 Open **Create Video** and enter a brief, add local media, or do both. **Local rules** produces a starting board without network access. It splits text and picks existing templates. It does not run a language model. Select an installed director for a model-written board. Review the outgoing text and approve that request once. A retry is a separate request. Project IDs, file paths, frames, audio and source files are excluded. Short proposals include the displayed caption excerpts and timing. The client also receives a fixed instruction and the requested response schema. Provider use is subject to the account's terms and quota.
@@ -16,11 +18,11 @@ Reelio validates the response before displaying it. It cannot know the exact cha
 
 Each scene has duration, visual notes, on-screen copy, movement, audio direction, soundtrack and tool. Visual and sound notes are direction for the user or agent. Only explicit layers and assigned audio play. FFmpeg creates simple animated text on black. Remotion animates scene layers, with FFmpeg encoding the final MP4. Layered shots require the optional renderer and a local Chrome installation. For simulated physics or detailed geometry, use Blender offline and import a finished shot. Three.js is better suited to scenes needing interactive camera control or real-time web rendering. Neither engine is required by the native title workflow.
 
-Approve imported or mock frames before assembly. **Animate shot** assembles the board and renders only the selected scene. **Assemble & preview** renders the sequence. To revise one shot, edit its card or use **Revise scene**. Local retry uses the supplied text and changes the treatment. A connected director can propose a replacement after approval. Reassembly keeps unchanged scenes and offsets later scenes when timing changes. **Open editable timeline** exposes the project's scene controls. **Export MP4** explicitly starts the final encode. Unsaved board changes in the creation page are local to that view.
+Approve imported or illustrated frames before assembly. **Animate shot** assembles the board and renders only the selected scene. **Assemble & preview** renders the sequence. To revise one shot, edit its card or use **Revise scene**. Local retry uses the supplied text and changes the treatment. A connected director can propose a replacement after approval. Reassembly keeps unchanged scenes and offsets later scenes when timing changes. **Open editable timeline** exposes the project's scene controls. **Export MP4** explicitly starts the final encode. Unsaved board changes in the creation page are local to that view.
 
 ## Footage provider comparison
 
-No paid footage service is enabled. The test environment had no configured footage API credentials. **Generate mock character** creates an original geometric stand-in, and **Generate mock keyframe** composites an approved local reference over an illustrated background. These are local placeholders for testing identity reuse and animation. They incur no provider charge. Real character consistency and account eligibility have not been measured.
+No paid footage service is enabled. The test environment had no configured footage API credentials. **Draw silhouette** creates an original geometric stand-in, and **Illustrate landscape** composites an approved local reference over an illustrated background. These are local placeholders for testing identity reuse and animation. They incur no provider charge. Real character consistency and account eligibility have not been measured.
 
 | Candidate | Reference workflow | Indicative cost and data handling |
 | --- | --- | --- |

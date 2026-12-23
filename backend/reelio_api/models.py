@@ -27,7 +27,9 @@ def settings(request: Request):
         "origins": sorted(reg.origins),
         "encrypted_storage": reg.cipher is not None,
         "credentials": [
-            p.id for p in config.profiles if p.provider == "ollama_api" and reg.key(p)
+            p.id
+            for p in config.profiles
+            if p.provider in ("ollama_api", "comfy_api") and reg.key(p)
         ],
     }
 

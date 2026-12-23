@@ -1,3 +1,4 @@
+import { modes } from "@/lib/generation"
 import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import {
@@ -13,7 +14,7 @@ import {
 } from "@/lib/projects"
 import { type Storyboard, scenePost, previewScene } from "@/lib/scene"
 import { directorRequest } from "@/lib/director"
-import { type Shot, storyboard, localBoard, mockFrame, templates } from "@/lib/create"
+import { type Shot, storyboard, localBoard, illustratedFrame, templates } from "@/lib/create"
 import { describe, follow, queueLocal } from "@/lib/shorts"
 import DirectorChoice from "@/DirectorChoice"
 
@@ -189,6 +190,14 @@ export default function CreateVideo({ back }: { back: () => void }) {
         ← Generate Shorts
       </Button>
       <h1>Create Video</h1>
+      <section className="generation-menu" aria-label="Generation workflows">
+        <div className="shorts-actions"><h2>Generation studio</h2><a href="#generate">History and models ↗</a></div>
+        <p>Start with local motion graphics, an installed AI model or a finished take.</p>
+        <div>{Object.entries(modes).map(([key,[title,description]])=><a key={key} href={"#generate/new/"+key}>
+          <strong>{title} ↗</strong><small>{description}</small>
+        </a>)}</div>
+      </section>
+      <h2 className="text-xl font-semibold mb-3">Storyboard and scene graphics</h2>
       <div className="studio">
         <fieldset disabled={!!busy}>
           <label>
@@ -260,9 +269,9 @@ export default function CreateVideo({ back }: { back: () => void }) {
             {motion ? "Remotion and FFmpeg" : "FFmpeg titles · Remotion unavailable"}.
           </p>
           <details>
-            <summary>Character reference & keyframes · local mock</summary>
+            <summary>Character reference & keyframes · offline illustration</summary>
             <p>
-              Mock frames are simple illustrations generated on this computer. No provider uploads or fees.
+              These frames are simple illustrations generated on this computer. No provider uploads or fees.
               Approve a reference before using it in a shot.
             </p>
             <div className="control-grid">
@@ -277,8 +286,8 @@ export default function CreateVideo({ back }: { back: () => void }) {
                   }}
                 />
               </label>
-              <Button variant="outline" onClick={() => upload(mockFrame(objective, -1), -1)}>
-                Generate mock character
+              <Button variant="outline" onClick={() => upload(illustratedFrame(objective, -1), -1)}>
+                Draw silhouette
               </Button>
             </div>
             {reference && (
@@ -449,12 +458,12 @@ export default function CreateVideo({ back }: { back: () => void }) {
                       disabled={!motion || (!!reference && !approved)}
                       onClick={() =>
                         upload(
-                          mockFrame(s.visual, i, reference ? assetUrl(project, reference) : undefined),
+                          illustratedFrame(s.visual, i, reference ? assetUrl(project, reference) : undefined),
                           i,
                         )
                       }
                     >
-                      Generate mock keyframe
+                      Illustrate landscape
                     </Button>
                   </div>
                   {asset && (

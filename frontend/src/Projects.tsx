@@ -301,6 +301,9 @@ export default function Projects({ connection, home, initialProject, automation 
       <Button asChild size="sm" variant="outline">
         <a href="#template-builder" target="_blank" rel="noopener">Build a template</a>
       </Button>
+      <Button asChild size="sm" variant="outline">
+        <a href={project ? "#generate/"+project.id : "#generate"} target="_blank" rel="noopener">Generate video</a>
+      </Button>
       {project && <Button type="button" size="sm" variant="secondary" onClick={() => setClipping((previous) => !previous)}>
         {clipping ? "Back to editor" : "Intelligent clipping"}
       </Button>}

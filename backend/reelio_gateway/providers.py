@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic
 from typing import Protocol
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from pydantic import BaseModel
@@ -43,6 +43,7 @@ class Call:
     images: list[str] = field(default_factory=list)
     settings_version: int | None = None
     graph: dict | None = None
+    uploads: dict[tuple[str, str], Path] = field(default_factory=dict)
 
     def check(self):
         if self.stop.is_set():
@@ -361,8 +362,33 @@ class Comfy:
             raise Unavailable()
         prompts[0]["text"] = call.request.prompt
         with httpx.Client(
-            base_url=p.endpoint, trust_env=False, timeout=30, transport=self.transport
+            base_url=p.endpoint,
+            trust_env=False,
+            timeout=30,
+            transport=self.transport,
+            headers={"Authorization": "Bearer " + key} if key else {},
         ) as client:
+            for (node, field_name), path in call.uploads.items():
+                call.check()
+                name = uuid4().hex + path.suffix
+                mime = "video/mp4" if path.suffix == ".mp4" else "image/png"
+                with path.open("rb") as stream:
+                    uploaded = json.loads(
+                        fetch(
+                            client,
+                            "POST",
+                            "/upload/image",
+                            files={"image": (name, stream, mime)},
+                        )
+                    )
+                if (
+                    uploaded.get("name") != name
+                    or uploaded.get("subfolder")
+                    or uploaded.get("type") != "input"
+                ):
+                    raise Unavailable()
+                graph[node]["inputs"][field_name] = name
+            call.check()
             job = str(
                 UUID(
                     json.loads(
@@ -372,7 +398,14 @@ class Comfy:
             )
             end = monotonic() + 600
             while monotonic() < end:
-                call.check()
+                if call.stop.is_set():
+                    # Remove only our pending item. Older servers implement
+                    # /interrupt globally and may be running someone else's graph.
+                    try:
+                        client.post("/queue", json={"delete": [job]}, timeout=3)
+                    except httpx.HTTPError:
+                        pass
+                    call.check()
                 item = json.loads(fetch(client, "GET", "/history/" + job)).get(job)
                 if not item:
                     call.stop.wait(0.5)

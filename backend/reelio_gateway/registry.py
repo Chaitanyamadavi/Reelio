@@ -115,7 +115,7 @@ class Registry:
 
     def configure(self, version, settings: Settings):
         if any(
-            p.provider == "ollama_api" and p.origin not in self.origins
+            p.provider in ("ollama_api", "comfy_api") and p.origin not in self.origins
             for p in settings.profiles
         ):
             raise InvalidEdit("The server has not enabled this API origin.")
@@ -143,7 +143,7 @@ class Registry:
                 (
                     p
                     for p in Settings.model_validate_json(raw).profiles
-                    if p.id == name and p.provider == "ollama_api"
+                    if p.id == name and p.provider in ("ollama_api", "comfy_api")
                 ),
                 None,
             )

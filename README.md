@@ -86,6 +86,10 @@ Vite supplies the same-origin API proxy in development and local preview.
 A standalone static host for the built frontend would need to route
 `/api` to the backend.
 
+## Generation studio
+
+Open **Create Video** on Home or **Generate video** in a project. Build a storyboard from text, photos, screen recordings, existing footage or manual takes. Render motion graphics locally or select a configured generation graph per scene. Review, regenerate, edit and export without intermediate downloads. External jobs require approval for charges and media. See the [Generation studio guide](docs/generative-video.md) for workflows, setup and verification.
+
 ## Automated video production
 
 Select a moving example under **Ready-to-Go Templates**, choose a local recording and click **Create video**. **Entire video** keeps the complete recording. Tracking and montage templates sample the picture for camera movement or shot joins without ranking highlights. Choose **Generate Shorts** instead to pick multiple moments. Horizontal imports default to **Classic Blur** unless you chose another template.

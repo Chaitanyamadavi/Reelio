@@ -15,6 +15,7 @@ from reelio_core.errors import InvalidEdit
 from reelio_core.models import Name
 from reelio_core.schema import Duration, SchemaV1, Timestamp
 from reelio_director.plans import EditAction
+from reelio_gateway.generation_models import Generate, SceneResult
 from reelio_gateway.models import MEDIA, Completion, Inference
 from reelio_intelligence.models import ClipSpeech, Dialogue, Indexed, IndexMedia
 from reelio_render.control import Mode
@@ -70,6 +71,7 @@ Action = Annotated[
     | Render
     | Export
     | Inference
+    | Generate
     | Delegate
     | IndexMedia
     | ClipSpeech,
@@ -101,6 +103,7 @@ class Task(SchemaV1):
     def gated(self):
         return (
             self.approval
+            or (isinstance(self.action, Generate) and self.action.remote)
             or self.action.kind in ("edit", "export", "model", "clip_speech")
             or (self.action.kind == "media_index" and self.action.deep)
         )
@@ -200,6 +203,7 @@ class Workflow(SchemaV1):
                     inputs
                     == {
                         "import": [],
+                        "generate": [],
                         "analyze": ["import"],
                         "media_index": ["import"],
                         "clip_speech": ["import"],
@@ -258,6 +262,7 @@ Artifact = Annotated[
     | Timeline
     | Video
     | Completion
+    | SceneResult
     | Receipt
     | Indexed
     | Dialogue,
