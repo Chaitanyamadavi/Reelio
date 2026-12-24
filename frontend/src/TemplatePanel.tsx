@@ -12,6 +12,7 @@ export function TemplatePanel({
   assets,
   template,
   background,
+  canvasActive,
   width = 720,
   layout,
   recipe,
@@ -28,6 +29,7 @@ export function TemplatePanel({
   background?: Background | null
   layout?: Layout
   recipe?: Look["recipe"] | null
+  canvasActive?: boolean
   width?: 720 | 1080
   disabled: boolean
   quick?: boolean
@@ -64,6 +66,7 @@ export function TemplatePanel({
         />
       )}
       <LookOptions
+        canvasActive={canvasActive}
         key={look.template_id}
         project={project}
         asset={asset}
@@ -143,6 +146,7 @@ export function EditorTemplates({
       {expanded && (
         <TemplatePanel
           key={state.revision}
+          canvasActive={!!t.canvas}
           project={project.id}
           asset={asset}
           assets={project.assets}

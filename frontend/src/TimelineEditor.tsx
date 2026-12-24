@@ -8,6 +8,9 @@ import { editVisual, nameOf } from "@/lib/visual"
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { Download, Redo2, Undo2 } from "lucide-react"
+import CanvasExports from "@/CanvasExports"
+import {projectCanvas,draftTimeline,type Change} from "@/lib/canvas"
+import {editCamera} from "@/lib/camera"
 import ProgramPreview from "@/ProgramPreview"
 import SkillPanel from "@/SkillPanel"
 import DirectorPanel from "@/DirectorPanel"
@@ -89,8 +92,26 @@ export default function TimelineEditor({ project, library, importAudio, automati
   const [saving, setBusy] = useState(false)
   const [draft, draftBackground] = useState<{revision:number; value:Background | null}>()
   const pending = draft && state?.revision === draft.revision ? draft : undefined
-  const busy = saving || !!pending
-  const liveTimeline = pending && state ? {...state.timeline,background:pending.value ?? undefined} : state?.timeline
+  const [framing,setFraming]=useState<{revision:number;edits:Change[]}>()
+  const nextFrame=framing&&framing.revision===state?.revision?framing:undefined
+  const busy = saving || !!pending || !!nextFrame
+  const liveTimeline = nextFrame&&state?nextFrame.edits.reduce(draftTimeline,state.timeline):pending && state ? {...state.timeline,background:pending.value ?? undefined} : state?.timeline
+  useEffect(()=>{
+    if(!nextFrame)return
+    const timer=window.setTimeout(async()=>{
+      setBusy(true)
+      try{
+        let revision = nextFrame.revision
+        for(const change of nextFrame.edits){
+          const next=await editCamera(id,revision,{operation:"canvas",change})
+          revision=next.revision
+          setState(current=>!current||next.revision>=current.revision?next:current)
+        }
+      }catch(e){setError(e instanceof Error?e.message:"Could not save canvas settings.")}
+      finally{setFraming(current=>current===nextFrame?undefined:current);setBusy(false)}
+    },300)
+    return ()=>window.clearTimeout(timer)
+  },[id,nextFrame])
   useEffect(() => {
     if (!pending) return
     const timer = window.setTimeout(async () => {
@@ -307,7 +328,14 @@ export default function TimelineEditor({ project, library, importAudio, automati
       <div className="program-heading"><h2>Edited preview</h2><Button type="button" variant="outline" size="sm" onClick={() => setSeePreview(false)}>Timeline playback</Button></div>
       <video key={currentPreview.url} src={currentPreview.url} controls playsInline preload="metadata" aria-label="Edited preview video" />
     </section> :
-      <ProgramPreview project={project} timeline={liveTimeline} clips={tracks[0]?.clips ?? []} time={Math.min(time, Math.max(span, audioSpan))} span={Math.max(span, audioSpan)} setTime={setTime} playing={playing} setPlaying={setPlaying} revision={state?.revision} mode={mode} onReview={currentPreview ? () => { setPlaying(false); setSeePreview(true) } : undefined} />}
+      <ProgramPreview project={project} timeline={liveTimeline} clips={liveTimeline?.tracks[0]?.clips ?? []} canvasDisabled={saving||!!pending} changeCanvas={state ? edit=>{
+        setError("")
+        // Combine slider updates for the same target, preserving other pending clips.
+        setFraming(current=>{
+          const edits=current?.revision===state.revision?current.edits:[]
+          return {revision:state.revision,edits:[...edits.filter(item=>item.clip_id!==edit.clip_id),edit]}
+        })
+      }:undefined} time={Math.min(time, Math.max(span, audioSpan))} span={Math.max(span, audioSpan)} setTime={setTime} playing={playing} setPlaying={setPlaying} revision={state?.revision} mode={mode} onReview={currentPreview ? () => { setPlaying(false); setSeePreview(true) } : undefined} />}
 
     <aside className="editor-inspector" ref={inspector}>
       <div className="inspector-tabs">
@@ -320,10 +348,11 @@ export default function TimelineEditor({ project, library, importAudio, automati
         error={setError} update={next=>{setSeePreview(false);setState(current=>!current||next.revision>=current.revision?next:current)}}/>}
       {panel === "background" && state?.timeline.production && <ExportPanel projectId={id}
         revision={state.revision} enabled={!busy} mode={mode} preview label="Render template preview" />}
-      {panel === "background" && state && <BackgroundEditor value={liveTimeline?.background} assets={assets} disabled={saving}
+      {panel === "background" && state && <BackgroundEditor canvas={!!liveTimeline?.canvas} value={liveTimeline?.background} assets={assets} disabled={saving||!!nextFrame}
         change={value => {setSeePreview(false);setError("");draftBackground({revision:state.revision,value})}}/>}
       <div hidden={!showExport} className="export-controls">
         <h2>Preview and export</h2>
+        {state&&<CanvasExports key={state.revision} project={id} revision={state.revision} {...projectCanvas(project,state.timeline)} disabled={busy||(!clips.length&&!sceneSpan)}/>}
         {state && !clips.length && !audioSpan && !sceneSpan && <p>Add a clip or scene to the timeline first.</p>}
         <ExportPanel visible={showExport} projectId={id} revision={state?.revision ?? 0} enabled={!!state && (clips.length > 0 || audioSpan > 0 || sceneSpan > 0) && !busy} mode={library ? mode : undefined} />
         <ExportPanel visible={showExport} projectId={id} revision={state?.revision ?? 0} enabled={!!state && (clips.length > 0 || audioSpan > 0 || sceneSpan > 0) && !busy} mode={library ? mode : undefined} preview />

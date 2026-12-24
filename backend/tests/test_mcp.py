@@ -161,6 +161,8 @@ TOOL_NAMES = {
     "list_camera_presets",
     "auto_reframe",
     "set_output_aspect_ratio",
+    "set_video_canvas",
+    "export_aspect_ratios",
     "apply_beat_synced_camera",
     "preview_camera",
     "get_audio_mix",
@@ -427,6 +429,14 @@ def test_stdio_discovery_projects_and_input_validation(local_api):
                 remove=True,
             )
             assert removed.get("background") is None and removed["revision"] == 6
+            canvas = await call(
+                session,
+                "set_video_canvas",
+                project_id=identifier,
+                revision=6,
+                change={"canvas": {"aspect": "3:2", "edge": 720}},
+            )
+            assert canvas["revision"] == 7 and canvas["canvas"]["aspect"] == "3:2"
             await fails(
                 session,
                 "import_media",
@@ -1387,5 +1397,102 @@ def test_stdio_workflow_submission_progress_and_control(local_api, synthetic_vid
                 session, "search_media", **scope, request={"query": "cyan"}
             )
             assert page["matches"][0]["asset_id"] == asset["id"]
+
+    asyncio.run(exercise())
+
+
+def test_stdio_canvas_variants_share_revision(local_api, synthetic_video, tmp_path):
+    source, _, ffprobe = synthetic_video
+
+    async def exercise():
+        async with (
+            connect(local_api, source.parent) as session,
+            httpx.AsyncClient(base_url=local_api, trust_env=False) as api,
+        ):
+            project = (await call(session, "create_project", name="Variants"))["id"]
+            asset = await call(
+                session, "import_media", project_id=project, source_path=str(source)
+            )
+            edit = await call(
+                session,
+                "add_clip",
+                project_id=project,
+                revision=0,
+                asset_id=asset["id"],
+            )
+            run = await call(
+                session,
+                "export_aspect_ratios",
+                project_id=project,
+                revision=edit["revision"],
+                request_id=str(uuid4()),
+                canvases=[
+                    {
+                        "aspect": "custom",
+                        "width": 144,
+                        "height": 144,
+                        "framing": {"mode": "smart"},
+                    },
+                    {
+                        "aspect": "custom",
+                        "width": 144,
+                        "height": 96,
+                        "framing": {"mode": "fit"},
+                    },
+                ],
+            )
+            base = f"/api/projects/{project}/workflows/{run['id']}/tasks"
+            approved = set()
+            deadline = monotonic() + 40
+            while run["status"] != "succeeded":
+                assert (
+                    run["status"] not in ("failed", "cancelled")
+                    and monotonic() < deadline
+                ), run
+                for key, task in run["tasks"].items():
+                    if task["status"] == "approval" and key not in approved:
+                        assert key in ("export1", "export2")
+                        (
+                            await api.post(
+                                f"{base}/{key}/approve",
+                                headers={
+                                    "origin": local_api,
+                                    "sec-fetch-site": "same-origin",
+                                },
+                            )
+                        ).raise_for_status()
+                        approved.add(key)
+                await asyncio.sleep(0.15)
+                run = await call(
+                    session, "get_workflow", project_id=project, run_id=run["id"]
+                )
+            assert approved == {"export1", "export2"}
+            for i, height in enumerate((144, 96), 1):
+                path = tmp_path / f"version-{i}.mp4"
+                path.write_bytes(
+                    (await api.get(f"{base}/export{i}/video"))
+                    .raise_for_status()
+                    .content
+                )
+                assert (
+                    subprocess.check_output(
+                        [
+                            ffprobe,
+                            "-v",
+                            "error",
+                            "-select_streams",
+                            "v:0",
+                            "-show_entries",
+                            "stream=width,height",
+                            "-of",
+                            "csv=p=0",
+                            path,
+                        ],
+                        text=True,
+                    ).strip()
+                    == f"144,{height}"
+                )
+            current = await call(session, "get_camera_effects", project_id=project)
+            assert current["revision"] == edit["revision"] and not current.get("canvas")
 
     asyncio.run(exercise())

@@ -13,7 +13,8 @@ from uuid import UUID
 
 from reelio_core.audio_models import AudioMix
 from reelio_core.camera import apply_layout, output_resolution
-from reelio_core.camera_models import CameraEffect, OutputLayout
+from reelio_core.camera_models import CameraEffect, FramingOverride, OutputLayout
+from reelio_core.canvas import camera_for, canvas_size
 from reelio_core.cut import clip_duration, clip_end, ordered_clips, validate_no_overlaps
 from reelio_core.errors import InvalidEdit, UnsupportedExport
 from reelio_core.models import MediaAsset, Project, Resolution, TextStyle
@@ -57,6 +58,7 @@ class Segment:
     camera: CameraEffect | None = None
     ramp: SpeedRamp | None = None
     stabilize: bool = False
+    framing: FramingOverride | None = None
 
     @property
     def frames(self) -> int:
@@ -182,7 +184,10 @@ def build_plan(
         caption_resolution = Resolution(
             width=background.width, height=background.width * 16 // 9
         )
-    if background or template:
+    settings = project.timeline.canvas if not (original_frame or audio_only) else None
+    if settings:
+        caption_resolution = canvas_size(project)
+    if background or template or settings:
         # Single-clock sources keep their native rational frame rate. Mixed
         # clocks keep the project's chosen rate.
         used = {clip.asset_id for track in tracks for clip in track.clips}
@@ -246,6 +251,14 @@ def build_plan(
     clip_starts = {}
     cursor = 0
     for clip in clips:
+        frame = (
+            None
+            if original_frame or audio_only
+            else clip.framing or (settings.framing if settings else None)
+        )
+        camera = camera_for(clip, frame, cameras.get(clip.id))
+        if camera and camera.framing == "split":
+            frame = None
         asset = assets[clip.asset_id]
         if asset.kind != "video" or asset.duration_us is None:
             raise UnsupportedExport(
@@ -267,11 +280,14 @@ def build_plan(
                 clip.source_start_us,
                 clip_duration(clip),
                 clip.id,
-                None if background and not recipe else cameras.get(clip.id),
+                None
+                if background and not recipe and (not frame or frame.mode == "inherit")
+                else camera,
                 ramps.get(clip.id),
                 bool(
                     recipe and recipe.stabilize and not (audio_only or original_frame)
                 ),
+                frame,
             )
         )
         clip_starts[clip.id] = start
@@ -611,7 +627,13 @@ def _render_segment(
         # One-pass block motion compensation before either portrait layer.
         video_trim += "deshake=rx=16:ry=16:edge=mirror:blocksize=8:search=less,"
     background_inputs = []
-    if plan.background and segment.asset:
+    framing_mode = segment.framing.mode if segment.framing else "inherit"
+    composite = segment.asset and (
+        framing_mode == "manual"
+        or plan.background
+        and framing_mode in ("inherit", "fit")
+    )
+    if composite:
         background_inputs, framing = compose_background(
             plan, segment, video.parent, media_path, 1 if has_source else 2
         )
@@ -620,6 +642,8 @@ def _render_segment(
         # FFmpeg autorotates on decode. Keep the entire upright raster and its
         # pixel aspect ratio, including anamorphic sources.
         framing = "format=yuv420p"
+    elif framing_mode == "stretch" and segment.asset:
+        framing = f"scale={width}:{height},setsar=1,format=yuv420p"
     elif segment.camera:
         source_size = segment.asset.resolution if segment.asset else None
         framing = camera_filters(
@@ -697,7 +721,7 @@ def _render_segment(
             str(script),
         ]
         picture = f"[{label}]"
-    elif plan.background and segment.asset:
+    elif composite:
         script = video.with_suffix(".background")
         script.write_text(f"[0:V:0]{video_filters}[portrait]", encoding="ascii")
         filter_options = [

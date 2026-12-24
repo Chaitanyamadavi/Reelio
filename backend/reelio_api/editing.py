@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
+from reelio_core.camera_models import Canvas
 from reelio_core.cut import CutBatch, CutOperation, TimelineState
 from reelio_core.models import Timestamp
 from reelio_render.control import Mode
@@ -31,6 +32,10 @@ class RevisionRequest(BaseModel):
 
 class ExportRequest(RevisionRequest):
     mode: Mode = "eco"
+
+
+class DeliveryRequest(ExportRequest):
+    canvas: Canvas | None = None
 
 
 class EditRequest(RevisionRequest):
@@ -88,9 +93,11 @@ def create_source_proxy(
 
 @router.post("/exports", status_code=202)
 def start_export(
-    project_id: UUID, body: ExportRequest, projects: Store, exports: Jobs
+    project_id: UUID, body: DeliveryRequest, projects: Store, exports: Jobs
 ) -> ExportStatus:
-    return exports.start(projects, project_id, body.revision, mode=body.mode)
+    return exports.start(
+        projects, project_id, body.revision, mode=body.mode, canvas_override=body.canvas
+    )
 
 
 @router.get("/exports")

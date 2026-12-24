@@ -16,12 +16,20 @@ from reelio_api.camera import (
     PresetOptions,
     Reframe,
     SetAspect,
+    SetCanvas,
     SetKeyframes,
     SetTransform,
     TrackCamera,
     TrackingPage,
 )
-from reelio_core.camera_models import Aspect, CameraEffect, CameraKeyframe
+from reelio_core.camera_models import (
+    Aspect,
+    CameraEffect,
+    CameraKeyframe,
+    Canvas,
+    FramingOverride,
+)
+from reelio_core.canvas import CanvasChange
 from reelio_core.cut import TimelineState
 from reelio_core.schema import Timestamp
 from reelio_render.control import Mode
@@ -36,11 +44,14 @@ Limit = Annotated[int, Field(ge=1, le=100)]
 
 class CameraReceipt(BaseModel):
     revision: int
+    canvas: Canvas | None = None
     effect_count: int
     output_aspect_ratio: Aspect | None
 
 
 class EffectPage(BaseModel):
+    clip_framing: FramingOverride | None = None
+    canvas: Canvas | None = None
     revision: int
     output_aspect_ratio: Aspect | None
     effects: list[CameraEffect]
@@ -64,9 +75,17 @@ def register_camera_tools(
         )
         return CameraReceipt(
             revision=state.revision,
+            canvas=state.timeline.canvas,
             effect_count=len(state.timeline.camera),
             output_aspect_ratio=state.timeline.output_aspect_ratio,
         )
+
+    @server.tool()
+    async def set_video_canvas(
+        ctx: Context, project_id: UUID, revision: Timestamp, change: CanvasChange
+    ) -> CameraReceipt:
+        """Set aspect, short edge or custom dimensions and optional background. Use framing.mode fit, fill, stretch, smart (track faces/motion), or manual (x/y centre offsets in canvas units and scale relative to fit). Supply clip_id for a clip override, reset to clear it. One undoable revision."""
+        return await edit(ctx, project_id, revision, SetCanvas(change=change))
 
     @server.tool()
     async def analyze_subjects(
@@ -133,6 +152,7 @@ def register_camera_tools(
         ]
         points = effects[0].keyframes if clip_id is not None and effects else ()
         page = EffectPage(
+            canvas=state.timeline.canvas,
             revision=state.revision,
             output_aspect_ratio=state.timeline.output_aspect_ratio,
             effects=[
@@ -143,6 +163,15 @@ def register_camera_tools(
             ],
         )
         if clip_id is not None:
+            page.clip_framing = next(
+                (
+                    c.framing
+                    for t in state.timeline.tracks
+                    for c in t.clips
+                    if c.id == clip_id
+                ),
+                None,
+            )
             page.keyframes = list(points[offset : offset + limit])
         remaining = len(effects) if clip_id is None else len(points)
         page.next_offset = offset + limit if offset + limit < remaining else None

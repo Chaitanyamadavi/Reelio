@@ -718,7 +718,8 @@ def apply_templates(
                 if recipe
                 else ()
             )
-            if short.analysis_id and (look.template_id or recipe):
+            smart = look.canvas and look.canvas.framing.mode == "smart"
+            if short.analysis_id and (look.template_id or recipe or smart):
                 rows = db.execute(
                     "SELECT signals FROM chunk WHERE job=? AND asset=? AND start<? AND end>? ORDER BY start",
                     (
@@ -731,16 +732,23 @@ def apply_templates(
                 signals = [
                     signal for row in rows for signal in SIGNALS.validate_json(row[0])
                 ]
-            elif recipe or look.template_id and not (look.background or look.crop):
+            elif (
+                smart
+                or recipe
+                or look.template_id
+                and not (look.background or look.crop)
+            ):
                 definition = REGISTRY.get(
                     look.template_id or short.template_id or "clean-captions"
                 )
-                if definition and (recipe or not definition.background):
+                if definition and (smart or recipe or not definition.background):
                     signals = camera_samples(
                         projects,
                         repo,
                         _asset(projects, project_id, short.asset_id),
-                        definition.style,
+                        definition.style.model_copy(update={"camera": "auto"})
+                        if smart
+                        else definition.style,
                         os.environ.get("REELIO_FFMPEG", "ffmpeg"),
                         recipe=recipe,
                     )

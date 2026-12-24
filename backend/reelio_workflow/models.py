@@ -11,6 +11,7 @@ from pydantic import (
     model_validator,
 )
 
+from reelio_core.camera_models import Canvas
 from reelio_core.errors import InvalidEdit
 from reelio_core.models import Name
 from reelio_core.schema import Duration, SchemaV1, Timestamp
@@ -54,11 +55,13 @@ class Edit(SchemaV1):
 
 
 class Render(SchemaV1):
+    canvas: Canvas | None = Field(default=None, exclude_if=lambda v: v is None)
     kind: Literal["render"] = "render"
     mode: Mode = "eco"
 
 
 class Export(SchemaV1):
+    canvas: Canvas | None = Field(default=None, exclude_if=lambda v: v is None)
     kind: Literal["export"] = "export"
     mode: Mode = "eco"
 

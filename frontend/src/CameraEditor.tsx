@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import ExportPanel from "@/ExportPanel"
 import { Button } from "@/components/ui/button"
-import { aspects, cancelTracking, defaultPose, defaultRegion, easings, editCamera, movements, outputSize, startTracking, trackingStatus,
+import {projectCanvas} from "@/lib/canvas"
+import { aspects, cancelTracking, defaultPose, defaultRegion, easings, editCamera, movements, startTracking, trackingStatus,
   type Aspect, type CameraKeyframe, type Ease, type Framing, type Region, type TrackingJob, type TrackingSettings } from "@/lib/camera"
 import { startCameraPreview, type Project, type RenderMode, type TimelineState } from "@/lib/projects"
 import { seconds, timestamp } from "@/lib/time"
@@ -50,7 +51,7 @@ export default function CameraEditor({ project, state, selectedId, mode, onEdite
 }) {
   const [clipId, setClipId] = useState(selectedId || "")
   const [framing, setFraming] = useState<Framing>("center")
-  const [aspect, setAspect] = useState<Aspect>(state.timeline.output_aspect_ratio ?? "9:16")
+  const [aspect, setAspect] = useState<Aspect>(()=>{const a=state.timeline.canvas?.aspect;return a&&a!=="original"&&a!=="custom"?a:state.timeline.output_aspect_ratio??"9:16"})
   const [subjectId, setSubjectId] = useState(0)
   const [job, setJob] = useState<TrackingJob>()
   const [busy, setBusy] = useState(false)
@@ -61,7 +62,7 @@ export default function CameraEditor({ project, state, selectedId, mode, onEdite
   const clips = (state.timeline.tracks[0]?.clips ?? []).filter((clip) => project.assets.some((asset) => asset.id === clip.asset_id && asset.kind === "video"))
   const clip = clips.find((item) => item.id === clipId) ?? clips[0]
   const active = state.timeline.camera?.find((effect) => effect.clip_id === clip?.id)
-  const dimensions = outputSize(project.settings.resolution, state.timeline.output_aspect_ratio)
+  const dimensions = projectCanvas(project,state.timeline)
   const relevant = job && clip && job.asset_id === clip.asset_id
     && job.start_us === clip.source_start_us && job.end_us === clip.source_end_us ? job : undefined
 
@@ -190,7 +191,7 @@ export default function CameraEditor({ project, state, selectedId, mode, onEdite
         <div className="flex flex-wrap gap-2">
           <Button size="sm" disabled={!clip}>Auto reframe</Button>
           <Button size="sm" type="button" variant="outline" onClick={() => void operationRun((controller) => edit({ operation: "aspect", aspect }, controller))}>Set aspect only</Button>
-          {state.timeline.output_aspect_ratio && <Button size="sm" type="button" variant="ghost"
+          {(state.timeline.output_aspect_ratio||state.timeline.canvas) && <Button size="sm" type="button" variant="ghost"
             onClick={() => void operationRun((controller) => edit({ operation: "aspect", aspect: null }, controller))}>Project aspect</Button>}
         </div>
       </form>

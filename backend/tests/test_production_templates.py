@@ -171,3 +171,29 @@ def test_switch_preserves_splits_and_attaches_custom_media(source):
     restored = apply(template_id="classic-blur")
     assert not restored.get("motion") and not restored.get("transitions")
     assert restored["background"]["mode"] == "blur"
+
+
+def test_canvas_batch_preserves_template_and_cuts(source):
+    from reelio_render.ffmpeg import build_plan
+
+    api, root, _, _ = source
+    drafts = [
+        create(source, key, canvas={"aspect": "4:5", "edge": 720})
+        for key in ("classic-blur", "full-screen-crop")
+    ]
+    items = [dict(project_id=d["project_id"], revision=d["revision"]) for d in drafts]
+    before = [timeline(api, d["project_id"]) for d in drafts]
+    assert all(d["canvas"]["aspect"] == "4:5" for d in drafts)
+    response = api.put(
+        root + "/templates",
+        json={"items": items, "look": {"canvas": {"aspect": "3:2", "edge": 720}}},
+    ).raise_for_status()
+    for old, draft in zip(before, response.json()["items"], strict=True):
+        saved = projects.store.load(UUID(draft["project_id"]))
+        assert draft["canvas"]["aspect"] == "3:2"
+        assert saved.timeline.model_dump(mode="json")["tracks"] == old["tracks"]
+        assert saved.timeline.production.key == old["production"]["key"]
+        assert build_plan(saved).resolution.model_dump() == {
+            "width": 1080,
+            "height": 720,
+        }

@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from reelio_clipping.analysis import track_canvas
 from reelio_core.camera import (
     DEFAULT_MOVEMENT,
     PRESETS,
@@ -19,6 +20,7 @@ from reelio_core.camera_models import (
     Aspect,
     CameraEffect,
     CameraKeyframe,
+    Canvas,
     Ease,
     Framing,
     Margin,
@@ -29,6 +31,7 @@ from reelio_core.camera_models import (
     Transform,
     Unit,
 )
+from reelio_core.canvas import CanvasChange, canvas_edit
 from reelio_core.cut import TimelineState
 from reelio_core.errors import InvalidEdit
 from reelio_core.models import Project, Timeline
@@ -133,8 +136,14 @@ class ApplyPreset(PresetOptions):
     clip_id: UUID
 
 
+class SetCanvas(Command):
+    operation: Literal["canvas"] = "canvas"
+    change: CanvasChange
+
+
 CameraOperation = Annotated[
-    SetTransform
+    SetCanvas
+    | SetTransform
     | SetKeyframes
     | DeleteEffect
     | SetAspect
@@ -244,11 +253,7 @@ def preset_timeline(
     )
     if aspect != project.timeline.output_aspect_ratio:
         project = project.model_copy(
-            update={
-                "timeline": project.timeline.model_copy(
-                    update={"output_aspect_ratio": aspect}
-                )
-            }
+            update={"timeline": aspect_edit(project.timeline, aspect)}
         )
     if options.tracking:
         command = TrackCamera(
@@ -313,13 +318,27 @@ def preset_timeline(
     return replace_camera(project, effect)
 
 
+def aspect_edit(timeline, aspect):
+    # Legacy camera presets should adjust an explicit canvas without
+    # losing its fit or manual transform.
+    previous = timeline.canvas
+    canvas = (
+        Canvas(aspect=aspect, edge=previous.edge, framing=previous.framing)
+        if previous and aspect
+        else None
+    )
+    return timeline.model_copy(update={"output_aspect_ratio": aspect, "canvas": canvas})
+
+
 def edit_camera(
     project: Project, command: CameraOperation, media_path: Path | None = None
 ) -> Timeline:
     timeline = project.timeline
     match command:
+        case SetCanvas():
+            return canvas_edit(project, command.change)
         case SetAspect():
-            return timeline.model_copy(update={"output_aspect_ratio": command.aspect})
+            return aspect_edit(timeline, command.aspect)
         case SetTransform():
             return replace_camera(project, command.effect)
         case DeleteEffect():
@@ -383,11 +402,7 @@ def edit_camera(
                     safe_margin=command.safe_margin,
                 )
             project = project.model_copy(
-                update={
-                    "timeline": timeline.model_copy(
-                        update={"output_aspect_ratio": command.aspect}
-                    )
-                }
+                update={"timeline": aspect_edit(timeline, command.aspect)}
             )
         case BeatCamera():
             effect = _sync(project, command, media_path)
@@ -414,6 +429,11 @@ def apply_edit(project_id: UUID, body: CameraRequest, store: Store) -> TimelineS
         path = store.media_path(project_id, asset.id)
     try:
         timeline = edit_camera(project, command, path)
+        if isinstance(command, SetCanvas):
+            timeline = track_canvas(
+                project, timeline, store, os.environ.get("REELIO_FFMPEG", "ffmpeg")
+            )
+            Project.model_validate({**dict(project), "timeline": timeline})
     except ValidationError as error:
         raise InvalidEdit(
             error.errors()[0]["msg"].removeprefix("Value error, ")

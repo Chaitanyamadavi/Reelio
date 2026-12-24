@@ -240,6 +240,13 @@ def _split_clip(project: Project, operation: SplitClip) -> Timeline:
         timeline_start_us=position,
         source_start_us=cut,
     )
+    if clip.subject_path:
+        right = _update_clip(
+            right,
+            subject_path=clip.subject_path.model_copy(
+                update={"id": uuid4(), "clip_id": right.id}
+            ),
+        )
     if _asset(project, clip.asset_id).kind == "image":
         right = _update_clip(
             right, source_start_us=0, source_end_us=clip.source_end_us - cut

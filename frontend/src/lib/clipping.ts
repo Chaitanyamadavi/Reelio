@@ -31,6 +31,7 @@ export type StyleEntry = { id: string; style: Style }
 export type Variant = "vertical" | "horizontal"
 export type Layout = { showcase?: import("./shortTemplates").Showcase | null; facecam_id?:string | null; framing: "timeline" | "fit" | "fill" | "split"; x: number; y: number; caption_y?: number | null }
 export type Short = {
+  canvas?: import('./canvas').Canvas
   recipe?:import("./shortTemplates").EditRecipe | null
   beat_cuts_us?:number[]
   speed_ramps?:number

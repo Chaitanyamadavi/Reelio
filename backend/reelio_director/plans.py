@@ -321,6 +321,12 @@ def validate_brief(project, brief):
 
 
 def output_settings(project: Project, requested: Format) -> ProjectSettings:
+    if project.timeline.canvas:
+        from reelio_core.canvas import canvas_size
+
+        return ProjectSettings(
+            resolution=canvas_size(project), frame_rate=requested.frame_rate
+        )
     base = requested.resolution or output_resolution(
         project.settings.resolution, requested.aspect
     )
@@ -692,7 +698,12 @@ def apply_operation(project, operation, brief, store, transcripts):
                 raise InvalidEdit(
                     "Run tracking or beat analysis explicitly and use the saved camera trajectory in the plan."
                 )
-            return edit_camera(project, operation.edit)
+            edited = edit_camera(project, operation.edit)
+            if operation.edit.operation == "canvas":
+                from reelio_clipping.analysis import track_canvas
+
+                return track_canvas(project, edited, store)
+            return edited
         case Visual():
             if isinstance(operation.edit, AutoGrade):
                 raise InvalidEdit(
@@ -782,6 +793,16 @@ def _asset_use(timeline):
                     found[
                         (clip.asset_id, clip.source_start_us, clip.source_end_us)
                     ] += 1
+    if timeline.background and timeline.background.asset_id:
+        found[(timeline.background.asset_id, 0, 0)] += 1
+    layout = timeline.production.layout if timeline.production else None
+    if layout:
+        if layout.facecam_id:
+            found[(layout.facecam_id, 0, 0)] += 1
+        if layout.showcase:
+            for asset in (layout.showcase.artwork_id, layout.showcase.avatar_id):
+                if asset:
+                    found[(asset, 0, 0)] += 1
     for scene in timeline.scenes:
         for layer in scene.layers:
             if layer.asset_id:

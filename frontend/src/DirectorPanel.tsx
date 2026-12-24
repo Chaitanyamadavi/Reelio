@@ -12,6 +12,7 @@ const field = "min-w-0 w-full rounded-md border bg-background px-2 py-1.5 text-s
 const stack = "grid gap-2 border-t pt-3"
 const active = new Set(["queued", "running"])
 const aspectSizes: Record<string, [number, number]> = {
+  "2:3":[1080,1620], "3:2":[1620,1080], "4:3":[1440,1080], "21:9":[2520,1080],
   "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1080, 1080], "4:5": [1080, 1350],
 }
 const time = (us: number) => `${(us / 1e6).toFixed(2)} s`

@@ -5,6 +5,8 @@ transcribe speech, animate graphics, mix audio, and export a styled MP4 from the
 
 [Working prototype, screenshots and verification](docs/prototype.md)
 
+Choose a ratio above the preview or in Generate Shorts to [reframe a project, adjust individual clips and export several sizes](docs/aspect-ratios.md).
+
 Open **Ready-to-Go Templates → Build a template** to [learn an editable recipe from a reference video and apply it to other footage](docs/reference-templates.md).
 
 Choose an editing intensity in Ready-to-Go Templates or Generate Shorts to [automate an edit, compare it with the source cut and download the result](docs/advanced-automated-editing.md).
@@ -19,7 +21,7 @@ For local inference, optional signed-in providers, and external transmission con
 
 ## Local installation
 
-Use the npm CLI to run the compiled browser editor and backend from a single loopback address. The CLI uses an isolated Python environment and keeps projects outside npm caches. Choose a Shorts category, upload a video and pick a template for up to 15 editable clips in 9:16 and 16:9. No prompt, account or model download is required. Manual editing, templates and optional agent-assisted editing are also available. [Browser-led editing guide](docs/automation-first.md)
+Use the npm CLI to run the compiled browser editor and backend from a single loopback address. The CLI uses an isolated Python environment and keeps projects outside npm caches. Choose a Shorts category, upload a video and pick a template for up to 15 editable clips in standard or custom aspect ratios. No prompt, account or model download is required. Manual editing, templates and optional agent-assisted editing are also available. [Browser-led editing guide](docs/automation-first.md)
 
 ```sh
 npm ci

@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 
 from pydantic import Field
 
-from .camera import output_resolution
+from .canvas import canvas_size
 from .cut import clip_end
 from .errors import InvalidEdit
 from .models import Project, Timeline
@@ -183,9 +183,7 @@ def make_scene(
 ) -> Scene:
     duration = options.duration_us
     brand = options.brand or project.timeline.brand or Brand()
-    size = output_resolution(
-        project.settings.resolution, project.timeline.output_aspect_ratio
-    )
+    size = canvas_size(project)
     width, height = min(3840, max(64, size.width)), min(3840, max(64, size.height))
     title = options.title.strip()
     subtitle = options.subtitle.strip()

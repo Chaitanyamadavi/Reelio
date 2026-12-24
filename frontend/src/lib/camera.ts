@@ -1,9 +1,9 @@
 import type { CSSProperties } from "react"
 import { request, type RenderMode, type TimelineState } from "@/lib/projects"
 
-export const aspects = ["16:9", "9:16", "1:1", "4:5"] as const
+export const aspects = ["16:9", "9:16", "1:1", "4:5","2:3","3:2","4:3","21:9"] as const
 export type Aspect = (typeof aspects)[number]
-export type Framing = "fit" | "center" | "face" | "subject" | "manual"
+export type Framing = "fit" | "center" | "face" | "subject" | "manual" | "split"
 export type Region = { x: number; y: number; width: number; height: number }
 export type Pose = { x: number; y: number; zoom: number; rotation: number }
 export type Ease = "linear" | "ease_in" | "ease_out" | "ease_in_out"
@@ -33,7 +33,7 @@ type Resolution = { width: number; height: number }
 
 export function outputSize(base: Resolution, aspect?: Aspect | null) {
   if (!aspect) return base
-  const [w, h] = aspect.split(":").map(Number)
+  const [w, h] = (aspect==="21:9"?"7:3":aspect).split(":").map(Number)
   const units = Math.max(2, 2 * Math.floor(Math.min(Math.max(base.width, base.height) / Math.max(w, h), Math.min(base.width, base.height) / Math.min(w, h)) / 2))
   return { width: w * units, height: h * units }
 }

@@ -22,6 +22,7 @@ from reelio_director.models import CreativeBrief, Feedback, Format, ReferenceReq
 from reelio_director.plans import (
     Audio,
     BriefTreatment,
+    Camera,
     Captions,
     Cut,
     EditAction,
@@ -200,6 +201,7 @@ def _plan(snapshot, saved, brief, direction, style, videos, transcript_ids):
     clips = [clip for track in project.timeline.tracks for clip in track.clips]
     has_manual = _current_shots(project, saved, videos) is None
     operations = []
+    shot_ids = [c.id for c in sorted(clips, key=lambda c: c.timeline_start_us)]
     total = max(
         (
             clip.timeline_start_us + clip.source_end_us - clip.source_start_us
@@ -210,6 +212,7 @@ def _plan(snapshot, saved, brief, direction, style, videos, transcript_ids):
     total = max(total, *(scene.end_us for scene in project.timeline.scenes), 0)
     if not has_manual and (not clips or direction.shots):
         new_shots = _shots(direction, videos)
+        shot_ids = [uuid5(saved.id, f"shot-{i}") for i in range(len(new_shots))]
         operations.extend(Cut(edit=DeleteClip(clip_id=clip.id)) for clip in clips)
         total = 0
         for index, (asset, start, end) in enumerate(new_shots):
@@ -217,7 +220,7 @@ def _plan(snapshot, saved, brief, direction, style, videos, transcript_ids):
                 Cut(
                     edit=AddClip(
                         asset_id=asset.id,
-                        clip_id=uuid5(saved.id, f"shot-{index}"),
+                        clip_id=shot_ids[index],
                         timeline_start_us=total,
                         source_start_us=start,
                         source_end_us=end,
@@ -262,6 +265,54 @@ def _plan(snapshot, saved, brief, direction, style, videos, transcript_ids):
     if clips and not has_manual and project.timeline.camera and not direction.shots:
         operations.append(Refinement(zoom_intensity=direction.intensity))
     operations.append(BriefTreatment())
+    if direction.canvas:
+        from reelio_api.camera import SetCanvas
+        from reelio_core.camera_models import Canvas, FramingOverride
+        from reelio_core.canvas import CanvasChange
+        from reelio_core.visual_models import VideoBackground
+
+        spec = direction.canvas
+        background = None
+        if spec.background != "keep":
+            background = VideoBackground(
+                mode="solid" if spec.background == "black" else spec.background,
+                color="#000000",
+            )
+        framing = FramingOverride(mode=spec.mode, scale=spec.scale, x=spec.x, y=spec.y)
+        if spec.clip_number is None:
+            canvas = Canvas(
+                aspect=direction.aspect if spec.sizing == "preset" else spec.sizing,
+                edge=spec.edge if spec.sizing == "preset" else None,
+                width=spec.width,
+                height=spec.height,
+                framing=framing,
+            )
+            operations.append(
+                Camera(
+                    edit=SetCanvas(
+                        change=CanvasChange(canvas=canvas, background=background)
+                    )
+                )
+            )
+        elif background:
+            operations.append(
+                Camera(edit=SetCanvas(change=CanvasChange(background=background)))
+            )
+        if spec.clip_number is not None:
+            if spec.clip_number > len(shot_ids):
+                raise InvalidEdit("Choose a shot in the proposed timeline.")
+            reset = spec.mode == "inherit"
+            operations.append(
+                Camera(
+                    edit=SetCanvas(
+                        change=CanvasChange(
+                            clip_id=shot_ids[spec.clip_number - 1],
+                            reset=reset,
+                            framing=None if reset else framing,
+                        )
+                    )
+                )
+            )
     if style != "clean-cut" or saved.versions:
         operations.append(
             Text(

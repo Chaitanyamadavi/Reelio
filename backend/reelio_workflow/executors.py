@@ -236,6 +236,14 @@ class Engines:
         preview = action.kind == "render"
         revision = ctx.inputs[0].revision if ctx.inputs else ctx.run.workflow.revision
         snapshot = self.store.export_snapshot(project, revision)
+        if action.canvas:
+            snapshot = snapshot.model_copy(
+                update={
+                    "timeline": snapshot.timeline.model_copy(
+                        update={"canvas": action.canvas}
+                    )
+                }
+            )
         used = timeline_asset_ids(snapshot.timeline)
         hashes = {
             str(a.id): file_hash(self.store.media_path(project, a.id), ctx.check)
@@ -301,6 +309,7 @@ class Engines:
                     mode=action.mode,
                     preview=preview,
                     job_id=ctx.token,
+                    canvas_override=action.canvas,
                 )
             except EditConflict as exc:
                 self.store.export_snapshot(project, revision)

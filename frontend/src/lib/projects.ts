@@ -71,6 +71,8 @@ export function importAsset(projectId: string, file: File, signal?: AbortSignal,
 }
 
 export type Clip = {
+  framing?:import('./canvas').Frame
+  subject_path?: import('./camera').CameraEffect
   id: string
   asset_id: string
   source_start_us: number
@@ -80,6 +82,7 @@ export type Clip = {
 
 type Track = { id: string; name: string; clips: Clip[] }
 export type Timeline = {
+  canvas?: import('./canvas').Canvas
   production?:{recipe?: import("./shortTemplates").EditRecipe|null;key:string; width:720|1080; layout?:import("./clipping").Layout}
   background?: import("@/lib/background").Background
   tracks: Track[]
@@ -143,8 +146,8 @@ function exportPath(id: string, jobId: string) {
   return `/${encodeURIComponent(id)}/exports/${encodeURIComponent(jobId)}`
 }
 
-export function startExport(id: string, revision: number, mode?: RenderMode) {
-  return postJson<ExportStatus>(`/${encodeURIComponent(id)}/exports`, { revision, mode })
+export function startExport(id: string, revision: number, mode?: RenderMode, canvas?:import('./canvas').Canvas) {
+  return postJson<ExportStatus>(`/${encodeURIComponent(id)}/exports`, { revision, mode,canvas })
 }
 
 export function startAudioPreview(id: string, revision: number, mode?: RenderMode) {

@@ -1,14 +1,33 @@
 import { useEffect, useRef, type RefObject } from "react"
+import {cameraPose, type CameraEffect} from "@/lib/camera"
 import { assetUrl } from "@/lib/projects"
+import {manualRect,type Frame} from "@/lib/canvas"
 import type { Background } from "@/lib/background"
 
 type Picture = HTMLImageElement | HTMLVideoElement
 
-function paint(canvas: HTMLCanvasElement, buffer: HTMLCanvasElement, video: HTMLVideoElement, custom: Picture | null, bg: Background) {
+function paint(canvas: HTMLCanvasElement, buffer: HTMLCanvasElement, video: HTMLVideoElement, custom: Picture | null, outputWidth:number, bg?: Background, frame?:Frame,split?:boolean,camera?:CameraEffect) {
   const ctx = canvas.getContext("2d")
   const back = buffer.getContext("2d")
   if (!ctx || !back || video.readyState < 2 || !video.videoWidth) return
   const {width, height} = canvas
+  const pose=camera?.keyframes.length?cameraPose(camera,video.currentTime*1e6):undefined
+  if(split){
+    ctx.save()
+    if(pose){
+      ctx.translate(width/2,height/2)
+      ctx.scale(pose.zoom,pose.zoom)
+      ctx.translate(-width/2,-height/2)
+    }
+    const landscape=video.videoWidth>=video.videoHeight
+    const w=width<height?width:width/2,h=width<height?height/2:height
+    const sw=video.videoWidth/(landscape?2:1),sh=video.videoHeight/(landscape?1:2)
+    const scale=Math.max(w/sw,h/sh)
+    for(const i of [0,1])ctx.drawImage(video,(landscape?i*sw:0)+(sw-w/scale)/2,(landscape?0:i*sh)+(sh-h/scale)/2,w/scale,h/scale,i*(width-w),i*(height-h),w,h)
+    ctx.restore()
+    return
+  }
+  if(!bg)return
   const source = custom ?? video
   const sw = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth
   const sh = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight
@@ -62,10 +81,12 @@ function paint(canvas: HTMLCanvasElement, buffer: HTMLCanvasElement, video: HTML
   ctx.restore()
 
   const fit = Math.min(width / video.videoWidth, height / video.videoHeight) * bg.scale
-  const fw = video.videoWidth * fit
-  const fh = video.videoHeight * fit
-  const x = (width-fw) * bg.foreground_x
-  const y = (height-fh) * bg.foreground_y
+  const k=width/outputWidth
+  const rect=frame?.mode==="manual"?manualRect(frame,{width:video.videoWidth,height:video.videoHeight},{width:outputWidth,height:Math.round(height/k)}):undefined
+  const fw = rect?rect.width*k:video.videoWidth * fit
+  const fh = rect?rect.height*k:video.videoHeight * fit
+  const x = rect?rect.x*k:(width-fw) * bg.foreground_x
+  const y = rect?rect.y*k:(height-fh) * bg.foreground_y
   ctx.save()
   ctx.beginPath()
   ctx.roundRect(x, y, fw, fh, Math.min(bg.radius * width, fw/2, fh/2))
@@ -77,7 +98,10 @@ function paint(canvas: HTMLCanvasElement, buffer: HTMLCanvasElement, video: HTML
   }
   ctx.clip()
   ctx.filter = `contrast(${bg.contrast})`
-  ctx.drawImage(video, x, y, fw, fh)
+  if(pose && camera && pose.zoom!==1){
+    const offset=(value:number,anchor:number)=>Math.min(1-1/pose.zoom,Math.max(0,value-anchor/pose.zoom))
+    ctx.drawImage(video,offset(pose.x,camera.anchor_x)*video.videoWidth,offset(pose.y,camera.anchor_y)*video.videoHeight,video.videoWidth/pose.zoom,video.videoHeight/pose.zoom,x,y,fw,fh)
+  } else ctx.drawImage(video, x, y, fw, fh)
   if (bg.border) {
     ctx.filter = "none"
     ctx.strokeStyle = bg.border_color
@@ -89,17 +113,22 @@ function paint(canvas: HTMLCanvasElement, buffer: HTMLCanvasElement, video: HTML
 
 type Props = {
   video: RefObject<HTMLMediaElement | null>
-  background: Background
+  background?: Background
+  aspect?: number
+  split?:boolean
+  outputWidth:number
+  camera?:CameraEffect
+  frame?:Frame
   project: string
   time: number
   playing: boolean
   width: number
 }
 
-export default function BackgroundPreview({video, background, project, time, playing, width}: Props) {
+export default function BackgroundPreview({video, background, project, time, playing, width, outputWidth, camera, aspect=9/16,split,frame:framing}: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const custom = useRef<HTMLVideoElement | HTMLImageElement | null>(null)
-  const url = background.mode==="still" ? `/api/projects/${project}/assets/${background.asset_id}/thumbnail?at_us=${background.still_us??0}` : background.asset_id ? assetUrl(project,background.asset_id) : undefined
+  const url = background?.mode==="still" ? `/api/projects/${project}/assets/${background.asset_id}/thumbnail?at_us=${background.still_us??0}` : background?.asset_id ? assetUrl(project,background.asset_id) : undefined
   useEffect(() => {
     const media = custom.current
     if (!(media instanceof HTMLVideoElement)) return
@@ -126,7 +155,7 @@ export default function BackgroundPreview({video, background, project, time, pla
     if (!(source instanceof HTMLVideoElement) || !output) return
     const back = custom.current
     const buffer = document.createElement("canvas")
-    const draw = () => paint(output, buffer, source, back, background)
+    const draw = () => paint(output, buffer, source, back, outputWidth, background,framing,split,camera)
     const events = ["loadeddata","seeked","load"]
     if (!("requestVideoFrameCallback" in source)) events.push("timeupdate")
     for (const event of events) {
@@ -147,11 +176,11 @@ export default function BackgroundPreview({video, background, project, time, pla
         back?.removeEventListener(event, draw)
       }
     }
-  }, [background, video, width, url])
+  }, [background, video, width, url,framing,aspect,split,outputWidth,camera])
   return <>
-    {url && (background.mode === "image" || background.mode === "still"
+    {url && background && (background.mode === "image" || background.mode === "still"
       ? <img hidden alt="" ref={node => {custom.current=node}} src={url}/>
       : <video hidden ref={node => {custom.current=node}} src={url} muted playsInline loop preload="auto"/>)}
-    <canvas ref={canvas} width={width} height={width*16/9} aria-label="Background composition" className="absolute inset-0 size-full"/>
+    <canvas ref={canvas} width={width} height={Math.max(1,Math.round(width/aspect))} aria-label="Background composition" className="absolute inset-0 size-full"/>
   </>
 }

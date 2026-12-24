@@ -222,7 +222,7 @@ export function withShort(candidate: Candidate, short: Short): Draft {
 }
 
 function productionPlan(treatment:Treatment,revision:number,candidate_ids:string[]) {
-  return {revision,candidate_ids,recipe:treatment.options.recipe,crop:treatment.options.crop,template_id:treatment.template_id,style:treatment.style,
+  return {revision,candidate_ids,canvas:treatment.options.canvas,recipe:treatment.options.recipe,crop:treatment.options.crop,template_id:treatment.template_id,style:treatment.style,
     background:treatment.background,hook:treatment.hook,showcase:treatment.showcase,
     facecam_id:treatment.facecam_id,split_screen:treatment.split_screen,output:{width:treatment.options.width ?? 720,fps:30}}
 }

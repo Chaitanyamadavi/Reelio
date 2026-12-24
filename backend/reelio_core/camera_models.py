@@ -5,7 +5,41 @@ from pydantic import Field, model_validator
 
 from .schema import Duration, SchemaV1, Timestamp
 
-Aspect = Literal["16:9", "9:16", "1:1", "4:5"]
+Aspect = Literal["16:9", "9:16", "1:1", "4:5", "2:3", "3:2", "4:3", "21:9"]
+
+
+class FramingOverride(SchemaV1):
+    mode: Literal["inherit", "fit", "fill", "manual", "smart", "stretch"] = "inherit"
+    # Offset of the image centre, in fractions of the output dimensions.
+    x: float = Field(default=0, ge=-1, le=1, allow_inf_nan=False)
+    y: float = Field(default=0, ge=-1, le=1, allow_inf_nan=False)
+    scale: float = Field(default=1, ge=0.1, le=5, allow_inf_nan=False)
+
+
+class Canvas(SchemaV1):
+    aspect: Aspect | Literal["original", "custom"] = "original"
+    edge: Literal[720, 1080] | None = None
+    width: int | None = Field(default=None, strict=True, ge=16, le=3840, multiple_of=2)
+    height: int | None = Field(default=None, strict=True, ge=16, le=3840, multiple_of=2)
+    framing: FramingOverride = FramingOverride()
+
+    @model_validator(mode="after")
+    def dimensions(self):
+        if self.aspect == "custom":
+            if (
+                not self.width
+                or not self.height
+                or self.width * self.height > 3840 * 2160
+                or self.edge
+            ):
+                raise ValueError(
+                    "Choose even custom dimensions within the 4K pixel budget."
+                )
+        elif self.width or self.height:
+            raise ValueError("Explicit dimensions require a custom canvas.")
+        return self
+
+
 Framing = Literal["fit", "center", "face", "subject", "manual", "split"]
 Ease = Literal["linear", "ease_in", "ease_out", "ease_in_out"]
 Unit = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]

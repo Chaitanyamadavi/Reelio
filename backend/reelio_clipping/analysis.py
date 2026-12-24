@@ -610,7 +610,41 @@ def _face_detector():
     return np, model
 
 
-def camera_samples(store, repo, asset, style, ffmpeg, *, joins=False, recipe=None):
+def track_canvas(project, timeline, store, ffmpeg="ffmpeg"):
+    """Use the same bounded and cached observations as automated shorts."""
+    windows = {}
+    for track in timeline.tracks:
+        for clip in track.clips:
+            frame = clip.framing or (
+                timeline.canvas.framing if timeline.canvas else None
+            )
+            if frame and frame.mode == "smart" and not clip.subject_path:
+                windows.setdefault(clip.asset_id, []).append(
+                    (clip.source_start_us, clip.source_end_us)
+                )
+    if not windows:
+        return timeline
+    from reelio_clipping.analysis import camera_samples
+    from reelio_clipping.production import Style, smart_paths
+
+    repo = Repository(store, project.id)
+    for asset in project.assets:
+        if asset.id in windows and asset.kind == "video":
+            signals = camera_samples(
+                store,
+                repo,
+                asset,
+                Style(name="Smart Crop", camera="auto"),
+                ffmpeg,
+                windows=windows[asset.id],
+            )
+            timeline = smart_paths(timeline, signals, asset.id)
+    return timeline
+
+
+def camera_samples(
+    store, repo, asset, style, ffmpeg, *, joins=False, recipe=None, windows=None
+):
     """Sample for tracking and shot joins, including audio for dialogue-aware edits."""
     if recipe and not (
         recipe.speed != "off"
@@ -647,6 +681,10 @@ def camera_samples(store, repo, asset, style, ffmpeg, *, joins=False, recipe=Non
         if control:
             control.check()
         end = min(asset.duration_us, start + CHUNK_US)
+        if windows is not None and not any(
+            left < end and right > start for left, right in windows
+        ):
+            continue
         key = f"camera:{bool(detector)}:{picture.has_audio}:{start}"
         version = f"{PICTURE_VERSION}:{identity}"
         cached = repo.input(asset.id, key)

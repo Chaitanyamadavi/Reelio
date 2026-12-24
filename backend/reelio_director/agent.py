@@ -13,6 +13,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
+from reelio_core.camera_models import Aspect
+
 Provider = Literal["codex", "claude"]
 Style = Literal[
     "clean-cut",
@@ -39,7 +41,22 @@ class Shot(BaseModel):
     end: Annotated[float, Field(gt=0, le=3600)]
 
 
+class CanvasDirection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    mode: Literal["inherit", "fit", "fill", "manual", "smart", "stretch"]
+    scale: float = Field(ge=0.1, le=5)
+    x: float = Field(ge=-1, le=1)
+    y: float = Field(ge=-1, le=1)
+    background: Literal["keep", "black", "blur", "fill"]
+    edge: Literal[720, 1080]
+    sizing: Literal["preset", "original", "custom"] = "preset"
+    width: int | None = Field(default=None, ge=16, le=3840)
+    height: int | None = Field(default=None, ge=16, le=3840)
+    clip_number: int | None = Field(default=None, ge=1, le=200)
+
+
 class Direction(BaseModel):
+    canvas: CanvasDirection | None = None
     model_config = ConfigDict(extra="forbid", strict=True)
     title: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=70)
@@ -48,7 +65,7 @@ class Direction(BaseModel):
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=360)
     ]
     style: Style
-    aspect: Literal["16:9", "9:16", "1:1"]
+    aspect: Aspect
     pace: Literal["measured", "balanced", "quick"]
     accent: Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
     intensity: Annotated[float, Field(ge=0, le=1)]
@@ -122,7 +139,13 @@ def _schema(model=Direction):
             }
         return value
 
-    return prune(model.model_json_schema())
+    schema = prune(model.model_json_schema())
+    if model is Direction:
+        for obj in (schema, schema["$defs"]["CanvasDirection"]):
+            for field in obj["properties"].values():
+                field.pop("default", None)
+            obj["required"] = list(obj["properties"])
+    return schema
 
 
 def _args(provider, executable, root, model=Direction):
@@ -256,6 +279,13 @@ def proposal_instruction():
         "colour, typography or pacing treatment, or to use the available footage in its original order "
         "on a first edit. Your direction is implemented as cuts, aspect, title, title accent, and the selected "
         "style's color, camera, sound, and caption treatment. Do not promise effects outside these controls. "
+        "Use canvas for explicit aspect or framing instructions, otherwise return null. For smart crop choose smart. "
+        "Use sizing preset with the selected aspect, original for the source, custom with even width and height for exact dimensions. "
+        "Leave width/height null unless custom. clip_number is null for project edits, or a one-based shot number "
+        "for framing just that clip. Use inherit with scale 1 and zero offsets to reset framing. "
+        "Fit keeps the whole frame. A blurred or duplicated background uses mode fit and background blur or fill. "
+        "Only stretch if explicitly requested. For manual placement x/y are offsets in canvas fractions from centre, "
+        "positive right and down, scale is relative to fit. Defaults are 0,0,1, keep background, short edge 1080. "
         "current_shots gives the applied source ranges in playback order. When changing one shot, "
         "return the complete revised sequence, preserving unaffected ranges. A null current_shots "
         "means manual content is protected. In that case return no shots and describe only the treatment. "

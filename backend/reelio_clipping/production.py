@@ -379,6 +379,30 @@ def _camera(clip, style, signals):
     )
 
 
+def smart_paths(timeline, signals, asset_id):
+    """Save a source-relative path separately from authored camera effects."""
+    style = Style(name="Smart Crop", camera="auto", camera_intensity=0)
+    tracks = []
+    for track in timeline.tracks:
+        clips = []
+        for clip in track.clips:
+            frame = clip.framing or (
+                timeline.canvas.framing if timeline.canvas else None
+            )
+            if (
+                frame
+                and frame.mode == "smart"
+                and clip.asset_id == asset_id
+                and not clip.subject_path
+            ):
+                clip = clip.model_copy(
+                    update={"subject_path": _camera(clip, style, signals)}
+                )
+            clips.append(clip)
+        tracks.append(track.model_copy(update={"clips": tuple(clips)}))
+    return timeline.model_copy(update={"tracks": tuple(tracks)})
+
+
 def _picture_visual(clips, style, motion, enabled_person, recipe=None):
     grade, effects = (
         VISUAL_PRESETS[style.visual_preset] if style.visual_preset else (None, ())
@@ -548,7 +572,11 @@ def build_short(
         raise InvalidEdit("There is no usable source in the selected range.")
     sizes = project.settings.resolution
     timeline = project.timeline.model_copy(
-        update={"output_aspect_ratio": "9:16", "brand": brand}
+        update={
+            "output_aspect_ratio": "9:16",
+            "brand": brand,
+            "canvas": request.canvas or (retained.canvas if retained else None),
+        }
     )
     clips = []
     placements = []
@@ -932,12 +960,13 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
         # A whole-video template can split at visual boundaries for transitions,
         # but must preserve every interval, including pauses and quiet footage.
         ranges = [(candidate.start_us, candidate.end_us)]
-        if request.recipe or not request.background or style.transitions:
+        smart = request.canvas and request.canvas.framing.mode == "smart"
+        if smart or request.recipe or not request.background or style.transitions:
             signals = camera_samples(
                 store,
                 repo,
                 asset,
-                style,
+                style.model_copy(update={"camera": "auto"}) if smart else style,
                 os.environ.get("REELIO_FFMPEG", "ffmpeg"),
                 joins=True,
                 recipe=request.recipe,
@@ -1075,6 +1104,8 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
             )
         elif request.background:
             timeline = timeline.model_copy(update={"background": request.background})
+        if request.canvas:
+            timeline = smart_paths(timeline, signals, asset.id)
         plan = build_plan(Project.model_validate({**dict(child), "timeline": timeline}))
         if generated:
             check_footage(plan)
@@ -1093,6 +1124,7 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
         clip for track in tracks for clip in track.clips if clip.asset_id == asset.id
     ]
     short = Short(
+        canvas=snapshot.project.timeline.canvas,
         analysis_id=job if request.template_id else None,
         template_id=request.template_id,
         background=snapshot.project.timeline.background,

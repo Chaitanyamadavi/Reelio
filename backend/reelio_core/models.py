@@ -12,7 +12,7 @@ from pydantic import (
 )
 
 from .audio_models import SOUND_LENGTHS, AudioMix
-from .camera_models import Aspect, CameraEffect, OutputLayout
+from .camera_models import Aspect, CameraEffect, Canvas, FramingOverride, OutputLayout
 from .motion_models import MotionElement, Transition
 from .recipe import EditRecipe, SpeedRamp
 from .scene_models import Brand, Scene, Storyboard
@@ -89,6 +89,12 @@ class MediaAsset(SchemaV1):
 
 
 class Clip(SchemaV1):
+    framing: FramingOverride | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    subject_path: CameraEffect | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     id: UUID = Field(default_factory=uuid4)
     asset_id: UUID
     source_start_us: Timestamp
@@ -249,6 +255,7 @@ class TemplateState(SchemaV1):
 
 
 class Timeline(SchemaV1):
+    canvas: Canvas | None = Field(default=None, exclude_if=lambda v: v is None)
     production: TemplateState | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
