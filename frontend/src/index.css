@@ -445,6 +445,11 @@ input[type=file]:enabled:hover::file-selector-button { border-color: var(--prima
 .shorts-grid article { display: flex; flex-direction: column; gap: .5rem; border: 1px solid var(--border); border-radius: .95rem; background: white; padding: 1rem; font-size: .91rem; min-width: 0; }
 
 .shorts-grid h2 { display: flex; justify-content: space-between; font-size: 1.08rem; font-weight: 650; }
+.short-duration { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.6rem; padding:.6rem .75rem; border:1px solid var(--border); background:var(--muted); border-radius:.75rem; }
+.duration-edge { display:flex; gap:.35rem; align-items:center; font-size:.8rem; font-weight:600; font-variant-numeric:tabular-nums; }
+.duration-edge time { display:block; font-size:.75rem; font-weight:400; color:var(--muted-foreground); min-width:5rem; }
+.duration-edge button { padding-inline:.65rem; }
+.short-duration small { flex-basis:100%; color:var(--muted-foreground); }
 .short-range { font-size: .84rem; font-variant-numeric: tabular-nums; color: var(--secondary-foreground); }
 
 .short-exports { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: .5rem; }

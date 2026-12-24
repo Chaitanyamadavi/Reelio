@@ -284,6 +284,52 @@ it("selects only approved drafts and checks the exact trim limit before saving",
   expect(save.disabled).toBe(false)
 })
 
+it("adds and removes seconds from either edge without changing other drafts", async () => {
+  const requests: {edge:string;seconds:number;revision:number}[]=[]
+  let start=1_000_000, end=16_000_000
+  vi.stubGlobal("fetch", vi.fn(async (url:string, options:RequestInit)=>{
+    if (url === "/api/projects") return Response.json({id:"source"})
+    if (url.endsWith("/highlights/analysis")) return Response.json(analysis)
+    if (url.endsWith("/highlights")) return Response.json({items,target:10,revision:1})
+    if (url.endsWith("/shorts")) return Response.json({items:items.map(c=>({
+      candidate_id:c.id,short:{project_id:"draft"+c.id,revision:1,minimum_us:15_000_000,
+        start_us:c.id==="1"?start:c.start_us,end_us:c.id==="1"?end:c.end_us},
+    }))})
+    if(url.endsWith("/preview"))return Response.json({id:"preview",status:"succeeded"})
+    if(url.endsWith("/draft1/duration")){
+      const body=JSON.parse(String(options.body))
+      requests.push(body)
+      if(body.edge==="start")start-=body.seconds*1e6
+      else end+=body.seconds*1e6
+      return Response.json({project_id:"draft1",revision:body.revision+1,start_us:start,end_us:end,
+        duration_us:end-start,minimum_us:15_000_000,review:"pending"})
+    }
+    throw new Error(url)
+  }))
+  await prepare()
+  generate()
+  await screen.findByRole("button",{name:"Add 1 second to the start"})
+  const button=(action:string,edge:string)=>screen.getByRole("button",{name:action==="add"?
+    `Add 1 second to the ${edge}`:`Remove 1 second from the ${edge}`}) as HTMLButtonElement
+  expect(button("remove","start").disabled).toBe(true)
+  expect(button("remove","end").disabled).toBe(true)
+  fireEvent.click(button("add","start"))
+  await screen.findByText("Source 00:00:00 – 00:00:16")
+  expect(button("add","start").disabled).toBe(true)
+  fireEvent.click(button("add","end"))
+  await screen.findByText("Source 00:00:00 – 00:00:17")
+  fireEvent.click(button("remove","start"))
+  await screen.findByText("Source 00:00:01 – 00:00:17")
+  fireEvent.click(button("remove","end"))
+  await screen.findByText("Source 00:00:01 – 00:00:16")
+  expect(requests).toEqual([
+    {edge:"start",seconds:1,revision:1},{edge:"end",seconds:1,revision:2},
+    {edge:"start",seconds:-1,revision:3},{edge:"end",seconds:-1,revision:4},
+  ])
+  fireEvent.click(screen.getByRole("button",{name:"Short 2"}))
+  expect(screen.getByText("Source 00:02:00 – 00:02:10")).toBeTruthy()
+})
+
 it("keeps incompatible templates out of random selection until inputs are available",async()=>{
   vi.stubGlobal("fetch",vi.fn(async()=>Response.json({id:"source"})))
   const random=vi.spyOn(Math,"random").mockReturnValue(.5)

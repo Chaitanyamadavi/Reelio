@@ -352,6 +352,7 @@ class Short(SchemaV1):
     template: Name | None = None
     moment_us: Timestamp | None = None
     minimum_us: Timestamp = 0
+    footage_us: Timestamp | None = Field(default=None, exclude_if=lambda v: v is None)
     duration_us: Duration | None = None
     thumbnail_us: Timestamp | None = None
     review: Review = "pending"

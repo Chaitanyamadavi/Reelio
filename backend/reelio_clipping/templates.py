@@ -244,6 +244,7 @@ def current_short(short, project, revision):
         )
     if clips:
         updates.update(
+            footage_us=sum(c.source_end_us - c.source_start_us for c in clips),
             start_us=min(c.source_start_us for c in clips),
             end_us=max(c.source_end_us for c in clips),
             duration_us=max(

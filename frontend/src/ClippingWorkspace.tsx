@@ -7,6 +7,7 @@ import {
 } from "@/lib/clipping"
 import { assetUrl, exportStatus, exportVideoUrl, type ExportStatus, type Project } from "@/lib/projects"
 import { seconds, timestamp } from "@/lib/time"
+import ShortDuration from "./ShortDuration"
 import TemplateGallery from "./TemplateGallery"
 
 const control = "w-full min-w-0 rounded-md border bg-background px-2 py-1.5 text-sm"
@@ -508,7 +509,10 @@ export default function ClippingWorkspace({ project, library, openProject }: {
 
       {!!shorts.length && <section className="clipping-card">
         <h3>Generated shorts</h3>
-        {shorts.map((short) => <div className="clipping-card-heading" key={short.project_id}>
+        {shorts.map((short) => {
+          const source = recordings.find(asset => asset.id === short.asset_id)
+          return <div key={short.project_id} className="grid gap-2">
+          <div className="clipping-card-heading">
           <label><input type="checkbox" checked={exportIds.includes(short.project_id)} onChange={(event) => {
             const checked = event.target.checked
             setExportIds((current) => checked ? [...current, short.project_id] : current.filter((id) => id !== short.project_id))
@@ -520,7 +524,15 @@ export default function ClippingWorkspace({ project, library, openProject }: {
             })}>Render preview</Button>
             <Button size="sm" variant="secondary" onClick={() => openProject(short.project_id)}>Open editor</Button>
           </div>
-        </div>)}
+          </div>
+          {source?.kind === "video" && short.start_us != null && short.end_us != null &&
+            <ShortDuration short={short} start={short.start_us} end={short.end_us} sourceLength={source.duration_us}
+              disabled={busy || previewActive} step={(edge,seconds) => void act(async () => {
+                const saved = await clippingSend<Short>(id, `/shorts/${short.project_id}/duration`, {revision:short.revision, edge, seconds}, "PUT")
+                setShorts(current => current.map(item => item.project_id === saved.project_id ? saved : item))
+                if (shortPreview?.id === saved.project_id) setShortPreview(undefined)
+              })}/>}
+        </div>})}
         {shortPreview && <p role="status">{shortPreview.job.stage || shortPreview.job.status} · {shortPreview.job.progress ?? 0}%</p>}
         {shortPreview?.job.error && <p role="alert">{shortPreview.job.error}</p>}
         {shortPreview?.job.status === "succeeded" && <video controls playsInline aria-label="Rendered short preview" src={exportVideoUrl(shortPreview.id, shortPreview.job.id)} />}

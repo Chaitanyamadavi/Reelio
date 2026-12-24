@@ -247,8 +247,37 @@ def verify(page, api, folder):
             break
         sleep(0.25)
     assert ratios == ["1:1", "1:1"], ratios
-    assert not errors, errors
     print("Generated drafts, live square framing and applying to all passed.")
+
+    def draft(index):
+        return (
+            api.get(path + "/clipping/shorts/" + drafts[index])
+            .raise_for_status()
+            .json()
+        )
+
+    original, sibling = draft(0), draft(1)
+    expect(button("Add 1 second to the start")).to_be_disabled()
+    expect(button("Add 1 second to the end")).to_be_disabled()
+    start, end = original["start_us"], original["end_us"]
+    for edge, delta in [("start", -1), ("end", -1), ("start", 1), ("end", 1)]:
+        label = "Add 1 second to the " if delta == 1 else "Remove 1 second from the "
+        button(label + edge).click()
+        if edge == "start":
+            start -= delta * 1_000_000
+        else:
+            end += delta * 1_000_000
+        expect(page.get_by_label("Scrub preview")).to_have_attribute(
+            "max", str(end - start)
+        )
+        edited = draft(0)
+        assert (edited["start_us"], edited["end_us"]) == (start, end)
+        assert edited["canvas"] == original["canvas"]
+    assert draft(1) == sibling
+    assert not errors, errors
+    print(
+        "All four duration buttons updated the saved short and live preview independently."
+    )
 
 
 if __name__ == "__main__":

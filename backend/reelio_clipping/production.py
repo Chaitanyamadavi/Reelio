@@ -1136,6 +1136,7 @@ def _one(store, repo, job, candidate, project, asset, request, settings, checks)
         template=style.name,
         moment_us=candidate.moment_us,
         layouts=layouts,
+        footage_us=sum(c.source_end_us - c.source_start_us for c in footage),
         minimum_us=SHORTS_MINIMUM if generated else 0,
         duration_us=duration,
         start_us=min((clip.source_start_us for clip in footage), default=None),

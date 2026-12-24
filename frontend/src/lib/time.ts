@@ -15,3 +15,17 @@ export function timestamp(form: FormData, field: string) {
   return microseconds
 }
 
+
+export function formatTimestamp(time: number) {
+  const seconds = Math.round(time / 1000) / 1000
+  const minutes = Math.floor(seconds / 60)
+  return (
+    [Math.floor(minutes / 60), minutes % 60, Math.floor(seconds % 60)]
+      .map((n) => String(n).padStart(2, "0"))
+      .join(":") +
+    seconds
+      .toFixed(3)
+      .slice(-4)
+      .replace(/\.?0+$/, "")
+  )
+}

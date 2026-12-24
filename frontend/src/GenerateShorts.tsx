@@ -12,6 +12,8 @@ import { TemplatePanel } from "@/TemplatePanel"
 import { byId, type Look, type Starter } from "@/lib/shortTemplates"
 import ShortSetup from "@/ShortSetup"
 import ShortMetadata from "@/ShortMetadata"
+import {formatTimestamp as timestamp} from "@/lib/time"
+import ShortDuration from "@/ShortDuration"
 import ShortEdit from "@/ShortEdit"
 import ShortCanvas from "@/ShortCanvas"
 import CanvasExports from "@/CanvasExports"
@@ -28,13 +30,6 @@ const formats = [
 type Format = typeof formats[number]["format"]
 function exportKey(short: Short, format: Format) {
   return `${short.project_id}-${short.revision}-${format}-${format === "original" ? "" : JSON.stringify(short.layouts?.[format])}`
-}
-
-function timestamp(time: number) {
-  const seconds = Math.round(time / 1000) / 1000
-  const minutes = Math.floor(seconds / 60)
-  return [Math.floor(minutes / 60), minutes % 60, Math.floor(seconds % 60)]
-    .map(n => String(n).padStart(2, "0")).join(":") + seconds.toFixed(3).slice(-4).replace(/\.?0+$/, "")
 }
 
 export default function GenerateShorts({visible=true,gallery=false,onGalleryChange}:{
@@ -86,6 +81,7 @@ export default function GenerateShorts({visible=true,gallery=false,onGalleryChan
   const busy = !!progress || saving || framing
 
   const recent = setup && !category && gallery ? recentResults() : undefined
+  const [durationEdit, setDurationEdit] = useState<Record<string,number>>({})
   const [redo, setRedo] = useState<Record<string,number>>({})
   async function recipeHistory(action:"undo"|"redo"){
     if(!parent || busy) return
@@ -93,6 +89,7 @@ export default function GenerateShorts({visible=true,gallery=false,onGalleryChan
     setError("")
     try {
       const next=await editTimeline(id,short.revision,action)
+      if (action==="redo" && durationEdit[id]===short.revision-1) setDurationEdit(prev=>({...prev,[id]:next.revision}))
       setRedo(prev=>({...prev,[id]:next.can_redo?next.revision:-1}))
       merge([await clippingRequest<Short>(parent,`/shorts/${id}`)])
       showPanel(undefined)
@@ -249,6 +246,7 @@ export default function GenerateShorts({visible=true,gallery=false,onGalleryChan
       const saved = await clippingSend<Short>(source!.project!, `/shorts/${id}/${path}`, {revision:short.revision, ...body}, "PUT")
       setDrafts(current => current.map(d => d.short.project_id === id ? withShort(d.candidate, saved) : d))
       if (saved.review !== "approved") setChecked(ids => ids.filter(key => key !== id))
+      if (path === "duration") setDurationEdit(prev=>({...prev,[id]:saved.revision}))
       if (path === "edit") setEditing(false)
       return true
     } catch (error) {
@@ -417,7 +415,7 @@ export default function GenerateShorts({visible=true,gallery=false,onGalleryChan
         <Button size="sm" variant="ghost" disabled={saving||framing} onClick={()=>{select(i);setEditing(false);openDirector("agent")}}>Edit with Agent</Button></div>)}</nav>
       <article key={id}>
           <div className="shorts-actions short-toolbar">
-            <h2>Short {index + 1} · {+duration.toFixed(3)} s</h2>
+            <h2 aria-live="polite">Short {index + 1} · {+duration.toFixed(3)} s</h2>
             <Button size="sm" disabled={saving} onClick={()=>{setEditing(false);openDirector("agent")}}>Edit with Agent</Button>
             <Button size="sm" variant="outline" disabled={saving} onClick={()=>{setEditing(false);openDirector("manual")}}>Captions & motion</Button>
             {short.proposal_revision===short.revision&&<Button variant="outline" size="sm" disabled={busy} onClick={()=>update("undo",{})}>Undo edit</Button>}
@@ -431,6 +429,12 @@ export default function GenerateShorts({visible=true,gallery=false,onGalleryChan
               {drafts.map((d,i) => i!==index && <option key={d.candidate.id} value={d.candidate.id}>Swap with short {i+1}</option>)}
             </select>}
           </div>
+          {!editing && !director && source.asset?.kind==="video" && <>
+            <ShortDuration short={short} start={candidate.start_us} end={candidate.end_us} disabled={busy} sourceLength={source.asset.duration_us}
+              step={(edge,seconds)=>void update("duration",{edge,seconds})}/>
+            {!short.recipe && durationEdit[id]===short.revision &&
+              <Button size="sm" variant="ghost" disabled={busy} onClick={()=>recipeHistory("undo")}>Undo duration change</Button>}
+          </>}
           {editing && <ShortEdit draft={selected} disabled={busy} save={body => update("edit",body)}/>}
           {!visible?null:director?<DirectorPanel key={director+short.revision} scope={{project:source.project!,short,manual:director==="manual",apply:body=>update("proposal",body),close:()=>openDirector(undefined)}}/>:
           <ShortCanvas short={short} original={resolution??{width:1920,height:1080}} duration={duration} pending={setFraming} disabled={saving||!!progress} all={allIds.length>1} save={(canvas,all)=>applyLook({canvas},all?allIds:[id])}>

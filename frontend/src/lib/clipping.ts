@@ -39,7 +39,7 @@ export type Short = {
   template_id?:string; background?: import("./background").Background | null; output?:{width:720|1080}
   asset_id?: string; captioned?: boolean; removed_us?: number
   template?:string; moment_us?:number; proposal_revision?:number|null
-  duration_us?:number | null; minimum_us?: number; thumbnail_us?:number | null; review?: "pending" | "approved" | "rejected"; start_us?: number | null; end_us?: number | null
+  duration_us?:number | null; footage_us?:number | null; minimum_us?: number; thumbnail_us?:number | null; review?: "pending" | "approved" | "rejected"; start_us?: number | null; end_us?: number | null
   layouts?: Partial<Record<Variant, Layout>>; project_id: string; name: string; revision: number; candidate_id: string; title?: string; description?: string }
 export type Batch = {
   id: string; items: {

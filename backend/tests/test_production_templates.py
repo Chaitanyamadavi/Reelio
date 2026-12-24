@@ -197,3 +197,106 @@ def test_canvas_batch_preserves_template_and_cuts(source):
             "width": 1080,
             "height": 720,
         }
+
+
+def test_step_short_boundaries_and_render(source, tmp_path, ffprobe):
+    from reelio_render.ffmpeg import build_plan, render_mp4
+
+    api, root, _, _ = source
+    draft = create(
+        source, "classic-blur", canvas={"aspect": "custom", "width": 320, "height": 320}
+    )
+    other = create(source, "full-screen-crop")
+    child = draft["project_id"]
+    url = f"{root}/shorts/{child}"
+    before = timeline(api, child)
+    length = draft["duration_us"]
+
+    def step(edge, seconds, rev):
+        return api.put(
+            url + "/duration", json={"edge": edge, "seconds": seconds, "revision": rev}
+        )
+
+    revision = draft["revision"]
+    assert step("start", 1, revision).status_code == 422
+    assert step("end", 1, revision).status_code == 422
+    assert step("start", 2, revision).status_code == 422
+    assert step("start", True, revision).status_code == 422
+    first = step("start", -1, revision).raise_for_status().json()
+    assert first["start_us"] == 1_000_000 and first["end_us"] == length
+    assert first["review"] == "pending" and first["duration_us"] == length - 1_000_000
+    assert step("end", -1, revision).status_code == 409
+    both = step("end", -1, first["revision"]).raise_for_status().json()
+    assert both["start_us"] == 1_000_000 and both["end_us"] == length - 1_000_000
+    assert api.get(url).json()["duration_us"] == length - 2_000_000
+    assert (
+        api.get(root + "/shorts/" + other["project_id"]).json()["revision"]
+        == other["revision"]
+    )
+
+    project = projects.store.load(UUID(child))
+    output = tmp_path / "trimmed.mp4"
+    render_mp4(
+        build_plan(project),
+        lambda asset: projects.store.media_path(project.id, asset),
+        output,
+    )
+    streams = json.loads(
+        subprocess.check_output(
+            [ffprobe, "-v", "error", "-show_streams", "-of", "json", output]
+        )
+    )["streams"]
+    assert {s["codec_type"] for s in streams} == {"audio", "video"}
+    assert all(
+        abs(float(s["duration"]) - both["duration_us"] / 1e6) < 0.05 for s in streams
+    )
+
+    earlier = step("start", 1, both["revision"]).raise_for_status().json()
+    assert earlier["start_us"] == 0 and earlier["end_us"] == length - 1_000_000
+    restored = step("end", 1, earlier["revision"]).raise_for_status().json()
+    assert restored["duration_us"] == length
+    assert timeline(api, child) == before
+
+
+def test_duration_step_keeps_inner_cuts_and_shifts_transitions(source):
+    from reelio_core.cut import SplitClip, apply_cut
+    from reelio_core.motion_models import Transition
+
+    api, root, _, _ = source
+    draft = create(source, "classic-blur")
+    child = UUID(draft["project_id"])
+
+    def split(project):
+        for at in (500_000, 3_000_000):
+            cut = project.timeline.tracks[0].clips[-1]
+            t = apply_cut(project, SplitClip(clip_id=cut.id, timeline_time_us=at))
+            project = project.model_copy(update={"timeline": t})
+        clips = t.tracks[0].clips
+        joins = tuple(
+            Transition(from_clip_id=a.id, to_clip_id=b.id, duration_us=200_000)
+            for a, b in zip(clips, clips[1:])
+        )
+        return t.model_copy(update={"transitions": joins})
+
+    state = projects.store.edit_timeline(child, draft["revision"], split)
+    path = f"{root}/shorts/{child}/duration"
+    changed = (
+        api.put(path, json={"revision": state.revision, "edge": "start", "seconds": -1})
+        .raise_for_status()
+        .json()
+    )
+    trimmed = timeline(api, child)
+    clips = trimmed["tracks"][0]["clips"]
+    assert [c["timeline_start_us"] for c in clips] == [0, 2_000_000]
+    assert clips[0]["source_start_us"] == 1_000_000
+    assert len(trimmed["transitions"]) == 1
+    assert changed["duration_us"] == draft["duration_us"] - 1_000_000
+    undo = (
+        api.post(
+            f"/api/projects/{child}/timeline/undo",
+            json={"revision": changed["revision"]},
+        )
+        .raise_for_status()
+        .json()
+    )
+    assert undo["timeline"] == state.timeline.model_dump(mode="json")
