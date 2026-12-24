@@ -67,7 +67,8 @@ function Pane({compare,originalAudio,regenerate,expanded, toggle, project, short
 }) {
   const vertical = format === "vertical"
   const before = compare && !vertical
-  const label = compare ? (before ? "Before · source cut" : "After · edited") : labels[format]
+  const canvasFraming = vertical && short.canvas && short.canvas.framing.mode !== "inherit"
+  const label = compare ? (before ? "Before · source cut" : "After · edited") : vertical&&short.canvas?"Canvas · "+short.canvas.aspect:labels[format]
   const preview = usePreview(project, short, format,regenerate && !before,before)
   const layout: Layout = short.layouts?.[format] ?? {framing: vertical ? "timeline" : "fit", x:.5, y:.5}
   useEffect(() => {
@@ -87,7 +88,7 @@ function Pane({compare,originalAudio,regenerate,expanded, toggle, project, short
         onTimeUpdate={vertical ? onTime : undefined} onEnded={vertical ? pause : undefined}
         onError={() => { pause(); preview.failed() }}
         onPointerDown={e => {
-          if (disabled || before) return
+          if (disabled || before || canvasFraming) return
           e.currentTarget.setPointerCapture(e.pointerId)
           drag.current = {x:e.clientX, y:e.clientY}
         }}
@@ -99,7 +100,7 @@ function Pane({compare,originalAudio,regenerate,expanded, toggle, project, short
           if (Math.hypot(dx, dy) < 3) return
           const rect = e.currentTarget.getBoundingClientRect()
           // Ignore the letterboxing around the actual output canvas.
-          const ratio = vertical ? 9 / 16 : 16 / 9
+          const ratio = e.currentTarget.videoWidth/e.currentTarget.videoHeight||(vertical ? 9 / 16 : 16 / 9)
           // Drag distances refer to the inner picture when using Showcase.
           const fraction = layout.showcase ? .74 * layout.showcase.window : 1
           const height = Math.min(rect.height, rect.width / ratio) * fraction
@@ -119,12 +120,12 @@ function Pane({compare,originalAudio,regenerate,expanded, toggle, project, short
         aria-label={expanded ? "Exit fullscreen" : `Fullscreen ${format}`}
         onClick={e => toggle(e.currentTarget)}>{expanded ? <Minimize/> : <Maximize/>}</Button>
     </div>
-    {!before && <><div className="shorts-actions">
+    {!before && <>{canvasFraming ? <small>Use Live framing to position the video, or choose Auto · template to edit the layout.</small> : <div className="shorts-actions">
       {(["fill", "fit", "split", "timeline"] as const).map(framing => <Button key={framing} size="sm" variant="outline"
         disabled={disabled} aria-pressed={framing === layout.framing}
         onClick={() => change({...layout, framing, x:.5, y:.5})}>{({fill:"Fill",fit:"Fit",split:"Split screen",timeline:"Use camera"})[framing]}</Button>)}
       <small>Drag to reframe</small>
-    </div>
+    </div>}
     <label>Captions <select aria-label={format + " caption placement"} disabled={disabled} value={layout.caption_y ?? ""}
       onChange={e => change({...layout, caption_y: Number(e.target.value) || null})}>
       <option value="">Timeline</option><option value="25">Top</option><option value="55">Middle</option><option value="85">Bottom</option>
@@ -235,7 +236,7 @@ export default function ShortPlayer(props: Props) {
       }}>
     <div className="short-tabs" role="tablist">{variants.map(format =>
       <Button key={format} role="tab" aria-selected={tab === format} variant={tab === format ? "default" : "outline"}
-        onClick={() => { sync(); setTab(format) }}>{compare ? format==="vertical"?"After":"Before":labels[format]}</Button>)}</div>
+        onClick={() => { sync(); setTab(format) }}>{compare ? format==="vertical"?"After":"Before":format==="vertical"&&props.short.canvas?"Canvas · "+props.short.canvas.aspect:labels[format]}</Button>)}</div>
     <div className="short-pair" data-compare={compare}>{variants.map(format =>
       <Pane compare={compare} originalAudio={originalAudio} key={format + (format==="horizontal" && compare ? "-before":"") + JSON.stringify(props.short.layouts?.[format])} {...props} expanded={expanded === format} toggle={button => toggle(format, button)} format={format} active={tab === format} guides={guides} setGuides={setGuides}
         video={format === "vertical" ? vertical : horizontal} pause={pause} time={time} onTime={sync}

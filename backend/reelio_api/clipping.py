@@ -30,6 +30,7 @@ from reelio_clipping.candidates import (
     save_ranked,
     source_data,
 )
+from reelio_clipping.duration import adjust_duration
 from reelio_clipping.highlights import SHORTS_MINIMUM, SHORTS_TARGET, rank_shorts
 from reelio_clipping.models import (
     AnalysisRequest,
@@ -718,7 +719,8 @@ def apply_templates(
                 if recipe
                 else ()
             )
-            if short.analysis_id and (look.template_id or recipe):
+            smart = look.canvas and look.canvas.framing.mode == "smart"
+            if short.analysis_id and (look.template_id or recipe or smart):
                 rows = db.execute(
                     "SELECT signals FROM chunk WHERE job=? AND asset=? AND start<? AND end>? ORDER BY start",
                     (
@@ -731,16 +733,23 @@ def apply_templates(
                 signals = [
                     signal for row in rows for signal in SIGNALS.validate_json(row[0])
                 ]
-            elif recipe or look.template_id and not (look.background or look.crop):
+            elif (
+                smart
+                or recipe
+                or look.template_id
+                and not (look.background or look.crop)
+            ):
                 definition = REGISTRY.get(
                     look.template_id or short.template_id or "clean-captions"
                 )
-                if definition and (recipe or not definition.background):
+                if definition and (smart or recipe or not definition.background):
                     signals = camera_samples(
                         projects,
                         repo,
                         _asset(projects, project_id, short.asset_id),
-                        definition.style,
+                        definition.style.model_copy(update={"camera": "auto"})
+                        if smart
+                        else definition.style,
                         os.environ.get("REELIO_FFMPEG", "ffmpeg"),
                         recipe=recipe,
                     )
@@ -994,6 +1003,32 @@ def save_short_captions(
         )
 
 
+class DurationStep(RevisionRequest):
+    edge: Literal["start", "end"]
+    seconds: int = Field(strict=True, ge=-1, le=1)
+
+
+@router.put("/shorts/{short_id}/duration")
+def step_duration(
+    project_id: UUID, short_id: UUID, body: DurationStep, projects: Store
+) -> Short:
+    if not body.seconds:
+        raise InvalidEdit("Add or remove one second.")
+    with Repository(projects, project_id).connect(write=True) as db:
+        short = _short(db, short_id)
+        project = projects.export_snapshot(short_id, body.revision)
+        timeline = adjust_duration(project, short, body.edge, body.seconds)
+        state = projects.edit_timeline(short_id, body.revision, lambda _: timeline)
+        saved = current_short(
+            short,
+            project.model_copy(update={"timeline": state.timeline}),
+            state.revision,
+        )
+        return _save_short(
+            db, saved, review="pending", thumbnail_us=None, proposal_revision=None
+        )
+
+
 class ShortEdit(RevisionRequest):
     start_us: Timestamp
     end_us: Timestamp
@@ -1043,6 +1078,7 @@ def edit_short(
             start_us=body.start_us,
             end_us=body.end_us,
             duration_us=body.end_us - body.start_us,
+            footage_us=body.end_us - body.start_us,
             thumbnail_us=None,
             review="pending",
         )

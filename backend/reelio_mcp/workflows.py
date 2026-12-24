@@ -5,8 +5,19 @@ from uuid import UUID
 from mcp.server.fastmcp import Context, FastMCP
 from pydantic import Field
 
+from reelio_core.camera_models import Canvas
+from reelio_core.schema import Timestamp
 from reelio_intelligence.models import MediaRequest, Results, Search
-from reelio_workflow.models import Command, Event, Run, Summary, Workflow
+from reelio_workflow.models import (
+    Command,
+    Event,
+    Export,
+    Render,
+    Run,
+    Summary,
+    Task,
+    Workflow,
+)
 from reelio_workflow.production import ProductionRequest
 
 from .client import ReelioClient
@@ -15,6 +26,40 @@ Cursor = Annotated[int, Field(ge=0, le=2**53 - 1)]
 
 
 def register_workflow_tools(server: FastMCP, api: Callable[[Context], ReelioClient]):
+    @server.tool()
+    async def export_aspect_ratios(
+        ctx: Context,
+        project_id: UUID,
+        revision: Timestamp,
+        request_id: UUID,
+        canvases: Annotated[list[Canvas], Field(min_length=1, max_length=12)],
+    ) -> Run:
+        """Queue independent preview and final MP4 pairs for one revision without changing the timeline. Final exports wait for editor approval. Poll get_workflow."""
+        tasks = []
+        for index, canvas in enumerate(canvases, 1):
+            preview = f"preview{index}"
+            tasks.extend(
+                [
+                    Task(id=preview, action=Render(canvas=canvas)),
+                    Task(
+                        id=f"export{index}",
+                        needs=(preview,),
+                        action=Export(canvas=canvas),
+                    ),
+                ]
+            )
+        return await start_workflow(
+            ctx,
+            project_id,
+            Workflow(
+                request_id=request_id,
+                name="Aspect ratio exports",
+                revision=revision,
+                tasks=tuple(tasks),
+                parallelism=1,
+            ),
+        )
+
     @server.tool()
     async def start_workflow(ctx: Context, project_id: UUID, workflow: Workflow) -> Run:
         """Submit an immutable DAG at a timeline revision. Reuse request_id on retry. Import an existing asset or staged upload, analyze or media_index, select, edit, render preview, export. Select uses the highest ranked indexed highlight unless start_us is set. For model tasks choose a capability and prompt, optionally pin a configured profile ID, never send a key. Model tasks, edits and final exports require editor approval."""

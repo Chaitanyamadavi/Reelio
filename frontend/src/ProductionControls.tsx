@@ -77,6 +77,7 @@ export function LookOptions({
   look,
   change,
   assets,
+  canvasActive = false,
   setup = false,
   quick = false,
 }: {
@@ -85,6 +86,7 @@ export function LookOptions({
   look: Look
   change: (v: Look) => void
   assets?: MediaAsset[]
+  canvasActive?: boolean
   setup?: boolean
   quick?: boolean
 }) {
@@ -185,7 +187,7 @@ export function LookOptions({
   return (
     <div className="production-settings">
       <fieldset disabled={!!status}>
-        <label>
+        {canvasActive ? <small>Set resolution in Canvas controls.</small> : <label>
           Vertical resolution
           <select
             value={look.width ?? 720}
@@ -197,10 +199,10 @@ export function LookOptions({
             <option value={720}>720 × 1280</option>
             <option value={1080}>1080 × 1920</option>
           </select>
-        </label>
+        </label>}
         {!t?.composition && (
           <label>
-            Vertical layout
+            {canvasActive ? "Background layout" : "Vertical layout"}
             <select
               value={
                 look.crop ? "crop" : cinematic && bg?.mode === "blur" ? "cinematic" : (bg?.mode ?? "template")

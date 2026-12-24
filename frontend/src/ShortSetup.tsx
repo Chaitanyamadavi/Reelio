@@ -1,4 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react"
+import {CanvasBar} from "@/CanvasBar"
+import {centered,type Canvas} from "@/lib/canvas"
 import { ArrowLeft, ArrowUpFromLine, Check, Shuffle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { importAsset, type MediaAsset } from "@/lib/projects"
@@ -64,6 +66,7 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
   const [skipRejected, setSkip] = useState(true)
   const [whole,setWhole]=useState(starter && "whole" in starter ? starter.whole : !!starter)
   const [group,setGroup]=useState(category)
+  const [canvas,setCanvas]=useState<Canvas>()
   const [look,change]=useState<Look>({})
   const [template, pick]=useState<Template>(starter?.template??categories[category??""]?.[0]??byId["classic-blur"])
   function select(t:Template,asset=source?.asset){
@@ -138,7 +141,7 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
         if (starter.subtitles) await attachSubtitles(video, starter.subtitles, signal)
         signal.throwIfAborted()
         start(video,"auto",1,treatment(starter.template,"",undefined,undefined,{
-          whole:true,recipe:libraryRecipe(starter.template.saved),width:720,window:{min_seconds:15,max_seconds:60},
+          canvas,whole:true,recipe:libraryRecipe(starter.template.saved),width:720,window:{min_seconds:15,max_seconds:60},
           pacing:"off",captions:"saved",skipRejected:true,
         }))
       }
@@ -216,7 +219,7 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
           show,
           template.composition === "facecam" ? face?.id : undefined,
           {whole,recipe:look.recipe && !look.recipe.origin && !template.composition && !look.background && !look.crop
-            ? {...look.recipe,tracking:"template"} : look.recipe,crop:look.crop,width:look.width,background:look.background,hook:look.hook,window:{min_seconds:minSeconds, max_seconds:maxSeconds}, pacing, captions, skipRejected},
+            ? {...look.recipe,tracking:"template"} : look.recipe,canvas,crop:look.crop,width:look.width,background:look.background,hook:look.hook,window:{min_seconds:minSeconds, max_seconds:maxSeconds}, pacing, captions, skipRejected},
         ),
       )
     })
@@ -244,6 +247,7 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
         All categories
       </Button>
       <h1>{starter?template.name:category+" Shorts"}</h1>
+      <CanvasBar value={canvas??{aspect:"9:16",edge:look.width??720,framing:centered}} original={source?.asset.resolution??{width:1920,height:1080}} change={edit=>setCanvas(edit.canvas)} disabled={!!progress}/>
       {!source ? (
         <>
           <div
@@ -432,7 +436,7 @@ export default function ShortSetup({ start, category, choose,starter }: Props) {
                   </button>
                 ))}
               </div>
-              <LookOptions project={source.project} asset={source.asset} look={look} change={change} setup/>
+              <LookOptions canvasActive={!!canvas} project={source.project} asset={source.asset} look={look} change={change} setup/>
               {showcase && (
                 <div className="show-options">
                   <div>

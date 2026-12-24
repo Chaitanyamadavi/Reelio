@@ -9,8 +9,9 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict
 
-from reelio_core.camera import apply_layout, output_resolution
-from reelio_core.camera_models import Aspect, OutputLayout
+from reelio_core.camera import apply_layout
+from reelio_core.camera_models import Aspect, Canvas, OutputLayout
+from reelio_core.canvas import canvas_size
 from reelio_core.errors import EditConflict, ExportNotFound, InvalidEdit, ProjectError
 from reelio_core.models import (
     Clip,
@@ -115,6 +116,7 @@ class ExportJobs:
         layout: tuple[Aspect, OutputLayout] | None = None,
         job_id: UUID | None = None,
         preview_timeline: Timeline | None = None,
+        canvas_override: Canvas | None = None,
     ) -> ExportStatus:
         snapshot = store.export_snapshot(project_id, revision)
         proposal = None
@@ -124,22 +126,30 @@ class ExportJobs:
             proposal = proposal_key(preview_timeline, layout)
             snapshot = snapshot.model_copy(update={"timeline": preview_timeline})
         if layout:
+            if layout[0] == "16:9" and snapshot.timeline.canvas:
+                canvas_override = Canvas(
+                    aspect="16:9", edge=snapshot.timeline.canvas.edge or 720
+                )
             snapshot = apply_layout(snapshot, *layout)
         if settings_override is not None:
             snapshot = snapshot.model_copy(update={"settings": settings_override})
-        size = output_resolution(
-            snapshot.settings.resolution, snapshot.timeline.output_aspect_ratio
+        if canvas_override:
+            timeline = snapshot.timeline.model_copy(update={"canvas": canvas_override})
+            if canvas_override.framing.mode == "smart":
+                from reelio_clipping.analysis import track_canvas
+
+                timeline = track_canvas(snapshot, timeline, store, self.ffmpeg)
+            snapshot = snapshot.model_copy(update={"timeline": timeline})
+        size = (
+            canvas_size(snapshot)
+            if not (layout or original_frame or audio_preview)
+            or snapshot.timeline.canvas
+            else snapshot.settings.resolution
         )
-        if snapshot.timeline.production and not (
-            layout or original_frame or scene_id or audio_preview
-        ):
-            width = snapshot.timeline.production.width
-            size = Resolution(width=width, height=width * 16 // 9)
-        if snapshot.timeline.background and not (
-            layout or original_frame or scene_id or audio_preview
-        ):
-            width = snapshot.timeline.background.width
-            size = Resolution(width=width, height=width * 16 // 9)
+        if layout and not snapshot.timeline.canvas:
+            from reelio_core.camera import output_resolution
+
+            size = output_resolution(snapshot.settings.resolution, layout[0])
         preview_resolution = None
         if visual_baseline:
             snapshot = snapshot.model_copy(
@@ -182,6 +192,7 @@ class ExportJobs:
             timeline = Timeline(
                 scenes=(scene.model_copy(update={"start_us": 0}),),
                 brand=snapshot.timeline.brand,
+                canvas=snapshot.timeline.canvas,
                 output_aspect_ratio=snapshot.timeline.output_aspect_ratio,
             )
             snapshot = snapshot.model_copy(update={"timeline": timeline})

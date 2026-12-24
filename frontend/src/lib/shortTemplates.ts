@@ -53,6 +53,7 @@ export type EditRecipe = {
   typography?: "template" | "fade" | "slide" | "pop" | "reveal"
 }
 export type Look = {
+  canvas?: import("./canvas").Canvas
   recipe?: EditRecipe
   importingMusic?: boolean
   crop?: boolean
@@ -75,6 +76,7 @@ export type Showcase = Omit<Branding, "avatar"> & {
 }
 
 export type ShortOptions = {
+  canvas?: import("./canvas").Canvas
   recipe?: EditRecipe
   window: { min_seconds: number; max_seconds: number }
   pacing: "off" | "balanced" | "brisk"

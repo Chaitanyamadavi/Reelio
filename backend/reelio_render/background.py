@@ -1,17 +1,35 @@
 """Portrait composition on the segment clock, before grades and typography."""
 
+from math import floor
+
 import numpy as np
 
 from reelio_core.errors import UnsupportedExport
 from reelio_core.probe import IMAGE_FORMATS
+from reelio_core.visual_models import VideoBackground
 
 
-def geometry(settings, source, width, height):
+def geometry(settings, source, width, height, framing=None):
     if not source:
         raise UnsupportedExport("The primary video has no known dimensions.")
-    fit = min(width / source.width, height / source.height) * settings.scale
-    w = max(2, round(source.width * fit / 2) * 2)
-    h = max(2, round(source.height * fit / 2) * 2)
+    manual = framing and framing.mode == "manual"
+    fit = min(width / source.width, height / source.height) * (
+        framing.scale if manual else settings.scale
+    )
+
+    # Align half-pixel ties with Math.round in the live canvas.
+    def even(value):
+        return floor(value / 2 + 0.5) * 2
+
+    w = max(2, even(source.width * fit))
+    h = max(2, even(source.height * fit))
+    if manual:
+        return (
+            w,
+            h,
+            even((width - w) / 2 + framing.x * width),
+            even((height - h) / 2 + framing.y * height),
+        )
     x = round((width - w) * settings.foreground_x / 2) * 2
     y = round((height - h) * settings.foreground_y / 2) * 2
     return w, h, x, y
@@ -35,7 +53,8 @@ def _decoration(work, bg, width, height, rect):
         - radius
     )
     if radius:
-        mask = np.clip(0.5 - distance[y : y + h, x : x + w], 0, 1)
+        mask = np.clip(0.5 - distance[max(y, 0) : y + h, max(x, 0) : x + w], 0, 1)
+        h, w = mask.shape
         (work / "corners.pgm").write_bytes(
             f"P5\n{w} {h}\n255\n".encode() + (mask * 255).astype("uint8").tobytes()
         )
@@ -57,9 +76,9 @@ def _decoration(work, bg, width, height, rect):
 
 
 def compose_background(plan, segment, work, media_path, first_input):
-    bg = plan.background
+    bg = plan.background or VideoBackground(mode="solid", color="#000000")
     width, height = plan.resolution.width, plan.resolution.height
-    rect = geometry(bg, segment.asset.resolution, width, height)
+    rect = geometry(bg, segment.asset.resolution, width, height, segment.framing)
     w, h, x, y = rect
     rate = f"{plan.rate.numerator}/{plan.rate.denominator}"
     inputs = []
@@ -113,7 +132,10 @@ def compose_background(plan, segment, work, media_path, first_input):
     blur = bg.blur if bg.mode not in ("fill", "solid", "gradient") else 0
     # Downsample only the blurred layer. Crop before zooming to bound memory.
     factor = 4 if blur >= 25 else 2 if blur >= 8 else 1
-    bw, bh = round(width / factor / 2) * 2, round(height / factor / 2) * 2
+    bw, bh = (
+        max(2, round(width / factor / 2) * 2),
+        max(2, round(height / factor / 2) * 2),
+    )
     if bg.mode not in ("solid", "gradient"):
         if bg.mode == "mirror":
             base += "hflip,"
@@ -130,7 +152,18 @@ def compose_background(plan, segment, work, media_path, first_input):
     gain = bg.opacity * bg.brightness
     base += f",lutyuv=y='(val-16)*{gain}+16':u='(val-128)*{gain * bg.saturation}+128':v='(val-128)*{gain * bg.saturation}+128'[canvas]"
     graph.append(base)
-    foreground = f"[front]scale={w}:{h},setsar=1,format=yuv444p"
+    # Clip the source window before scaling. A 5x manual zoom must not allocate
+    # a 5x UHD surface, even for extreme portrait-to-landscape conversions.
+    foreground = "[front]"
+    if segment.framing and segment.framing.mode == "manual":
+        ox, oy = max(0, -x), max(0, -y)
+        vw, vh = min(width, x + w) - max(0, x), min(height, y + h) - max(0, y)
+        if vw <= 0 or vh <= 0:
+            graph.extend(["[front]nullsink", "[canvas]format=yuv420p"])
+            return inputs, ";".join(graph)
+        foreground += f"format=yuv444p,crop=w='max(1,round(iw*{vw}/{w}))':h='max(1,round(ih*{vh}/{h}))':x=iw*{ox}/{w}:y=ih*{oy}/{h}:exact=1,"
+        w, h, x, y = vw, vh, max(0, x), max(0, y)
+    foreground += f"scale={w}:{h},setsar=1,format=yuv444p"
     if segment.camera and segment.camera.keyframes:
         from .camera import camera_filters
 

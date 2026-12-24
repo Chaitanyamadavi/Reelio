@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import Field
 
-from reelio_core.camera_models import OutputLayout, Showcase
+from reelio_core.camera_models import Canvas, OutputLayout, Showcase
 from reelio_core.cut import SplitClip, apply_cut
 from reelio_core.errors import InvalidEdit
 from reelio_core.models import Name, TemplateState, Timeline
@@ -33,6 +33,7 @@ REGISTRY = {key: Template(id=key, **item) for key, item in TEMPLATES.items()}
 
 
 class Look(SchemaV1):
+    canvas: Canvas | None = None
     recipe: EditRecipe | None = None
     crop: bool = False
     template_id: Name | None = None
@@ -206,6 +207,7 @@ def current_short(short, project, revision):
     state = t.production
     layouts = dict(short.layouts)
     updates = {
+        "canvas": t.canvas,
         "name": project.name,
         "revision": revision,
         "background": t.background,
@@ -242,6 +244,7 @@ def current_short(short, project, revision):
         )
     if clips:
         updates.update(
+            footage_us=sum(c.source_end_us - c.source_start_us for c in clips),
             start_us=min(c.source_start_us for c in clips),
             end_us=max(c.source_end_us for c in clips),
             duration_us=max(
@@ -274,6 +277,18 @@ def restyle(project, look, short=None, signals=(), beats=()):
         or (previous.background.width if previous.background else None)
         or (state.width if state else 1080)
     )
+    if look.canvas and not (
+        look.recipe
+        or look.template_id
+        or look.background
+        or look.clear_background
+        or look.crop
+    ):
+        from .production import smart_paths
+
+        return smart_paths(
+            previous.model_copy(update={"canvas": look.canvas}), signals, asset.id
+        )
     if look.recipe and not look.template_id:
         layout = state.layout if state else None
         look = look.model_copy(
@@ -488,6 +503,12 @@ def restyle(project, look, short=None, signals=(), beats=()):
                 "visual": combined,
                 "audio": audio,
             }
+        )
+    if look.canvas:
+        from .production import smart_paths
+
+        timeline = smart_paths(
+            timeline.model_copy(update={"canvas": look.canvas}), signals, asset.id
         )
     candidate_project = type(project).model_validate(
         {**dict(project), "timeline": timeline}

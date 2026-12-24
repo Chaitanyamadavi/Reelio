@@ -350,3 +350,22 @@ def test_split_in_held_video_tail_keeps_a_decodable_source_frame(scene_project):
     project = project.model_copy(update={"timeline": timeline, "assets": (video,)})
     staged = scene_videos(project)[layer.id]
     assert (staged.start_us, staged.duration_us) == (400_000, 1)
+
+
+def test_canvas_reflows_normalized_scene_without_editing_saved_design(scene_project):
+    from reelio_core.camera_models import Canvas
+
+    store, project = scene_project
+    scene = Scene(width=320, height=180, duration_us=1_000_000)
+    store.edit_timeline(
+        project.id,
+        0,
+        lambda current: current.timeline.model_copy(
+            update={"scenes": (scene,), "canvas": Canvas(aspect="2:3", edge=720)}
+        ),
+    )
+    snapshot = store.export_snapshot(project.id, 1)
+    plan = build_plan(snapshot)
+    rendered = plan.motion.scenes[0]
+    assert (rendered.width, rendered.height) == (720, 1080)
+    assert snapshot.timeline.scenes[0] == scene

@@ -165,6 +165,12 @@ def plan_motion(
         else:
             merged.append(FrameWindow(start=start, end=end))
     area = project.settings.resolution
+    if project.timeline.canvas and min(area.width, area.height) >= 64:
+        # Reflow normalized layers for delivery without rewriting authored scenes.
+        scenes = tuple(
+            scene.model_copy(update={"width": area.width, "height": area.height})
+            for scene in scenes
+        )
     frame_count = sum(item.end - item.start for item in merged)
     if (
         len(merged) > 32

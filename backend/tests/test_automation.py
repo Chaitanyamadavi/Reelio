@@ -57,6 +57,39 @@ def test_agent_plan_keeps_project_scope_and_approval_boundaries(tmp_path):
     ]
     assert len(cuts) == 1 and cuts[0].asset_id == source.id
     assert cuts[0].source_end_us == 1_700_000
+    from reelio_director.agent import CanvasDirection
+    from reelio_director.plans import Camera
+
+    intent = CanvasDirection(mode="fit", scale=1, x=0, y=0, background="blur", edge=720)
+    square = proposal(1).model_copy(update={"aspect": "1:1", "canvas": intent})
+    plan = _plan(before, session, brief, square, "cinematic-intro", [source], [])
+    change = next(
+        item.edit.change
+        for item in plan.stages[0].action.operations
+        if isinstance(item, Camera)
+    )
+    assert change.canvas.aspect == "1:1" and change.canvas.framing.mode == "fit"
+    assert change.background.mode == "blur"
+    square.canvas = intent.model_copy(
+        update={"mode": "manual", "x": 0.2, "clip_number": 1, "background": "keep"}
+    )
+    scoped = _plan(before, session, brief, square, "cinematic-intro", [source], [])
+    adjust = next(
+        item.edit.change
+        for item in scoped.stages[0].action.operations
+        if isinstance(item, Camera)
+    )
+    assert adjust.clip_id == cuts[0].clip_id and adjust.framing.x == 0.2
+    square.canvas = intent.model_copy(
+        update={"sizing": "custom", "width": 950, "height": 510}
+    )
+    custom = _plan(before, session, brief, square, "cinematic-intro", [source], [])
+    adjust = next(
+        item.edit.change
+        for item in custom.stages[0].action.operations
+        if isinstance(item, Camera)
+    )
+    assert adjust.canvas.width == 950 and adjust.canvas.height == 510
     with pytest.raises(InvalidEdit, match="outside this edit"):
         _plan(before, session, brief, proposal(2), "cinematic-intro", [source], [])
 

@@ -9,7 +9,8 @@ import httpx
 from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 
-from reelio_core.camera import RATIOS, output_resolution
+from reelio_core.camera import RATIOS
+from reelio_core.canvas import canvas_size
 from reelio_core.errors import EditConflict, InvalidEdit
 from reelio_core.models import Timeline
 from reelio_core.resources import heavy_work
@@ -75,15 +76,14 @@ class Delegation:
                     starter = clips[0].id
                 if (clips and starter is None) or timeline != Timeline(
                     tracks=timeline.tracks,
+                    canvas=timeline.canvas,
                     output_aspect_ratio=timeline.output_aspect_ratio,
                 ):
                     raise InvalidEdit(
                         "Use an empty timeline or a single unedited clip included in the selected sources."
                     )
                 settings = snapshot.project.settings
-                size = output_resolution(
-                    settings.resolution, timeline.output_aspect_ratio
-                )
+                size = canvas_size(snapshot.project)
                 aspect = next(
                     (
                         key
@@ -93,9 +93,7 @@ class Delegation:
                     None,
                 )
                 if not aspect:
-                    raise InvalidEdit(
-                        "Choose a 16:9, 9:16, 1:1 or 4:5 project for production."
-                    )
+                    raise InvalidEdit("Choose a standard canvas preset for production.")
                 try:
                     return Format(
                         resolution=size, aspect=aspect, frame_rate=settings.frame_rate

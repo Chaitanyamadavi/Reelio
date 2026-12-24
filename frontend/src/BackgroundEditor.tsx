@@ -5,6 +5,7 @@ import { backgroundPresets } from "@/lib/visual"
 import type { MediaAsset } from "@/lib/projects"
 
 type Props = {
+  canvas?: boolean
   compact?: boolean
   value?: Background
   assets: MediaAsset[]
@@ -13,7 +14,7 @@ type Props = {
 }
 type Slider = Exclude<keyof Background,"still_us" | "mode" | "width" | "asset_id" | "color" | "color_end" | "border_color">
 
-export default function BackgroundEditor({compact,value,assets,disabled,change}: Props) {
+export default function BackgroundEditor({canvas,compact,value,assets,disabled,change}: Props) {
   const [catalog, setCatalog] = useState<Record<Preset,Background>>()
   const [error, fail] = useState("")
   const [wanted, want] = useState<"image" | "video">()
@@ -55,18 +56,19 @@ export default function BackgroundEditor({compact,value,assets,disabled,change}:
   return <fieldset className="portrait-panel" disabled={disabled}>
     {!compact && <>
     <h2>Background</h2>
-    <p>Set a 9:16 canvas for the entire timeline. The original camera framing returns when you remove it.</p>
+    <p>Use Fit to see the background. Set the aspect ratio and resolution above the preview.</p>
     {error && <p role="alert">{error}</p>}
     <div className="flex flex-wrap gap-1.5">
+      <Button size="sm" variant="outline" disabled={!catalog} onClick={()=>{want(undefined);change({...catalog!["classic-blur"],mode:"solid",color:"#000000",width:value?.width??1080})}}>Black</Button>
       {Object.entries(presets).map(([id,label]) => <Button key={id} size="sm" variant="outline" disabled={!catalog}
         onClick={() => {want(undefined); change({...catalog![id as Preset],width:value?.width ?? 1080})}}>{label}</Button>)}
     </div>
     </>}
     {value && <>
       {!compact && <>
-      <label>Export resolution<select value={value.width} onChange={e => patch({width:+e.target.value as 720 | 1080})}>
+      {!canvas&&<label>Export resolution<select value={value.width} onChange={e => patch({width:+e.target.value as 720 | 1080})}>
         <option value="720">720 × 1280</option><option value="1080">1080 × 1920</option>
-      </select></label>
+      </select></label>}
       <label>Background type<select value={mode} onChange={e => switchMode(e.target.value as Background["mode"])}>
         {Object.entries(modes).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
       </select></label>

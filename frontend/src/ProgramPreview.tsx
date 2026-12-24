@@ -2,11 +2,14 @@ import { SceneComposition, type Layer, type Scene } from "../../renderer/src/sce
 import { brandDefaults } from "@/lib/scene"
 import { Graphic } from "../../renderer/src/graphic"
 import { activeElements } from "../../renderer/src/motion"
-import { useEffect, useRef, useState, type CSSProperties } from "react"
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { Maximize, Pause, Play, Video } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { assetUrl, createSourceProxy, cancelExport, exportStatus, exportVideoUrl, type RenderMode, type ExportStatus, type Clip, type Project, type TimelineState } from "@/lib/projects"
-import { cameraPicture, outputSize } from "@/lib/camera"
+import {CanvasBar,DragSurface} from "@/CanvasBar"
+import {projectCanvas,frameCamera,manualRect,showcaseWindow,type Change} from "@/lib/canvas"
+import { cameraPicture } from "@/lib/camera"
+import ShowcasePreview from "@/ShowcasePreview"
 import BackgroundPreview from "@/BackgroundPreview"
 import { seconds } from "@/lib/time"
 
@@ -27,7 +30,8 @@ function SceneVideo({ src, time, style }: {src: string; time: number; style: CSS
   return <video ref={video} src={src} style={style} muted playsInline preload="metadata" />
 }
 
-export default function ProgramPreview({ project, timeline, clips, time, span, setTime, playing, setPlaying, revision, mode, onReview }: {
+export default function ProgramPreview({ project, timeline, clips, time, span, setTime, playing, setPlaying, revision, mode, onReview,changeCanvas,canvasDisabled,projectOnly }: {
+  projectOnly?:boolean; changeCanvas?:(change:Change)=>void; canvasDisabled?:boolean
   project: Project; timeline?: TimelineState["timeline"]; clips: Clip[]; time: number; span: number; setTime: (time: number) => void; playing: boolean; setPlaying: (playing: boolean) => void; revision?: number; mode: RenderMode; onReview?: () => void
 }) {
   const screen = useRef<HTMLDivElement>(null)
@@ -60,17 +64,49 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
   const sourceTime = clip ? clip.source_start_us + pictureTime - clip.timeline_start_us : 0
   const usingProxy = quality === "proxy" && proxy?.assetId === asset?.id && proxy?.mode === mode && proxy.job.status === "succeeded"
   const source = asset ? (usingProxy ? exportVideoUrl(project.id, proxy.job.id) : assetUrl(project.id, asset.id)) : undefined
-  const background = timeline?.background
-  const vertical = background ?? timeline?.production
+  const [guides,guide]=useState(false)
+  const [clipOnly,setClipOnly]=useState(false)
+  const outer=useMemo(()=>projectCanvas(project,timeline),[project,timeline])
+  const {canvas,original}=outer
   const layout = timeline?.production?.layout
-  const { width, height } = vertical ? {width:vertical.width, height:vertical.width*16/9} : outputSize(project.settings.resolution, timeline?.output_aspect_ratio)
+  const show = !timeline?.background && layout?.showcase
+  const facecam = !timeline?.background && layout?.facecam_id
+  const faceSize = Math.round(Math.min(outer.width,outer.height)*.29/2)*2
+  const inner=show?showcaseWindow(outer,original,layout?.framing==="fit",show.window):outer
+  const {width,height}=inner
+  const frame=clip?.framing??canvas.framing
   const savedCamera = timeline?.camera?.find((effect) => effect.clip_id === clip?.id)
-  const camera = savedCamera && layout?.framing === "fill" ? {
+  const split=layout?.framing==="split"||(!timeline?.background&&savedCamera?.framing==="split")
+  const background = !split&&["manual","fit","inherit"].includes(frame.mode)?timeline?.background:undefined
+  const vertical = background ?? timeline?.production
+  const automatic = savedCamera && layout?.framing === "fill" ? {
     ...savedCamera, framing: "manual" as const,
     transform: {...savedCamera.transform, x:layout.x, y:layout.y},
     keyframes: savedCamera.keyframes.map(frame=>({...frame, x:layout.x, y:layout.y})),
   } : savedCamera && layout?.framing === "fit" ? {...savedCamera, framing:"fit" as const} : savedCamera
-  const pictureStyle = camera && asset?.resolution ? cameraPicture(camera, asset.resolution, { width, height }, sourceTime) : undefined
+  const camera=frameCamera(frame,automatic,clip)
+  const manual=asset?.resolution&&frame.mode==="manual"?manualRect(frame,asset.resolution,{width,height}):undefined
+  let pictureStyle: CSSProperties | undefined
+  if (manual) {
+    pictureStyle = {
+      inset:"auto", objectFit:"fill", width:manual.width/width*100+"%", height:manual.height/height*100+"%",
+      left:manual.x/width*100+"%", top:manual.y/height*100+"%",
+    }
+  } else if (frame.mode === "stretch") {
+    pictureStyle = {objectFit:"fill"}
+  } else if (camera && asset?.resolution) {
+    pictureStyle = cameraPicture(camera, asset.resolution, {width,height}, sourceTime)
+  } else if (["smart","fill"].includes(frame.mode)) {
+    pictureStyle = {objectFit:"cover"}
+  } else if (frame.mode === "inherit" && layout?.framing === "fill" && asset?.resolution) {
+    const scale = Math.max(width/asset.resolution.width, height/asset.resolution.height)
+    const position = (center:number, visible:number) =>
+      (visible>=1 ? .5 : Math.max(0,Math.min(1,(center-visible/2)/(1-visible))))*100+"%"
+    pictureStyle = {
+      objectFit:"cover",
+      objectPosition:position(layout.x,width/(asset.resolution.width*scale))+" "+position(layout.y,height/(asset.resolution.height*scale)),
+    }
+  }
 
   useEffect(() => {
     if (!activeProxy || !proxy) return
@@ -114,7 +150,7 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
     }
   }
 
-  const playbackRate = (vertical && asset?.frame_rate) || project.settings.frame_rate
+  const playbackRate = ((vertical || timeline?.canvas) && asset?.frame_rate) || project.settings.frame_rate
   useEffect(() => { at.current = time }, [time])
   useEffect(() => {
     if (!playing) return
@@ -169,7 +205,8 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
     if (video.current) video.current.volume = Math.min(1, 10 ** ((mix?.source_gain_db ?? 0) / 20))
   }, [source, mix?.source_gain_db])
 
-  const scenes = timeline?.scenes ?? []
+  const scenes = timeline?.canvas && Math.min(width,height)>=64
+    ? timeline.scenes?.map(scene=>({...scene,width,height})) ?? [] : timeline?.scenes ?? []
   const visibleScene = scenes.some((scene) => scene.start_us <= pictureTime && pictureTime < scene.start_us + scene.duration_us)
   function previewMedia(id: string, layer: Layer, _scene: Scene, local: number, style: CSSProperties) {
     const file = project.assets.find((asset) => asset.id === id)
@@ -184,28 +221,18 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
     return (!text.asset_id || text.asset_id === asset?.id) && clock >= text.start_us && clock < text.end_us
   })
 
-  return <section className="program" aria-label="Video preview">
-    <div className="program-heading"><h2>Program monitor</h2><div className="program-options">
-      {onReview && <Button type="button" size="sm" variant="outline" onClick={onReview}>Edited preview</Button>}
-      <span>{width} × {height}</span>
-      {asset?.kind === "video" && <select aria-label="Preview quality" value={usingProxy ? "proxy" : "source"} disabled={startingProxy || activeProxy}
-        onChange={(event) => { if (event.target.value === "source") setQuality("source"); else void prepareProxy() }}>
-        <option value="source">Source quality</option>
-        <option value="proxy">{mode === "eco" ? "360p" : mode === "balanced" ? "720p" : "1080p"} proxy</option>
-      </select>}
-    </div></div>
-    <div className="program-stage" ref={screen}>
-      <div ref={picture} className={`program-picture zoom-${zoom}`} style={{ "--aspect": width / height } as React.CSSProperties}>
-        {asset?.kind === "video" && <video ref={(node) => { video.current = node }} key={source} src={source} style={background ? {opacity:0} : pictureStyle} muted={muteScreen} playsInline preload="auto" onLoadedMetadata={(event) => {
+  const content=<>
+        {asset?.kind === "video" && <video ref={(node) => { video.current = node }} key={source} src={source} style={background||split ? {opacity:0} : pictureStyle} muted={muteScreen} playsInline preload="auto" onLoadedMetadata={(event) => {
           if (event.currentTarget.videoWidth === 0) setError({ source, message: "This source video codec requires a preview proxy. Choose one under Preview quality." })
         }} onError={() => setError({ source, message: "This source video codec requires a preview proxy. Choose one under Preview quality." })} />}
-        {background && asset?.kind === "video" && <BackgroundPreview key={`background-${source}`} video={video} background={background}
-          project={project.id} time={pictureTime} playing={playing} width={mode === "eco" ? 360 : Math.min(background.width, mode === "balanced" ? 720 : 1080)}/>}
+        {(background||split) && asset?.kind === "video" && <BackgroundPreview split={split} frame={frame} aspect={width/height} outputWidth={width}
+          camera={split||frame.mode==="fit"||frame.mode==="inherit"&&timeline?.production?.recipe?savedCamera:undefined} key={`background-${source}`} video={video} background={background}
+          project={project.id} time={pictureTime} playing={playing} width={Math.min(width, Math.round((mode==="eco"?640:mode==="balanced"?1280:1920)*Math.min(1,width/height)))}/>}
         {asset?.kind === "image" && <img src={source} alt={asset.filename} />}
         {asset?.kind === "audio" && <audio ref={(node) => { video.current = node }} key={source} src={source} muted={muteScreen} preload="metadata" />}
         {!visibleScene && (!asset || asset.kind === "audio") && <div className="program-placeholder"><Video size={25}/><span>{asset?.filename || (span ? "Timeline gap" : "Add media to the timeline")}</span></div>}
         {visibleScene && <SceneComposition time={pictureTime} renderMedia={previewMedia} manifest={{
-          ...size, version: 1, frames: 1, numerator: project.settings.frame_rate.numerator, denominator: project.settings.frame_rate.denominator,
+          width:size.width*width/outer.width, height:size.height*height/outer.height, version: 1, frames: 1, numerator: project.settings.frame_rate.numerator, denominator: project.settings.frame_rate.denominator,
           scenes, brand: timeline?.brand ?? brandDefaults, elements: [], transitions: [], images: {}, windows: [],
         }} />}
         {activeElements(timeline?.motion ?? [], pictureTime).map((element) => <Graphic key={element.id} element={element}
@@ -215,8 +242,35 @@ export default function ProgramPreview({ project, timeline, clips, time, span, s
         {captions.map(({ id, style, text, asset_id }) => <span key={id} className="program-caption" style={{
           left: style.x + "%", top: (asset_id ? layout?.caption_y ?? style.y : style.y) + "%", color: style.colour, background: style.background ?? undefined,
           fontFamily: style.font_family, fontWeight: style.font_weight, opacity: style.opacity / 100,
-          fontSize: `clamp(10px, ${style.font_size / width * 100}cqw, 8rem)`,
+          fontSize: `${style.font_size * height / 720 / width * 100}cqw`,
+          transform: `translate(${style.alignment==="left"?0:style.alignment==="right"?-100:-50}%, -100%)`,
         }}>{text}</span>)}
+        {changeCanvas&&!canvasDisabled&&clip&&frame.mode==="manual"&&!split&&<DragSurface frame={frame} change={framing=>changeCanvas(!projectOnly&&(clipOnly||clip.framing)?{clip_id:clip.id,framing}:{canvas:{...canvas,framing}})}/>}
+  </>
+  return <section className="program" aria-label="Video preview">
+    <div className="monitor-header">
+    {changeCanvas&&<CanvasBar value={canvas} original={original} change={changeCanvas} clip={projectOnly?undefined:clip} scope={clipOnly&&!!clip} onScope={setClipOnly} guides={guides} toggle={()=>guide(!guides)} disabled={canvasDisabled}/>}
+    <div className="program-heading"><h2>Program monitor</h2><div className="program-options">
+      {onReview && <Button type="button" size="sm" variant="outline" onClick={onReview}>Edited preview</Button>}
+      <span>{outer.width} × {outer.height}</span>
+      {asset?.kind === "video" && <select aria-label="Preview quality" value={usingProxy ? "proxy" : "source"} disabled={startingProxy || activeProxy}
+        onChange={(event) => { if (event.target.value === "source") setQuality("source"); else void prepareProxy() }}>
+        <option value="source">Source quality</option>
+        <option value="proxy">{mode === "eco" ? "360p" : mode === "balanced" ? "720p" : "1080p"} proxy</option>
+      </select>}
+    </div></div>
+    </div>
+    <div className="program-stage" ref={screen}>
+      <div ref={picture} className={`program-picture zoom-${zoom}`} style={{ "--aspect": outer.width / outer.height } as React.CSSProperties}>
+        {show && clips[0] ? <>
+          <ShowcasePreview show={show} canvas={outer} inner={inner} time={pictureTime} span={span} project={project.id} source={clips[0].asset_id} />
+          <div className="program-window" style={{width:width/outer.width*100+"%",height:height/outer.height*100+"%",outline:`1px solid rgba(255,255,255,${Math.min(1,pictureTime/320000)})`}}>
+            {content}
+          </div>
+        </>:content}
+        {facecam&&<SceneVideo src={assetUrl(project.id,facecam)} time={sourceTime} style={{position:"absolute",top:"4%",right:"4%",left:"auto",objectFit:"cover",width:faceSize/outer.width*100+"%",height:faceSize/outer.height*100+"%"}}/>}
+        {guides&&<div className="canvas-guides" aria-label="Safe area"><div/></div>}
+
       </div>
     </div>
     <div className="program-controls">

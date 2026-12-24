@@ -12,7 +12,12 @@ import { TemplatePanel } from "@/TemplatePanel"
 import { byId, type Look, type Starter } from "@/lib/shortTemplates"
 import ShortSetup from "@/ShortSetup"
 import ShortMetadata from "@/ShortMetadata"
+import {formatTimestamp as timestamp} from "@/lib/time"
+import ShortDuration from "@/ShortDuration"
 import ShortEdit from "@/ShortEdit"
+import ShortCanvas from "@/ShortCanvas"
+import CanvasExports from "@/CanvasExports"
+import {dimensions,shortCanvas} from "@/lib/canvas"
 import ShortPlayer from "@/ShortPlayer"
 import { clippingRequest, clippingSend, type Layout, type Variant, type Short } from "@/lib/clipping"
 
@@ -25,13 +30,6 @@ const formats = [
 type Format = typeof formats[number]["format"]
 function exportKey(short: Short, format: Format) {
   return `${short.project_id}-${short.revision}-${format}-${format === "original" ? "" : JSON.stringify(short.layouts?.[format])}`
-}
-
-function timestamp(time: number) {
-  const seconds = Math.round(time / 1000) / 1000
-  const minutes = Math.floor(seconds / 60)
-  return [Math.floor(minutes / 60), minutes % 60, Math.floor(seconds % 60)]
-    .map(n => String(n).padStart(2, "0")).join(":") + seconds.toFixed(3).slice(-4).replace(/\.?0+$/, "")
 }
 
 export default function GenerateShorts({visible=true,gallery=false,onGalleryChange}:{
@@ -79,9 +77,11 @@ export default function GenerateShorts({visible=true,gallery=false,onGalleryChan
   const [exports, setExports] = useState<Record<string, {batch:string; url:string}>>({})
   const [exporting, setExporting] = useState(false)
   const [cancelled, setCancelled] = useState(false)
-  const busy = !!progress || saving
+  const [framing,setFraming]=useState(false)
+  const busy = !!progress || saving || framing
 
   const recent = setup && !category && gallery ? recentResults() : undefined
+  const [durationEdit, setDurationEdit] = useState<Record<string,number>>({})
   const [redo, setRedo] = useState<Record<string,number>>({})
   async function recipeHistory(action:"undo"|"redo"){
     if(!parent || busy) return
@@ -89,6 +89,7 @@ export default function GenerateShorts({visible=true,gallery=false,onGalleryChan
     setError("")
     try {
       const next=await editTimeline(id,short.revision,action)
+      if (action==="redo" && durationEdit[id]===short.revision-1) setDurationEdit(prev=>({...prev,[id]:next.revision}))
       setRedo(prev=>({...prev,[id]:next.can_redo?next.revision:-1}))
       merge([await clippingRequest<Short>(parent,`/shorts/${id}`)])
       showPanel(undefined)
@@ -165,8 +166,8 @@ export default function GenerateShorts({visible=true,gallery=false,onGalleryChan
   },[id,parent,short?.revision,merge,setup,drafts])
 
   const allIds=drafts.map(d=>d.short.project_id)
-  async function applyLook(look:Look) {
-    const ids=panel==="checked"?checked:panel==="all"?allIds:[id]
+  async function applyLook(look:Look,targets?:string[]) {
+    const ids=targets??(panel==="checked"?checked:panel==="all"?allIds:[id])
     const items=drafts.filter(d=>ids.includes(d.short.project_id)).map(({short:s})=>({project_id:s.project_id,revision:s.revision}))
     if(!parent||!items.length)return
     setSaving(true)
@@ -245,6 +246,7 @@ export default function GenerateShorts({visible=true,gallery=false,onGalleryChan
       const saved = await clippingSend<Short>(source!.project!, `/shorts/${id}/${path}`, {revision:short.revision, ...body}, "PUT")
       setDrafts(current => current.map(d => d.short.project_id === id ? withShort(d.candidate, saved) : d))
       if (saved.review !== "approved") setChecked(ids => ids.filter(key => key !== id))
+      if (path === "duration") setDurationEdit(prev=>({...prev,[id]:saved.revision}))
       if (path === "edit") setEditing(false)
       return true
     } catch (error) {
@@ -365,7 +367,7 @@ export default function GenerateShorts({visible=true,gallery=false,onGalleryChan
     {!!checked.length && <div className="shorts-actions">
       <strong>{checked.length} selected</strong>
       {(["vertical","horizontal","both"] as const).map(format => <Button key={format} size="sm" disabled={busy}
-        onClick={() => renderExports(checked, format === "both" ? ["vertical","horizontal"] : [format])}>Export selected · {format}</Button>)}
+        onClick={() => renderExports(checked, format === "both" ? ["vertical","horizontal"] : [format])}>Export selected · {format==="vertical"&&drafts.some(d=>d.short.canvas)?"canvas":format}</Button>)}
       {drafts.map(({short}, i) => checked.includes(short.project_id) && formats.slice(0,2).map(({format}) => {
         const url = exports[exportKey(short, format)]?.url
         return url && <a key={url} download={`Reelio-${i+1}-${format}.mp4`} href={url}>↓ Short {i+1} · {format}</a>
@@ -395,7 +397,7 @@ export default function GenerateShorts({visible=true,gallery=false,onGalleryChan
       </div>}
       <small>Captions use saved dialogue first. Generate Captions authorizes local Whisper tiny for the chosen clips only.</small>
       {panel && source.asset && <TemplatePanel key={panel+id+short.revision} project={source.project!} asset={source.asset}
-        recipe={short.recipe} template={short.template_id??treatment?.template_id} width={short.output?.width} background={short.background}
+        canvasActive={!!short.canvas} recipe={short.recipe} template={short.template_id??treatment?.template_id} width={short.output?.width} background={short.background}
         layout={short.layouts?.vertical} disabled={busy||panel==="checked"&&!checked.length} quick={panel==="quick"}
         label={panel==="quick"?"Save customization":panel==="checked"||panel==="all"?`Apply to ${panel==="all"?drafts.length:checked.length} videos`:"Apply template"}
         apply={applyLook} close={()=>showPanel(undefined)}/>}
@@ -405,15 +407,15 @@ export default function GenerateShorts({visible=true,gallery=false,onGalleryChan
         <div key={short.project_id}>
         <input type="checkbox" aria-label={`Select short ${i+1}`} disabled={busy || short.review === "rejected"} checked={checked.includes(short.project_id)}
           onChange={e => setChecked(e.target.checked ? [...checked, short.project_id] : checked.filter(key => key !== short.project_id))}/>
-        <button aria-label={`Short ${i + 1}`} aria-pressed={index === i} disabled={saving} onClick={() => {select(i);showPanel(undefined);regenerate(0); setEditing(false);openDirector(undefined)}}>
+        <button aria-label={`Short ${i + 1}`} aria-pressed={index === i} disabled={saving||framing} onClick={() => {select(i);showPanel(undefined);regenerate(0); setEditing(false);openDirector(undefined)}}>
           <img alt="" loading="lazy" src={`/api/projects/${source.project}/assets/${candidate.asset_id}/thumbnail?at_us=${candidate.moment_us ?? Math.floor((candidate.start_us + candidate.end_us) / 2)}`}/>
           <span>Short {i + 1}<small>{timestamp(candidate.start_us)} – {timestamp(candidate.end_us)}</small>{!whole && candidate.score != null && <small>Quality {Math.round(candidate.score*100)}/100</small>}{candidate.lower_confidence && <small>Lower confidence</small>}</span>
         {short.review && short.review !== "pending" && <small>{short.review}</small>}
         </button>
-        <Button size="sm" variant="ghost" disabled={saving} onClick={()=>{select(i);setEditing(false);openDirector("agent")}}>Edit with Agent</Button></div>)}</nav>
+        <Button size="sm" variant="ghost" disabled={saving||framing} onClick={()=>{select(i);setEditing(false);openDirector("agent")}}>Edit with Agent</Button></div>)}</nav>
       <article key={id}>
           <div className="shorts-actions short-toolbar">
-            <h2>Short {index + 1} · {+duration.toFixed(3)} s</h2>
+            <h2 aria-live="polite">Short {index + 1} · {+duration.toFixed(3)} s</h2>
             <Button size="sm" disabled={saving} onClick={()=>{setEditing(false);openDirector("agent")}}>Edit with Agent</Button>
             <Button size="sm" variant="outline" disabled={saving} onClick={()=>{setEditing(false);openDirector("manual")}}>Captions & motion</Button>
             {short.proposal_revision===short.revision&&<Button variant="outline" size="sm" disabled={busy} onClick={()=>update("undo",{})}>Undo edit</Button>}
@@ -427,10 +429,17 @@ export default function GenerateShorts({visible=true,gallery=false,onGalleryChan
               {drafts.map((d,i) => i!==index && <option key={d.candidate.id} value={d.candidate.id}>Swap with short {i+1}</option>)}
             </select>}
           </div>
+          {!editing && !director && source.asset?.kind==="video" && <>
+            <ShortDuration short={short} start={candidate.start_us} end={candidate.end_us} disabled={busy} sourceLength={source.asset.duration_us}
+              step={(edge,seconds)=>void update("duration",{edge,seconds})}/>
+            {!short.recipe && durationEdit[id]===short.revision &&
+              <Button size="sm" variant="ghost" disabled={busy} onClick={()=>recipeHistory("undo")}>Undo duration change</Button>}
+          </>}
           {editing && <ShortEdit draft={selected} disabled={busy} save={body => update("edit",body)}/>}
           {!visible?null:director?<DirectorPanel key={director+short.revision} scope={{project:source.project!,short,manual:director==="manual",apply:body=>update("proposal",body),close:()=>openDirector(undefined)}}/>:
+          <ShortCanvas short={short} original={resolution??{width:1920,height:1080}} duration={duration} pending={setFraming} disabled={saving||!!progress} all={allIds.length>1} save={(canvas,all)=>applyLook({canvas},all?allIds:[id])}>
           <ShortPlayer key={id+":"+short.revision+":"+regeneration} regenerate={regeneration>0} project={source.project!} short={short} duration={duration} save={save} thumbnail={thumbnail_us => update("thumbnail",{thumbnail_us})}
-            disabled={busy} aspect={resolution ? resolution.width / resolution.height : 16 / 9}/>}
+            disabled={busy} aspect={resolution ? resolution.width / resolution.height : 16 / 9}/></ShortCanvas>}
           <p className="short-range">Source {timestamp(candidate.start_us)} – {timestamp(candidate.end_us)}</p>
           {!whole && candidate.components && <div className="shorts-actions text-sm">
             <strong>Candidate quality {Math.round(candidate.score * 100)}/100</strong>
@@ -447,18 +456,21 @@ export default function GenerateShorts({visible=true,gallery=false,onGalleryChan
             <ShortCaptions key={short.revision} job={speech[speechKey]} setJob={saveSpeech} draft={selected} disabled={busy} preset={byId[short.template_id??""]?.style.captions??treatment?.style.captions ?? "podcast"} apply={body => update("captions",body)}/> :
             !candidate.excerpt && <small>Captions unavailable · No timed dialogue for this pick</small>)}
 
+          <CanvasExports key={short.revision} project={id} revision={short.revision} canvas={shortCanvas(short)} original={resolution??{width:1920,height:1080}} disabled={busy}/>
           <fieldset ref={exportPanel} className="short-exports">
             <legend>Export MP4</legend>
             {formats.map(({ format, label, detail }) => {
               const key = exportKey(short,format)
-              const name = `Reelio-${index + 1}-${format}`
-              const size = format === "original" && source.asset?.resolution
+              const name = `Reelio-${index + 1}-${short.canvas&&format==="vertical"?"canvas":format}`
+              const canvasSize=dimensions(shortCanvas(short),resolution??{width:1920,height:1080})
+              const canvasOutput=short.canvas&&format==="vertical"
+              const size = format==="horizontal"&&short.canvas?.edge===1080?"1920 × 1080":canvasOutput ? canvasSize.width+" × "+canvasSize.height : format === "original" && source.asset?.resolution
                 ? `${source.asset.resolution.width} × ${source.asset.resolution.height}` : format==="vertical" && short.output?.width===1080?"1080 × 1920":detail
               return <div key={format}>
                 {exports[key] ? <Button size="sm" variant="secondary" asChild>
-                  <a href={exports[key].url} download={`${name}.mp4`} aria-label={`Download ${label.replace("Export ", "")}`}><Download size={15}/>{label.replace("Export ", "")}</a>
-                </Button> : <Button size="sm" disabled={busy} onClick={() => renderExports([id],[format])}>{label}</Button>}
-                <small>{exports[key] ? "Download" : format === "original" ? "Full frame" : format === "vertical" ? "9:16" : "16:9"} · {size}</small>
+                  <a href={exports[key].url} download={`${name}.mp4`} aria-label={`Download ${canvasOutput?"canvas":label.replace("Export ", "")}`}><Download size={15}/>{canvasOutput?"Canvas":label.replace("Export ", "")}</a>
+                </Button> : <Button size="sm" disabled={busy} onClick={() => renderExports([id],[format])}>{canvasOutput?"Export canvas":label}</Button>}
+                <small>{exports[key] ? "Download" : format === "original" ? "Full frame" : canvasOutput?short.canvas?.aspect:format === "vertical" ? "9:16" : "16:9"} · {size}</small>
               </div>
             })}
           </fieldset>
