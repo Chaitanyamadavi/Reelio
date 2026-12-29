@@ -204,6 +204,8 @@ def resolve(gateway, project, action: Generate, run_id, task_id, attempt):
         destination=profile.endpoint if profile else "Local",
         model=profile.model
         if profile
+        else "Procedural battle rig"
+        if shot.battle and shot.engine == "motion"
         else ("FFmpeg motion graphics" if shot.engine == "motion" else "Imported take"),
         estimated_usd=(profile.usd_per_scene or 0) if profile else 0,
         uploads=tuple(uploads),
@@ -378,7 +380,17 @@ def execute_scene(gateway, ctx):
                     else None
                 )
                 r = current.settings.resolution
-                scale = min(1, 1280 / max(r.width, r.height))
+                if action.shot.battle:
+                    from reelio_core.camera_models import Canvas
+                    from reelio_core.canvas import canvas_size
+
+                    r = canvas_size(
+                        current,
+                        Canvas(aspect=action.shot.battle.direction.aspect, edge=720),
+                    )
+                scale = (
+                    1 if action.shot.battle else min(1, 1280 / max(r.width, r.height))
+                )
                 size = (
                     max(2, round(r.width * scale / 2) * 2),
                     max(2, round(r.height * scale / 2) * 2),

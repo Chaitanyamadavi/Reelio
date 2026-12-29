@@ -89,6 +89,10 @@ export default function GenerationStudio({
       const current = runId ? await api<Run>(root(id) + "/workflows/" + runId, undefined, signal) : undefined
       if (current?.workflow.tasks.some((t) => !t.action.shot))
         throw new Error("Choose a generation workflow.")
+      if (current?.workflow.tasks.some(t=>"battle" in t.action.shot)) {
+        if(!signal?.aborted) window.location.hash="battle/"+id
+        return
+      }
       if (id) await refresh(id, signal)
       else {
         window.history.replaceState(null, "", "#generate")

@@ -117,6 +117,11 @@ TOOL_NAMES = {
     "set_brand_settings",
     "get_scene_planning",
     "create_device_mockup",
+    "plan_battle",
+    "save_battle",
+    "generate_battle",
+    "review_battle",
+    "assemble_battle",
     "create_storyboard",
     "edit_storyboard",
     "build_scenes_from_storyboard",
@@ -437,6 +442,23 @@ def test_stdio_discovery_projects_and_input_validation(local_api):
                 change={"canvas": {"aspect": "3:2", "edge": 720}},
             )
             assert canvas["revision"] == 7 and canvas["canvas"]["aspect"] == "3:2"
+            board = await call(
+                session,
+                "plan_battle",
+                project_id=identifier,
+                direction={"world": "peaks"},
+            )
+            assert board["scenes"][1]["action"] == "vault"
+            saved = await call(
+                session,
+                "save_battle",
+                project_id=identifier,
+                request={"revision": 7, "board": board},
+            )
+            assert (
+                saved["revision"] == 8
+                and saved["timeline"]["battle"]["story"] == board["story"]
+            )
             await fails(
                 session,
                 "import_media",

@@ -191,7 +191,7 @@ export default function CreateVideo({ back }: { back: () => void }) {
       </Button>
       <h1>Create Video</h1>
       <section className="generation-menu" aria-label="Generation workflows">
-        <div className="shorts-actions"><h2>Generation studio</h2><a href="#generate">History and models ↗</a></div>
+        <div className="shorts-actions"><h2>Generation studio</h2><a href="#battle">Anime &amp; Cinematic Battle Studio ↗</a><a href="#generate">History and models ↗</a></div>
         <p>Start with local motion graphics, an installed AI model or a finished take.</p>
         <div>{Object.entries(modes).map(([key,[title,description]])=><a key={key} href={"#generate/new/"+key}>
           <strong>{title} ↗</strong><small>{description}</small>

@@ -1199,6 +1199,7 @@ dependencies = [
     { name = "httpx" },
     { name = "mcp" },
     { name = "numpy" },
+    { name = "opencv-python-headless" },
     { name = "pydantic" },
     { name = "uvicorn" },
 ]
@@ -1240,6 +1241,7 @@ requires-dist = [
     { name = "mcp", specifier = ">=1.28.1,<2" },
     { name = "numpy", specifier = ">=1.26,<3" },
     { name = "onnxruntime", marker = "extra == 'intelligence'", specifier = ">=1.20,<2" },
+    { name = "opencv-python-headless", specifier = ">=4.12,<5" },
     { name = "opencv-python-headless", marker = "extra == 'camera'", specifier = ">=4.12,<5" },
     { name = "opencv-python-headless", marker = "extra == 'intelligence'", specifier = ">=4.12,<5" },
     { name = "playwright", marker = "extra == 'capture'", specifier = ">=1.51,<2" },

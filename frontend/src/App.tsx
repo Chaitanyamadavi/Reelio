@@ -4,6 +4,7 @@ import { NewEdit } from "@/AgentEdit"
 import type { Style } from "@/lib/skills"
 import { Button } from "@/components/ui/button"
 
+const BattleStudio = lazy(() => import("@/BattleStudio"))
 const GenerationStudio = lazy(() => import("@/GenerationStudio"))
 const Projects = lazy(() => import("@/Projects"))
 
@@ -21,6 +22,10 @@ const statusColors = {
 
 type HealthStatus = keyof typeof statusLabels
 
+function battleRoute() {
+  return window.location.hash.match(/^#battle(?:\/([0-9a-f-]{36}))?$/i)
+}
+
 function studioRoute() {
   return window.location.hash.match(/^#generate(?:\/(new|[0-9a-f-]{36})(?:\/([a-z0-9-]+))?)?$/i)
 }
@@ -31,12 +36,13 @@ function editorRoute() {
 
 export default function App() {
   const [route, setRoute] = useState(editorRoute)
+  const [battle, setBattle] = useState(battleRoute)
   const [studio, setStudio] = useState(studioRoute)
   const [style, setStyle] = useState<Style | null>(null)
   const editor = !!route
 
   useEffect(() => {
-    const navigate = () => { setRoute(editorRoute()); setStudio(studioRoute()) }
+    const navigate = () => { setRoute(editorRoute()); setStudio(studioRoute()); setBattle(battleRoute()) }
     window.addEventListener("hashchange", navigate)
     return () => window.removeEventListener("hashchange", navigate)
   }, [])
@@ -82,6 +88,10 @@ export default function App() {
     window.location.hash = project ? `editor/${project}` : "editor"
     setRoute(editorRoute())
   }
+
+  if (battle) return <Suspense fallback={<p role="status">Opening Battle Studio…</p>}>
+    <BattleStudio key={battle[0]} id={battle[1]} />
+  </Suspense>
 
   if (studio) return <Suspense fallback={<p role="status">Opening generation studio…</p>}>
     <GenerationStudio key={studio[0]} initialProject={studio[1]} target={studio[2]} />

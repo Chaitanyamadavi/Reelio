@@ -16,6 +16,7 @@ from .audio import catalog as audio_catalog
 from .audio import router as audio_router
 from .automation import automation
 from .automation import router as automation_router
+from .battle import router as battle_router
 from .camera import catalog as camera_catalog
 from .camera import router as camera_router
 from .camera import tracker
@@ -92,6 +93,7 @@ app.include_router(router)
 app.include_router(workflows_router)
 app.include_router(models_router)
 app.include_router(generation_router)
+app.include_router(battle_router)
 app.include_router(automation_router)
 app.include_router(diagnostics_router)
 app.include_router(editing_router)

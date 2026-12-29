@@ -38,7 +38,7 @@ export default function Landing({ openEditor, startEdit }: { openEditor: () => v
   return <>
     <header className="site-header">
       <a href="#" aria-label="Reelio home"><Brand /></a>
-      <nav aria-label="Main navigation"><a href="#templates" target={galleryTarget} rel="noopener">Templates</a><a href="#connect">Agent editing</a></nav>
+      <nav aria-label="Main navigation"><a href="#templates" target={galleryTarget} rel="noopener">Templates</a><a href="#battle" target={galleryTarget} rel="noopener">Battle Studio</a><a href="#connect">Agent editing</a></nav>
       <div className="home-actions">
       <Button asChild><a href="#template-builder" target={galleryTarget} rel="noopener">Build a template</a></Button>
       <Button variant="outline" onClick={() => {create(true);window.scrollTo(0,0)}}>Create Video</Button>

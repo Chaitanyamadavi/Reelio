@@ -47,6 +47,8 @@ it("creates a project and uploads media from a file picker", async () => {
   fireEvent.change(screen.getByLabelText("Project name"), { target: { value: project.name } })
   fireEvent.click(screen.getByRole("button", { name: "Create project" }))
   await screen.findByRole("heading", { name: project.name })
+  expect(screen.getByRole("link", { name: "Battle Studio" }).getAttribute("href")).toBe("#battle/test-id")
+  expect(screen.getByRole("link", { name: "Generate video" }).getAttribute("href")).toBe("#generate/test-id")
   expect(fetch).toHaveBeenNthCalledWith(2, "/api/projects", expect.objectContaining({
     method: "POST",
     body: JSON.stringify({ name: project.name }),

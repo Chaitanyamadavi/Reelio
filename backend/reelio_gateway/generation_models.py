@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import Field, StringConstraints, model_validator
 
+from reelio_core.battle import Take
 from reelio_core.schema import Colour, SchemaV1, Timestamp
 
 from .models import Digest, Name, Rate
@@ -35,6 +36,7 @@ class Continuity(SchemaV1):
 
 
 class Shot(SchemaV1):
+    battle: Take | None = Field(default=None, exclude_if=lambda v: v is None)
     workflow: WorkflowType
     prompt: Prompt
     seconds: int = Field(default=4, strict=True, ge=1, le=30)

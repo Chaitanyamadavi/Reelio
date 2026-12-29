@@ -259,6 +259,34 @@ def test_remote_preflight_credentials_and_explicit_grants(studio, tmp_path):
     (tmp_path / "coast.json").write_text(json.dumps(graph))
     assert client.post(task + "/approve", headers=EDITOR, json=consent).is_error
     assert client.get(path).json()["tasks"]["scene1"]["attempts"] == 0
+    # A battle shot uses the same pinned graph, source and editor-only consent path.
+    board = (
+        client.post(root + "/battle/plan", json={"world": "peaks"})
+        .raise_for_status()
+        .json()
+    )
+    beat = board["scenes"][1]
+    beat.update(engine="comfy_api", profile="remote", source_id=image)
+    board["scenes"] = [beat]
+    client.post(
+        root + "/battle/save", json={"revision": 0, "board": board}
+    ).raise_for_status()
+    battle = (
+        client.post(
+            root + "/battle/generate", json={"revision": 1, "request_id": str(uuid4())}
+        )
+        .raise_for_status()
+        .json()["id"]
+    )
+    battle_path = root + "/workflows/" + battle
+    wait(client, battle_path, "approval")
+    battle_task = root + "/generation/" + battle + "/scene1"
+    battle_quote = client.get(battle_task + "/quote").raise_for_status().json()
+    assert battle_quote["uploads"] == [image] and battle_quote["estimated_usd"] == 1.25
+    for term in ("Sorae", "Vey", "turquoise scarf", "peaks", "vault", beat["prompt"]):
+        assert term in battle_quote["prompt"]
+    assert client.post(battle_task + "/approve", headers=EDITOR, json=consent).is_error
+    client.post(battle_path + "/control/cancel", json={}).raise_for_status()
     # Revoke the credential while a reviewed job waits for the media worker.
     # There must be no network request and no replay on resume.
     from reelio_core.resources import heavy_work

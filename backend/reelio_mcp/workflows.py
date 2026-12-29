@@ -5,7 +5,9 @@ from uuid import UUID
 from mcp.server.fastmcp import Context, FastMCP
 from pydantic import Field
 
+from reelio_core.battle import Board, Direction, Evaluation, ProduceBattle, SaveBoard
 from reelio_core.camera_models import Canvas
+from reelio_core.cut import TimelineState
 from reelio_core.schema import Timestamp
 from reelio_intelligence.models import MediaRequest, Results, Search
 from reelio_workflow.models import (
@@ -137,4 +139,61 @@ def register_workflow_tools(server: FastMCP, api: Callable[[Context], ReelioClie
             "GET",
             f"/{project_id}/workflows/{run_id}/events",
             params={"after": after},
+        )
+
+    @server.tool()
+    async def plan_battle(
+        ctx: Context, project_id: UUID, direction: Direction
+    ) -> Board:
+        """Decompose an original duel into editable shots without saving or generating footage."""
+        return await api(ctx).request(
+            Board,
+            "POST",
+            f"/{project_id}/battle/plan",
+            json=direction.model_dump(mode="json"),
+        )
+
+    @server.tool()
+    async def save_battle(
+        ctx: Context, project_id: UUID, request: SaveBoard
+    ) -> TimelineState:
+        """Save cast, setting, choreography, generation profiles and optional audio at a revision."""
+        return await api(ctx).request(
+            TimelineState,
+            "POST",
+            f"/{project_id}/battle/save",
+            json=request.model_dump(mode="json"),
+        )
+
+    @server.tool()
+    async def generate_battle(
+        ctx: Context, project_id: UUID, request: ProduceBattle
+    ) -> Run:
+        """Render the saved board. Select zero-based retake indices with previous. Remote generation requires editor approval."""
+        return await api(ctx).request(
+            Run,
+            "POST",
+            f"/{project_id}/battle/generate",
+            json=request.model_dump(mode="json"),
+        )
+
+    @server.tool()
+    async def review_battle(
+        ctx: Context, project_id: UUID, run_id: UUID
+    ) -> list[Evaluation]:
+        """Check six samples per scene for motion, contrast and costume palette, plus timing and framing."""
+        return await api(ctx).request(
+            list[Evaluation], "GET", f"/{project_id}/battle/{run_id}/review"
+        )
+
+    @server.tool()
+    async def assemble_battle(
+        ctx: Context, project_id: UUID, run_id: UUID, revision: Timestamp
+    ) -> TimelineState:
+        """Build an undoable cut with contact effects and score. Use existing export tools after approval."""
+        return await api(ctx).request(
+            TimelineState,
+            "POST",
+            f"/{project_id}/battle/{run_id}/assemble",
+            json={"revision": revision},
         )

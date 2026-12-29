@@ -302,6 +302,9 @@ export default function Projects({ connection, home, initialProject, automation 
         <a href="#template-builder" target="_blank" rel="noopener">Build a template</a>
       </Button>
       <Button asChild size="sm" variant="outline">
+        <a href={project ? "#battle/"+project.id : "#battle"} target="_blank" rel="noopener">Battle Studio</a>
+      </Button>
+      <Button asChild size="sm" variant="outline">
         <a href={project ? "#generate/"+project.id : "#generate"} target="_blank" rel="noopener">Generate video</a>
       </Button>
       {project && <Button type="button" size="sm" variant="secondary" onClick={() => setClipping((previous) => !previous)}>

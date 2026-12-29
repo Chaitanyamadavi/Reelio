@@ -12,6 +12,7 @@ from pydantic import (
 )
 
 from .audio_models import SOUND_LENGTHS, AudioMix
+from .battle import Board
 from .camera_models import Aspect, CameraEffect, Canvas, FramingOverride, OutputLayout
 from .motion_models import MotionElement, Transition
 from .recipe import EditRecipe, SpeedRamp
@@ -255,6 +256,10 @@ class TemplateState(SchemaV1):
 
 
 class Timeline(SchemaV1):
+    battle_cut: str | None = Field(
+        default=None, pattern="^[0-9a-f]{64}$", exclude_if=lambda v: v is None
+    )
+    battle: Board | None = Field(default=None, exclude_if=lambda v: v is None)
     canvas: Canvas | None = Field(default=None, exclude_if=lambda v: v is None)
     production: TemplateState | None = Field(
         default=None, exclude_if=lambda v: v is None
@@ -448,6 +453,23 @@ class Project(ProjectSummary):
                 )
             return asset
 
+        if board := self.timeline.battle:
+            d = board.direction
+            for ref in (d.left.reference_id, d.right.reference_id, d.reference_id):
+                if ref:
+                    require(ref, {"image"})
+            for beat in board.scenes:
+                if beat.source_id:
+                    require(beat.source_id, {"image", "video"})
+            for key in (board.music_id, board.impact_id):
+                if key:
+                    asset = require(key, {"audio", "video"})
+                    if (
+                        not asset.has_audio
+                        or not asset.duration_us
+                        or asset.duration_us < 50000
+                    ):
+                        raise ValueError("Choose an audio track at least 50 ms long.")
         production = self.timeline.production
         if production and production.layout:
             layout = production.layout

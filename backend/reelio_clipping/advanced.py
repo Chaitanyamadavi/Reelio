@@ -12,7 +12,7 @@ from reelio_core.store import media_fingerprint
 from reelio_render.analysis import analyze
 
 
-def beat_grid(store, project_id, asset, recipe, assets):
+def beat_grid(store, project_id, asset, recipe, assets, *, fallback_transients=False):
     if not recipe or not recipe.beat_sync:
         return ()
     source = (
@@ -26,11 +26,12 @@ def beat_grid(store, project_id, asset, recipe, assets):
         return ()
     path = store.media_path(project_id, source.id)
     version = media_fingerprint(path)
-    return tuple(
-        analyze(
-            path, (version[3], version[2]), os.environ.get("REELIO_FFMPEG", "ffmpeg")
-        ).beats_us
+    analysis = analyze(
+        path, (version[3], version[2]), os.environ.get("REELIO_FFMPEG", "ffmpeg")
     )
+    if fallback_transients and not analysis.beats_us:
+        return tuple(analysis.transients_us)
+    return tuple(analysis.beats_us)
 
 
 def shot_boundaries(start, end, signals, recipe=None):

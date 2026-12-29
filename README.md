@@ -26,7 +26,7 @@ Use the npm CLI to run the compiled browser editor and backend from a single loo
 ```sh
 npm ci
 npm run pack:cli
-npm exec --ignore-scripts --package ./artifacts/cli-distribution/reelio-0.15.5.tgz -- reelio
+npm exec --ignore-scripts --package ./artifacts/cli-distribution/reelio-0.15.6.tgz -- reelio
 ```
 
 See the [installation guide](docs/install.md) for building or installing a local tarball, system requirements, optional engines, updates and MCP setup. The registry commands `npx reelio` and `npx --package @your-scope/reelio reelio` are proposed distribution forms. No package has been published. [Clean-install verification and benchmarks](docs/cli-verification.md)
@@ -87,6 +87,10 @@ set the corresponding environment variables in both shells as needed.
 Vite supplies the same-origin API proxy in development and local preview.
 A standalone static host for the built frontend would need to route
 `/api` to the backend.
+
+## Battle Studio
+
+Open **Battle Studio** to stage an original anime or cinematic duel, edit its choreography and generate shots with the local procedural rig or configured video models. Review individual takes, regenerate selected shots and export an editable cut with music and impact cues. See the [Battle Studio guide](docs/battle-studio.md).
 
 ## Generation studio
 

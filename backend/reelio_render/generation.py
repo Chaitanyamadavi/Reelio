@@ -78,6 +78,10 @@ def render_scene(ffmpeg, work, action, resolution, media, report, generated=None
     All user copy is read as literal text from a separate file.
     """
     shot = action.shot
+    if shot.battle and shot.engine == "motion":
+        from .battle import render_battle
+
+        return render_battle(ffmpeg, work, shot, resolution, report)
     continuity = action.continuity
     kind = shot.workflow
     w, h = resolution
